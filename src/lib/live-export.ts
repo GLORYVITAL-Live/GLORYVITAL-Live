@@ -9,7 +9,7 @@ import {
 } from "@/lib/live-heat";
 import { splitByOwner, type AgencyTrend, type OwnerSpan } from "@/lib/live-owners";
 import { planVsActual, type PlanGroupCheck } from "@/lib/live-plan";
-import { accountLabel, accountsOf, bkkParts, changeOf, crewKey, METRICS, totalsOf, type LiveCrew, type LiveSession, type Platform, type Totals } from "@/lib/live-stats";
+import { accountLabel, accountsOf, bkkParts, changeOf, crewKey, METRICS, totalsOf, type LiveCrew, type LiveSession, type Platform, type Totals, itemsMissing } from "@/lib/live-stats";
 
 type Kind = (typeof METRICS)[number]["kind"];
 
@@ -86,7 +86,7 @@ function sessionSheet(name: string, list: LiveSession[], crew?: CrewMap): Export
         const coBase = s.platform === "TikTok" ? s.clicks : s.viewers;
         return [
           bkkStamp(s.startedAt), s.platform, s.accountName, s.title, ...crewCells(s),
-          { v: s.durationSec / 3600, f: "dec" }, { v: s.gmv, f: "money" }, s.orders, s.itemsSold, s.viewers, s.views, s.impressions,
+          { v: s.durationSec / 3600, f: "dec" }, { v: s.gmv, f: "money" }, s.orders, itemsMissing(s) ? null : s.itemsSold, s.viewers, s.views, s.impressions,
           s.impressions !== null && s.durationSec ? { v: s.impressions / (s.durationSec / 3600), f: "int" } : null, s.clicks,
           s.impressions ? { v: (s.clicks ?? 0) / s.impressions, f: "pct" } : null,
           coBase ? { v: s.orders / coBase, f: "pct" } : null,

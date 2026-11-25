@@ -3413,7 +3413,7 @@ function FilePreview({ file }: { file: Picked }) {
   if (file.error || !file.parsed) {
     return <Notice variant="warning" icon title={file.name} className="mt-3">{file.error}</Notice>;
   }
-  const { platform, sessions, skipped } = file.parsed;
+  const { platform, sessions, skipped, warnings } = file.parsed;
   const times = sessions.map((s) => s.startedAt).sort();
   const t = totalsOf(sessions);
   return (
@@ -3429,6 +3429,7 @@ function FilePreview({ file }: { file: Picked }) {
           <br />บัญชี: {accountsOf(sessions).map((a) => a.name).join(", ")}
         </div>
       ) : <div className="mt-1.5 text-destructive">ไม่พบไลฟ์ในไฟล์นี้</div>}
+      {sessions.length ? warnings.map((w) => <Notice key={w} variant="warning" icon className="mt-2">{w}</Notice>) : null}
       {skipped.length ? (
         <TableView title={`ข้าม ${skipped.length} แถว`}>
           <ul className="list-disc pl-5 text-xs text-muted-foreground">
