@@ -46,10 +46,25 @@ export async function weeklyDropAlert(now = Date.now(), opts: { force?: boolean;
   const digest = dropDigest(a, b, spans, aName, bName);
   if (opts.dryRun) return { dryRun: true, ...digest };
 
-  const { data: owners } = await db.from("staff").select("email").eq("role", "owner").eq("can_view_analytics", true).not("email", "is", null);
-  const emails = [...new Set((owners ?? []).map((o) => String(o.email).trim().toLowerCase()).filter(Boolean))];
-  const sent = await notifyMany(emails.map((email) => ({
-    email, kind: "weekly" as const, page: "stats" as const, dedupe: `drops:${end}`, title: digest.title, body: digest.body,
-  })));
+  // Owner ที่ดู Data analytics ได้เฉพาะช่องทางเดียว (staff.analytics_platform) = สรุปเฉพาะช่องทางนั้น · ยังไม่ได้รัน SQL = ทุกคนได้สรุปรวม
+  const full = await db.from("staff").select("email, analytics_platform").eq("role", "owner").eq("can_view_analytics", true).not("email", "is", null);
+  const { data: owners } = full.error
+    ? await db.from("staff").select("email").eq("role", "owner").eq("can_view_analytics", true).not("email", "is", null)
+    : full;
+  const scopeOf = new Map<string, string | null>();
+  for (const o of (owners ?? []) as { email: string; analytics_platform?: string | null }[]) {
+    const email = String(o.email).trim().toLowerCase();
+    const p = o.analytics_platform === "TikTok" || o.analytics_platform === "Shopee" ? o.analytics_platform : null;
+    // อีเมลเดียวหลายแถว: แถวไหนเห็นทุกช่องทาง = ทุกช่องทาง
+    if (email && (!scopeOf.has(email) || p === null)) scopeOf.set(email, scopeOf.get(email) === null ? null : p);
+  }
+  const onlyDigest = (p: string) => dropDigest(a.filter((s) => s.platform === p), b.filter((s) => s.platform === p),
+    spans.filter((x) => (x.channel.trim().toLowerCase() === "shopee") === (p === "Shopee")), aName, bName);
+  const digests = new Map<string | null, typeof digest>([[null, digest]]);
+  const sent = await notifyMany([...scopeOf].map(([email, p]) => {
+    if (!digests.has(p)) digests.set(p, onlyDigest(p!));
+    const d = digests.get(p)!;
+    return { email, kind: "weekly" as const, page: "stats" as const, dedupe: `drops:${end}`, title: d.title, body: d.body };
+  }));
   return { range: `${aFrom}..${end}`, drops: digest.drops.length, sent };
 }

@@ -60,6 +60,15 @@ export async function getMe(): Promise<Me | null> {
       if (mc) me.briefs = true; // Owner ที่จัดการ Mc ได้ จัดการบรีฟการแต่งตัวได้เสมอ
     }
   }
+  // Data analytics เฉพาะช่องทาง (ถามเฉพาะ Owner ที่เข้า Data analytics ได้ · ยังไม่ได้รัน SQL 20261206000000_analytics_platform = ทุกช่องทางตามเดิม)
+  if (me.owner?.see.analytics) {
+    const { data: ap } = await createAdminClient().from("staff").select("analytics_platform").eq("id", me.owner.id).maybeSingle();
+    me.owner.analyticsPlatform = analyticsPlatformOf(ap?.analytics_platform);
+    // ทดสอบในเครื่องเท่านั้น: ดูหน้า Analytics แบบคนที่เห็นเฉพาะช่องทางเดียว (ตั้งใน .env.local · เว็บจริงไม่อ่านค่านี้)
+    if (process.env.NODE_ENV === "development" && process.env.DEV_ANALYTICS_PLATFORM) {
+      me.owner.analyticsPlatform = analyticsPlatformOf(process.env.DEV_ANALYTICS_PLATFORM);
+    }
+  }
   // Admin ที่ติ๊ก "จัดการบรีฟการแต่งตัว" (เทรนนิ่ง > เฟรมไลฟ์ · ยังไม่ได้รัน SQL 20261113000000_live_frames = ไม่ได้ ไม่กระทบการ login)
   if (me.admin && !me.briefs) {
     const { data: b } = await createAdminClient().from("staff").select("can_manage_briefs").eq("id", me.admin.id).maybeSingle();
@@ -80,6 +89,9 @@ export async function getMe(): Promise<Me | null> {
   }
   return me;
 }
+
+/** ค่าช่องทาง Data analytics จากฐานข้อมูล ("TikTok" / "Shopee") · อย่างอื่น = null (ทุกช่องทาง) */
+export const analyticsPlatformOf = (v: unknown): "TikTok" | "Shopee" | null => (v === "TikTok" || v === "Shopee" ? v : null);
 
 export function isRegistered(me: Me) {
   return !!(me.mc || me.admin || me.owner || me.marketing || me.borrower);

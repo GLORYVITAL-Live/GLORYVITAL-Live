@@ -1,4 +1,4 @@
-import { fail, ok, requireAnalytics, requireCeoLive } from "@/lib/api";
+import { analyticsOnly, ANALYTICS_ONLY, fail, inAnalytics, ok, requireAnalytics, requireCeoLive } from "@/lib/api";
 import { ceoLiveData, cleanTracked, noTrackedTable, toTrackedRow } from "@/lib/ceo-live";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { CeoSession } from "@/lib/types";
@@ -14,7 +14,10 @@ export async function GET() {
   const r = await requireCeoLive();
   if ("res" in r) return r.res;
   try {
-    return ok(await ceoLiveData(!!r.me.owner?.analytics));
+    // Owner ที่ดู Data analytics ได้เฉพาะ TikTok: ไลฟ์ของวันนั้นเฉพาะ TikTok (เฉพาะ Shopee เข้าหน้านี้ไม่ได้ — requireCeoLive) · Marketing เห็นตามเดิม
+    const only = r.me.marketing ? null : analyticsOnly(r.me);
+    const data = await ceoLiveData(!!r.me.owner?.analytics && !only);
+    return ok(only ? { ...data, sessions: data.sessions.filter((s) => inAnalytics(only, s.platform)) } : data);
   } catch (err) {
     return fail((err as Error).message, 500);
   }
@@ -23,6 +26,8 @@ export async function GET() {
 export async function POST(request: Request) {
   const r = await requireAnalytics("บัญชีนี้ไม่มีสิทธิ์อัปโหลดข้อมูลรอบ CEO");
   if ("res" in r) return r.res;
+  const only = analyticsOnly(r.me);
+  if (only) return fail(`${ANALYTICS_ONLY(only)} บันทึกข้อมูลรอบ CEO ไม่ได้`, 403);
   const body = await request.json().catch(() => null);
   const list = Array.isArray(body?.sessions) ? body.sessions : [];
   if (!list.length) return fail("ไม่มีข้อมูลรอบ CEO ให้บันทึก");
@@ -44,6 +49,8 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const r = await requireAnalytics("บัญชีนี้ไม่มีสิทธิ์ลบข้อมูลรอบ CEO");
   if ("res" in r) return r.res;
+  const only = analyticsOnly(r.me);
+  if (only) return fail(`${ANALYTICS_ONLY(only)} ลบข้อมูลรอบ CEO ไม่ได้`, 403);
   const body = await request.json().catch(() => null);
   const date = String(body?.date ?? "");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail("ระบุวันที่ให้ถูกต้อง");

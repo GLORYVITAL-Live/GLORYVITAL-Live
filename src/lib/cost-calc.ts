@@ -17,8 +17,11 @@ import { isShopeePlatform } from "@/lib/platform";
 import type { OwnerDetail } from "@/lib/types";
 
 export type CostApp = "TikTok" | "Shopee";
-/** ส่วนที่บัญชีนี้ดูได้: ค่าจ้าง Mc / ค่าจ้าง Admin + ค่ารถ / งบกลุ่มภายนอก / GMV */
-export type CostSee = { mc: boolean; admin: boolean; agency: boolean; gmv: boolean };
+/**
+ * ส่วนที่บัญชีนี้ดูได้: ค่าจ้าง Mc / ค่าจ้าง Admin + ค่ารถ / งบกลุ่มภายนอก / GMV
+ *   gmvApp = ดู Data analytics ได้เฉพาะช่องทางนี้: GMV เฉพาะแถวของช่องทางนั้น · GMV รวมไม่แสดง (ค่าใช้จ่ายรวมมีทุกช่องทาง ROI รวมจะผิด)
+ */
+export type CostSee = { mc: boolean; admin: boolean; agency: boolean; gmv: boolean; gmvApp?: CostApp | null };
 export type CostPlanSlot = { agency: string; platform: string; date: string; start: string; end: string };
 
 /**

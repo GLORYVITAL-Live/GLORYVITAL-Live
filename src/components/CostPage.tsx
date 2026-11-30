@@ -132,7 +132,9 @@ export function CostPage() {
     ...(see.gmv ? [{
       label: "Cost ต่อ GMV", icon: PercentIcon, value: costRatio(totals.cost, totals.gmv), format: pct,
       change: { cur: costRatio(totals.cost, totals.gmv), prev: costRatio(prev.cost, prev.gmv), goodDown: true },
-      note: totals.gmv === null ? "ยังไม่มีไฟล์ Export ของเดือนนี้" : `GMV ${baht(totals.gmv)}`,
+      // ดู GMV ได้เฉพาะช่องทางเดียว: ไม่มียอดรวม (Cost รวมทุกช่องทาง) ดูรายแถวของช่องทางนั้นแทน
+      note: see.gmvApp ? `ดูได้เฉพาะ GMV ${see.gmvApp} · ดู Cost/GMV รายแถวในตาราง`
+        : totals.gmv === null ? "ยังไม่มีไฟล์ Export ของเดือนนี้" : `GMV ${baht(totals.gmv)}`,
       spark: sparkOf((t) => costRatio(t.cost, t.gmv)), kind: "line" as const,
     }, {
       label: "ROI (GMV ÷ Cost)", icon: TrendingUpIcon, value: roiOf(totals.gmv, totals.cost), format: roiText,
@@ -155,7 +157,8 @@ export function CostPage() {
   const noRate = report.rows.filter((r) => r.owner && hasBudget(r.owner) && !r.rate && !r.sources.agency);
   const groups = (["TikTok", "Shopee"] as CostApp[]).map((app) => ({ app, rows: report.rows.filter((r) => r.app === app) })).filter((g) => g.rows.length);
   // มี Cost ของกลุ่มแต่แยก GMV ไม่ได้ (เดือนที่ยังไม่มีแพลนกลุ่ม)
-  const noGroupGmv = see.gmv && report.rows.some((r) => r.owner && rowCost(r) && r.gmv === null);
+  //   (ดู GMV ได้เฉพาะช่องทางเดียว = นับเฉพาะแถวของช่องทางนั้น อีกช่องทางไม่มี GMV อยู่แล้ว)
+  const noGroupGmv = see.gmv && report.rows.some((r) => r.owner && rowCost(r) && r.gmv === null && (!see.gmvApp || r.app === see.gmvApp));
 
   return (
     <div className="pb-10">

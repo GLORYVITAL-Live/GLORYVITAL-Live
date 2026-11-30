@@ -12,7 +12,8 @@ import type { Me } from "@/lib/types";
 export async function tiktokMcAccess(me: Me) {
   const o = me.owner;
   if (!o?.mc) return false;
-  if (o.see.analytics) return true;
+  // Data analytics เฉพาะ Shopee ไม่นับเป็นสิทธิ์ดูสรุป TikTok (ยังติ๊ก "ดูสรุป Mc TikTok" แยกได้)
+  if (o.see.analytics && o.analyticsPlatform !== "Shopee") return true;
   const { data, error } = await createAdminClient().from("staff").select("can_view_tiktok_mc").eq("id", o.id).maybeSingle();
   return !error && data?.can_view_tiktok_mc === true;
 }

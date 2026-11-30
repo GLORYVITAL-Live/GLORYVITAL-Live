@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { fail, ok, requireOwner as requireOwnerScope, type Access } from "@/lib/api";
-import { VIEW_COL_RE, VIEW_COLS } from "@/lib/auth";
+import { analyticsPlatformOf, VIEW_COL_RE, VIEW_COLS } from "@/lib/auth";
 import { missingCalendarCounts } from "@/lib/calendar";
 import { bkkToday } from "@/lib/data";
 import { monthKey } from "@/lib/format";
@@ -156,6 +156,8 @@ function clean(role: Role, body: Record<string, unknown>, partial: boolean) {
     if ("can_manage_quota" in body) out.can_manage_quota = body.can_manage_quota === true;
     // ดูสรุป Mc TikTok (SQL 20261204000000_tiktok_mc_report): บันทึกเฉพาะตอนส่งมา (ตั้งได้เฉพาะ Owner ที่จัดการได้ทั้งคู่ — ตรวจใน POST / PATCH)
     if ("can_view_tiktok_mc" in body) out.can_view_tiktok_mc = body.can_view_tiktok_mc === true;
+    // ช่องทาง Data analytics (SQL 20261206000000_analytics_platform): null = ทุกช่องทาง · บันทึกเฉพาะตอนส่งมา (ตั้งได้เฉพาะ Owner ที่จัดการได้ทั้งคู่)
+    if ("analytics_platform" in body) out.analytics_platform = analyticsPlatformOf(body.analytics_platform);
   }
   return { data: out };
 }
@@ -167,7 +169,9 @@ const canGrantDocs = (s: { mc: boolean; admin: boolean }) => s.mc && s.admin;
 const noPayDocsGrant = () => fail("ติ๊ก / เอาสิทธิ์ดูเอกสารออกได้เฉพาะคนที่ดูเอกสารได้ทั้งฝั่ง Mc และ Admin", 403);
 const docsSql = (msg: string) => /can_view_pay_docs_admin/.test(msg) ? "ต้องรัน SQL 20261106000000_pay_docs_admin ใน Supabase ก่อน ถึงจะตั้งสิทธิ์ดูเอกสารฝั่ง Admin แยกได้"
   : /can_manage_quota/.test(msg) ? "ต้องรัน SQL 20261107000000_mc_quota ใน Supabase ก่อน ถึงจะตั้งสิทธิ์กำหนดสิทธิ์จอง Mc ได้"
-  : /can_view_tiktok_mc/.test(msg) ? "ต้องรัน SQL 20261204000000_tiktok_mc_report ใน Supabase ก่อน ถึงจะตั้งสิทธิ์ดูสรุป Mc TikTok ได้" : msg;
+  : /can_view_tiktok_mc/.test(msg) ? "ต้องรัน SQL 20261204000000_tiktok_mc_report ใน Supabase ก่อน ถึงจะตั้งสิทธิ์ดูสรุป Mc TikTok ได้"
+  : /analytics_platform/.test(msg) ? ANALYTICS_PLATFORM_SQL : msg;
+const ANALYTICS_PLATFORM_SQL = "ต้องรัน SQL 20261206000000_analytics_platform ใน Supabase ก่อน ถึงจะตั้งช่องทาง Data analytics ได้";
 
 /** มีสิทธิ์อย่างน้อย 1 อย่าง (จัดการได้ หรือ ดูได้) */
 const hasAnyPerm = (pick: (k: string) => unknown) =>
@@ -280,6 +284,9 @@ export async function GET() {
   // Owner ที่ติ๊ก "ดูสรุป Mc TikTok" (ยังไม่ได้รัน SQL 20261204000000_tiktok_mc_report = ไม่มีช่องนี้)
   const { data: tiktokRows, error: tiktokErr } = await db.from("staff").select("id, can_view_tiktok_mc").eq("role", "owner");
   const tiktokView = new Map((tiktokErr ? [] : tiktokRows ?? []).map((x) => [x.id as number, x.can_view_tiktok_mc === true]));
+  // ช่องทาง Data analytics ของ Owner (ยังไม่ได้รัน SQL 20261206000000_analytics_platform = ไม่มีช่องนี้)
+  const { data: apRows, error: apErr } = await db.from("staff").select("id, analytics_platform").eq("role", "owner");
+  const analyticsPlatform = new Map((apErr ? [] : apRows ?? []).map((x) => [x.id as number, analyticsPlatformOf(x.analytics_platform)]));
   const docViewers = new Map(docRows.map((x) => [x.id as number, {
     can_view_pay_docs: x.can_view_pay_docs === true,
     ...(x.can_view_pay_docs_admin !== undefined ? { can_view_pay_docs_admin: x.can_view_pay_docs_admin === true } : {}),
@@ -302,6 +309,7 @@ export async function GET() {
       ...(payTo.has(s.id) ? { pay_to_id: payTo.get(s.id) } : {}),
       ...(quotaMgr.has(s.id) ? { can_manage_quota: quotaMgr.get(s.id) } : {}),
       ...(tiktokView.has(s.id) ? { can_view_tiktok_mc: tiktokView.get(s.id) } : {}),
+      ...(analyticsPlatform.has(s.id) ? { analytics_platform: analyticsPlatform.get(s.id) } : {}),
       ...(teamName.has(s.id) ? { team_name: teamName.get(s.id) } : {}),
       ...(docViewers.get(s.id) ?? {}),
       ...(s.email ? pushOf(s.email) : {}),
@@ -342,6 +350,9 @@ export async function POST(request: Request) {
   // ดูสรุป Mc TikTok: ให้ได้เฉพาะ Owner ที่จัดการได้ทั้ง Mc และ Admin · ไม่ติ๊ก = ค่าเริ่มต้น (ไม่ต้องส่ง)
   if (c.data?.can_view_tiktok_mc && !r.scope.full) return noRole("owner");
   if (c.data && !c.data.can_view_tiktok_mc) delete c.data.can_view_tiktok_mc;
+  // ช่องทาง Data analytics: กติกาเดียวกัน · ทุกช่องทาง (null) = ค่าเริ่มต้น ไม่ต้องส่ง
+  if (c.data?.analytics_platform && !r.scope.full) return noRole("owner");
+  if (c.data && !c.data.analytics_platform) delete c.data.analytics_platform;
   // TikTok = ค่าเริ่มต้นของคอลัมน์ ไม่ต้องส่ง (ยังไม่ได้รัน SQL ก็เพิ่มคนได้ตามเดิม)
   if (c.data?.live_platform === "tiktok") delete c.data.live_platform;
 
@@ -435,6 +446,18 @@ export async function PATCH(request: Request) {
         if (isMe) return fail("แก้สิทธิ์ของตัวเองไม่ได้ ให้ Owner คนอื่นที่มีสิทธิ์ทั้ง Mc และ Admin แก้ให้");
         if (!r.scope.full) return noRole("owner");
         (cur as Record<string, unknown>).can_view_tiktok_mc = before;
+      }
+    }
+    // ช่องทาง Data analytics: กติกาเดียวกัน (แก้ของตัวเองไม่ได้ · เฉพาะ Owner ที่จัดการได้ทั้งคู่ · ไม่เปลี่ยน = ไม่ส่ง)
+    if ("analytics_platform" in changes) {
+      const { data: a, error: aErr } = await db.from("staff").select("analytics_platform").eq("id", id).maybeSingle();
+      if (aErr && changes.analytics_platform) return fail(/analytics_platform/.test(aErr.message) ? ANALYTICS_PLATFORM_SQL : aErr.message);
+      const before = aErr ? null : analyticsPlatformOf(a?.analytics_platform);
+      if (aErr || changes.analytics_platform === before) delete changes.analytics_platform;
+      else {
+        if (isMe) return fail("แก้สิทธิ์ของตัวเองไม่ได้ ให้ Owner คนอื่นที่มีสิทธิ์ทั้ง Mc และ Admin แก้ให้");
+        if (!r.scope.full) return noRole("owner");
+        (cur as Record<string, unknown>).analytics_platform = before;
       }
     }
   }

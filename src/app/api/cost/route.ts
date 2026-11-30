@@ -1,5 +1,5 @@
 import { cleanAgency, validRate } from "@/lib/agency-budget";
-import { fail, ok, requireMe, requirePlanner } from "@/lib/api";
+import { analyticsOnly, fail, ok, requireMe, requirePlanner } from "@/lib/api";
 import { costReport, costTrend } from "@/lib/cost";
 import { createAdminClient } from "@/lib/supabase/server";
 
@@ -16,7 +16,8 @@ export async function GET(request: Request) {
   const r = await requireMe();
   if ("res" in r) return r.res;
   const o = r.me.owner;
-  const see = { mc: !!o?.mc, admin: !!o?.admin, agency: !!o?.plan, gmv: !!o?.see.analytics };
+  // gmvApp = ดู Data analytics ได้เฉพาะช่องทางเดียว (GMV เฉพาะแถวของช่องทางนั้น)
+  const see = { mc: !!o?.mc, admin: !!o?.admin, agency: !!o?.plan, gmv: !!o?.see.analytics, gmvApp: analyticsOnly(r.me) };
   if (!see.mc && !see.admin && !see.agency) return fail("บัญชีนี้ไม่มีสิทธิ์ดูหน้า Cost", 403);
   const params = new URL(request.url).searchParams;
   try {

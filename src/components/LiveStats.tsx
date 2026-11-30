@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowDownIcon, ArrowRightIcon, BanknoteIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CoinsIcon, EyeIcon,
   FileSpreadsheetIcon, GaugeIcon, MousePointerClickIcon, PackageIcon, PencilIcon, PlusIcon, RadioIcon, ReceiptIcon, ScanEyeIcon, ShoppingBagIcon,
@@ -34,6 +34,7 @@ import { MonthPicker, monthsIn, rangeLabel, type MonthRange } from "@/components
 import { BarChart, ChangeBadge, ChangeText, Legend, LineChart, PairBars, SplitBar, TableView, TipRow } from "@/components/LiveCharts";
 import { KpiCard } from "@/components/kpi";
 import { CeoLive } from "@/components/CeoLive";
+import { OnlyPlatform } from "@/components/only-platform";
 import { STICKY_CELL, STICKY_HEAD } from "@/components/SortHead";
 import dynamic from "next/dynamic";
 import { DayTarget, TargetPanel } from "@/components/LiveTargets";
@@ -126,9 +127,13 @@ async function fetchCampaigns() {
  *   analytics = เห็นสถิติไลฟ์ · readOnly = ดูได้อย่างเดียว (ไม่มีแท็บอัปโหลด / แก้แคมเปญไม่ได้ แต่ส่งออกได้)
  *   cost = เห็นแท็บ Cost (ตัวเลขเงิน) · ไม่มีสิทธิ์สถิติไลฟ์ = มีแค่ Cost
  */
-export function LiveStats({ readOnly = false, analytics = true, cost = false }: { readOnly?: boolean; analytics?: boolean; cost?: boolean }) {
+export function LiveStats({ readOnly = false, analytics = true, cost = false, only = null }: {
+  readOnly?: boolean; analytics?: boolean; cost?: boolean; only?: Platform | null;
+}) {
   const saved = useLocal(TAB_KEY);
-  const tab = (saved === "cost" && cost) || saved === "campaign" || saved === "ceo" || (saved === "upload" && !readOnly) ? saved! : "overview";
+  // CEO Live = ไลฟ์ TikTok: คนที่ดูได้เฉพาะ Shopee ไม่มีแท็บนี้
+  const ceo = only !== "Shopee";
+  const tab = (saved === "cost" && cost) || saved === "campaign" || (saved === "ceo" && ceo) || (saved === "upload" && !readOnly) ? saved! : "overview";
   const [months, setMonths] = useState<MonthRow[] | null>(null);
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
   const [error, setError] = useState("");
@@ -149,7 +154,7 @@ export function LiveStats({ readOnly = false, analytics = true, cost = false }: 
   const tabs: [string, ReactNode][] = [
     ["overview", "ภาพรวม / เทียบ"],
     ...(cost ? [["cost", <><span className="sm:hidden">Cost</span><span className="max-sm:hidden">Cost / ROI</span></>] as [string, ReactNode]] : []),
-    ["campaign", "แคมเปญ"], ["ceo", "CEO Live"], ...(readOnly ? [] : [["upload", "อัปโหลด"] as [string, ReactNode]]),
+    ["campaign", "แคมเปญ"], ...(ceo ? [["ceo", "CEO Live"] as [string, ReactNode]] : []), ...(readOnly ? [] : [["upload", "อัปโหลด"] as [string, ReactNode]]),
   ];
   const dataMonths = months ? [...new Set(months.map((m) => m.month))] : [];
   const empty = <EmptyData readOnly={readOnly} />;
@@ -158,6 +163,8 @@ export function LiveStats({ readOnly = false, analytics = true, cost = false }: 
     ? <LoadError title="โหลดสถิติไลฟ์ไม่สำเร็จ" message={error} onRetry={() => setAttempt((n) => n + 1)} />
     : !months || !campaigns ? <LoadingBlock /> : body());
   return (
+    <OnlyPlatform.Provider value={only}>
+    {only ? <p className="mt-3 -mb-1 text-xs text-muted-foreground">บัญชีนี้ดู Data analytics ได้เฉพาะ {only}</p> : null}
     <Tabs value={tab} onValueChange={(v) => writeLocal(TAB_KEY, v)} className="gap-0 pb-10">
       <TabsList aria-label="เมนู Analytics" className="my-3 h-auto! w-full rounded-full border bg-card p-1">
         {tabs.map(([id, label]) => (
@@ -175,13 +182,14 @@ export function LiveStats({ readOnly = false, analytics = true, cost = false }: 
         {stats(() => <CampaignView campaigns={campaigns!} dataMonths={dataMonths} version={version} readOnly={readOnly} onChanged={() => fetchCampaigns().then(setCampaigns, onError)} />)}
       </TabsContent>
       {/* หน้าเดียวกับที่บัญชี Marketing เห็น */}
-      <TabsContent value="ceo"><CeoLive key={version} /></TabsContent>
+      {ceo ? <TabsContent value="ceo"><CeoLive key={version} /></TabsContent> : null}
       {readOnly ? null : (
         <TabsContent value="upload">
           {stats(() => <UploadView months={months!} onChanged={() => { setVersion((v) => v + 1); fetchMonths().then(setMonths, onError); }} />)}
         </TabsContent>
       )}
     </Tabs>
+    </OnlyPlatform.Provider>
   );
 }
 
@@ -200,14 +208,22 @@ function EmptyData({ readOnly }: { readOnly: boolean }) {
 
 /** initial = แพลตฟอร์ม / บัญชี ("แพลตฟอร์ม|รหัสบัญชี") ที่เลือกไว้ตอนเปิด (ไม่ใส่ = ทุกบัญชี) */
 function useFilter(initial: { platform?: Platform | ""; account?: string } = {}) {
+  // ดูได้เฉพาะช่องทางเดียว = แพลตฟอร์มล็อกไว้ที่ช่องทางนั้น (เปลี่ยนไม่ได้)
+  const only = useContext(OnlyPlatform);
   const [platform, setPlatform] = useState<Platform | "">(() => initial.platform || (initial.account?.split("|")[0] as Platform) || "");
   const [account, setAccount] = useState(initial.account ?? "");
-  return { platform, account, setPlatform: (p: Platform | "") => { setPlatform(p); setAccount(""); }, setAccount };
+  const lockedAccount = only && account && !account.startsWith(`${only}|`) ? "" : account;
+  return {
+    platform: only ?? platform, account: lockedAccount,
+    setPlatform: (p: Platform | "") => { if (only) return; setPlatform(p); setAccount(""); }, setAccount,
+  };
 }
 
 /** ตัวกรองแพลตฟอร์ม / บัญชี + ปุ่มด้านขวา (เช่น ส่งออก) */
 function FilterBar({ filter, sessions, children }: { filter: ReturnType<typeof useFilter>; sessions: LiveSession[]; children?: ReactNode }) {
+  const only = useContext(OnlyPlatform);
   const accounts = accountsOf(sessions).filter((a) => !filter.platform || a.platform === filter.platform);
+  const options = only ? [[only, only]] : [["all", "ทั้งหมด"], ["TikTok", "TikTok"], ["Shopee", "Shopee"]];
   return (
     <div className="my-2 flex flex-wrap items-center gap-2">
       {children ? <div className="order-last ml-auto">{children}</div> : null}
@@ -219,7 +235,7 @@ function FilterBar({ filter, sessions, children }: { filter: ReturnType<typeof u
         aria-label="แพลตฟอร์ม"
         className="rounded-full border bg-card p-1"
       >
-        {[["all", "ทั้งหมด"], ["TikTok", "TikTok"], ["Shopee", "Shopee"]].map(([id, text]) => (
+        {options.map(([id, text]) => (
           <ToggleGroupItem
             key={id}
             value={id}
@@ -242,12 +258,21 @@ function FilterBar({ filter, sessions, children }: { filter: ReturnType<typeof u
   );
 }
 
+/** ตัวชี้วัดที่มีเฉพาะไลฟ์ TikTok (Shopee ไม่มีในไฟล์) */
+const TIKTOK_ONLY: MetricKey[] = ["views", "impressions", "impressionsPerHour", "ctr"];
+/** ตัวชี้วัดที่แสดง: ดูได้เฉพาะ Shopee = ไม่มีตัวที่มีแต่ TikTok (ค่าว่างเสมอ) */
+function useMetrics() {
+  const only = useContext(OnlyPlatform);
+  return only === "Shopee" ? METRICS.filter((m) => !TIKTOK_ONLY.includes(m.key)) : METRICS;
+}
+
 function MetricSelect({ value, onChange }: { value: MetricKey; onChange: (k: MetricKey) => void }) {
+  const metrics = useMetrics();
   return (
     <Select value={value} onValueChange={(v) => onChange(v as MetricKey)}>
       <SelectTrigger aria-label="ตัวชี้วัดในกราฟ" className="h-8 min-w-36 rounded-full bg-card text-[13px]"><SelectValue /></SelectTrigger>
       <SelectContent position="popper">
-        {METRICS.map((m) => <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>)}
+        {metrics.map((m) => <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>)}
       </SelectContent>
     </Select>
   );
@@ -281,11 +306,12 @@ const METRIC_ICON: Record<MetricKey, LucideIcon> = {
 function KpiGrid({ cur, compare, trend, metric, onMetric }: {
   cur: Totals; compare: { totals: Totals; label: string }[]; trend?: Totals[]; metric?: MetricKey; onMetric?: (k: MetricKey) => void;
 }) {
+  const metrics = useMetrics();
   return (
     <>
       {onMetric ? <p className="mt-3 -mb-1 text-xs text-muted-foreground">แตะการ์ดเพื่อดูกราฟของตัวชี้วัดนั้นด้านล่าง</p> : null}
     <div className="my-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-      {METRICS.map((m, i) => {
+      {metrics.map((m, i) => {
         const v = m.value(cur);
         const [first, ...rest] = compare;
         const prevOf = (c: { totals: Totals }) => (c.totals.lives ? m.value(c.totals) : null);
@@ -298,7 +324,7 @@ function KpiGrid({ cur, compare, trend, metric, onMetric }: {
             spark={trend?.map((t) => (t.lives ? m.value(t) : null))} sparkKind={isStackable(m.key) ? "bars" : "line"}
             selected={onMetric ? metric === m.key : undefined} onSelect={onMetric ? () => onMetric(m.key) : undefined}
             // มือถือ 2 คอลัมน์: จำนวนช่องเป็นเลขคี่ = ช่องสุดท้ายเต็มแถว (ไม่เหลือช่องว่าง)
-            className={cn(METRICS.length % 2 && i === METRICS.length - 1 && "max-sm:col-span-2")}
+            className={cn(metrics.length % 2 && i === metrics.length - 1 && "max-sm:col-span-2")}
           >
             {v === null && m.key === "co" && cur.coBase === null ? (
               <span className="text-muted-foreground">สูตรต่างกัน เลือก TikTok หรือ Shopee เพื่อดู</span>

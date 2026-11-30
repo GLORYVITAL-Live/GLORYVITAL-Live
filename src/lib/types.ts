@@ -18,6 +18,8 @@ export type Me = {
   owner: {
     id: number; name: string; mc: boolean; admin: boolean; proofs: boolean; analytics: boolean; plan: boolean;
     see: { mc: boolean; admin: boolean; proofs: boolean; analytics: boolean; plan: boolean };
+    /** Data analytics เฉพาะช่องทางนี้ (SQL 20261206000000_analytics_platform) · null / ไม่มี = ทุกช่องทาง */
+    analyticsPlatform?: "TikTok" | "Shopee" | null;
   } | null;
   /** Marketing = เห็นแค่หน้า CEO Live (ดูอย่างเดียว) */
   marketing: { id: number; name: string } | null;

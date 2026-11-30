@@ -61,11 +61,21 @@ export async function requireAnalytics(denied = "บัญชีนี้ไม�
   return { me: r.me };
 }
 
-/** หน้า CEO Live (ดูอย่างเดียว): บัญชี Marketing หรือ Owner ที่เข้า Data analytics ได้ */
+/**
+ * Data analytics เฉพาะช่องทาง: "TikTok" / "Shopee" = ข้อมูลที่ส่งออกไปต้องเป็นของช่องทางนั้นเท่านั้น · null = ทุกช่องทาง
+ *   (Owner ที่ตั้ง analytics_platform ในหน้าพนักงาน — ผู้ใช้ขอ 2026-11-30)
+ */
+export const analyticsOnly = (me: Me) => (me.owner?.see.analytics ? me.owner.analyticsPlatform ?? null : null);
+/** ช่องทางนี้อยู่ในขอบเขตที่บัญชีนี้ดูได้ไหม (only = analyticsOnly) */
+export const inAnalytics = (only: string | null, platform: string) => !only || platform === only;
+export const ANALYTICS_ONLY = (only: string) => `บัญชีนี้ดู Data analytics ได้เฉพาะ ${only}`;
+
+/** หน้า CEO Live (ดูอย่างเดียว): บัญชี Marketing หรือ Owner ที่เข้า Data analytics ได้ (ทุกช่องทาง / เฉพาะ TikTok — CEO Live เป็นไลฟ์ TikTok) */
 export async function requireCeoLive() {
   const r = await requireMe();
   if ("res" in r) return r;
-  if (!r.me.marketing && !r.me.owner?.see.analytics) return { res: fail("บัญชีนี้ไม่มีสิทธิ์ดูหน้า CEO Live", 403) };
+  const only = analyticsOnly(r.me);
+  if (!r.me.marketing && !(r.me.owner?.see.analytics && inAnalytics(only, "TikTok"))) return { res: fail("บัญชีนี้ไม่มีสิทธิ์ดูหน้า CEO Live", 403) };
   return { me: r.me };
 }
 

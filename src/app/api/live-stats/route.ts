@@ -1,4 +1,4 @@
-import { fail, ok, requireAnalytics } from "@/lib/api";
+import { analyticsOnly, ANALYTICS_ONLY, fail, inAnalytics, ok, requireAnalytics } from "@/lib/api";
 import { cleanSession, monthWindow, PLATFORMS, type LiveSession } from "@/lib/live-stats";
 import { loadSessions } from "@/lib/live-stats-db";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -45,11 +45,16 @@ export async function GET(request: Request) {
   if ("res" in r) return r.res;
   const sp = new URL(request.url).searchParams;
   const db = createAdminClient();
+  // ดูได้เฉพาะช่องทางเดียว = ส่งเฉพาะข้อมูลของช่องทางนั้น
+  const only = analyticsOnly(r.me);
 
   if (sp.get("months")) {
     const { data, error } = await db.from("live_session_months").select("month, platform, lives, gmv").order("month", { ascending: false });
     if (error) return fail(error.message, 500);
-    return ok({ months: (data ?? []).map((m) => ({ month: String(m.month), platform: String(m.platform), lives: Number(m.lives), gmv: Number(m.gmv) })) });
+    return ok({
+      months: (data ?? []).filter((m) => inAnalytics(only, String(m.platform)))
+        .map((m) => ({ month: String(m.month), platform: String(m.platform), lives: Number(m.lives), gmv: Number(m.gmv) })),
+    });
   }
 
   const from = Date.parse(sp.get("from") ?? ""), to = Date.parse(sp.get("to") ?? "");
@@ -57,7 +62,8 @@ export async function GET(request: Request) {
   if (to - from > MAX_DAYS * 86400_000) return fail(`เลือกช่วงได้ไม่เกิน ${MAX_DAYS} วัน`);
 
   try {
-    return ok({ sessions: await loadSessions(new Date(from).toISOString(), new Date(to).toISOString()) });
+    const sessions = await loadSessions(new Date(from).toISOString(), new Date(to).toISOString());
+    return ok({ sessions: only ? sessions.filter((s) => s.platform === only) : sessions });
   } catch (err) {
     return fail((err as Error).message, 500);
   }
@@ -74,6 +80,8 @@ export async function POST(request: Request) {
   const sessions = list.map(cleanSession);
   const bad = sessions.findIndex((s: LiveSession | null) => !s);
   if (bad >= 0) return fail(`ข้อมูลไลฟ์ลำดับที่ ${bad + 1} ไม่ครบ (แพลตฟอร์ม / บัญชี / เวลาเริ่ม / GMV)`);
+  const only = analyticsOnly(r.me);
+  if (only && (sessions as LiveSession[]).some((s) => s.platform !== only)) return fail(`${ANALYTICS_ONLY(only)} อัปโหลดไฟล์ของช่องทางอื่นไม่ได้`, 403);
   // ไลฟ์ซ้ำในชุดเดียวกัน (บัญชี + เวลาเริ่ม) ใช้อันหลังสุด ไม่งั้น upsert ล้ม
   const clean = [...new Map((sessions as LiveSession[]).map((s) => [`${s.platform}|${s.accountId}|${s.startedAt}`, s])).values()];
 
@@ -116,6 +124,8 @@ export async function DELETE(request: Request) {
   const platform = PLATFORMS.find((p) => p === body?.platform);
   const month = String(body?.month ?? "");
   if (!platform || !/^\d{4}-\d{2}$/.test(month)) return fail("ระบุแพลตฟอร์มและเดือนให้ถูกต้อง");
+  const only = analyticsOnly(r.me);
+  if (!inAnalytics(only, platform)) return fail(`${ANALYTICS_ONLY(only!)} ลบข้อมูลของช่องทางอื่นไม่ได้`, 403);
   // accountId (ไม่บังคับ) = ลบเฉพาะบัญชีนั้น / ไม่ส่ง = ทุกบัญชีของแพลตฟอร์ม
   const accountId = typeof body?.accountId === "string" ? body.accountId.trim().slice(0, 200) : "";
   const accountName = typeof body?.accountName === "string" ? body.accountName.slice(0, 200) : "";

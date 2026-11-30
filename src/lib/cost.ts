@@ -1,7 +1,7 @@
 import "server-only";
 import { hasBudget } from "@/lib/agency-budget";
 import { monthRange } from "@/lib/api";
-import { costCut, costRows, costTotals, type CostPlanSlot, type CostPoint, type CostReport, type CostSee } from "@/lib/cost-calc";
+import { costCut, costRows, costTotals, type CostPlanSlot, type CostPoint, type CostReport, type CostRow, type CostSee } from "@/lib/cost-calc";
 import { withLockedForecasts } from "@/lib/cost-forecast";
 import { lockedForecasts } from "@/lib/cost-forecast-sync";
 import { parseCostSheet, sheetCoversPay, type CostSheetEntry } from "@/lib/cost-sheet";
@@ -83,9 +83,10 @@ async function monthData(month: string | null, see: CostSee, skipPay = false) {
         return data ?? [];
       })
       : [],
-    // อ่านไฟล์ Export ไม่ได้ = ไม่แสดง GMV (ค่าใช้จ่ายยังแสดง)
+    // อ่านไฟล์ Export ไม่ได้ = ไม่แสดง GMV (ค่าใช้จ่ายยังแสดง) · ดูได้เฉพาะช่องทางเดียว = เฉพาะไลฟ์ของช่องทางนั้น (แถวอีกช่องทางไม่มี GMV)
     see.gmv
-      ? loadSessions(new Date(Date.parse(`${first}T00:00:00+07:00`)).toISOString(), new Date(Date.parse(`${addDays(last, 1)}T00:00:00+07:00`)).toISOString()).catch(() => null)
+      ? loadSessions(new Date(Date.parse(`${first}T00:00:00+07:00`)).toISOString(), new Date(Date.parse(`${addDays(last, 1)}T00:00:00+07:00`)).toISOString())
+        .then((list) => (see.gmvApp ? list.filter((s) => s.platform === see.gmvApp) : list)).catch(() => null)
       : null,
   ]);
   const plan: CostPlanSlot[] = planRows.filter((x) => x.live_date >= first).map((x) => (
@@ -93,6 +94,12 @@ async function monthData(month: string | null, see: CostSee, skipPay = false) {
   ));
   return { range, summary, plan, rates: new Map(rateRows.map((x) => [x.agency as string, Number(x.rate)])), sessions, spans: planRows.map(ownerSpanOf) };
 }
+
+/** ยอดรวม · ดู GMV ได้เฉพาะช่องทางเดียว = ไม่มี GMV รวม (ค่าใช้จ่ายรวมทุกช่องทาง หารกันแล้ว ROI ผิด) */
+const scopedTotals = (rows: CostRow[], see: CostSee) => {
+  const t = costTotals(rows);
+  return see.gmvApp ? { ...t, gmv: null } : t;
+};
 
 /** รายงานของเดือน (ไม่ส่ง = เดือนนี้) เทียบเดือนก่อน · เดือนที่ยังไม่จบ: เดือนก่อนนับถึงเวลาเดียวกัน */
 export async function costReport(month: string | null, see: CostSee): Promise<CostReport> {
@@ -110,7 +117,7 @@ export async function costReport(month: string | null, see: CostSee): Promise<Co
   const names = new Set([...hours.keys(), ...cur.rates.keys()]);
   return {
     month: cur.range.key, prevMonth: prevKey, upTo: cut === Infinity ? null : cut, see,
-    rows, totals: costTotals(rows), prev: costTotals(prevRows), prevRows,
+    rows, totals: scopedTotals(rows, see), prev: scopedTotals(prevRows, see), prevRows,
     salaried, unrated,
     agencies: see.agency
       ? [...names].sort().map((agency) => ({ agency, label: ownerText(agency), rate: cur.rates.get(agency) ?? null, hours: hours.get(agency) ?? 0 }))
@@ -175,7 +182,7 @@ export async function costTrend(year: string, see: CostSee): Promise<CostPoint[]
     const m = await monthData(key, see, sheetCoversPay(entries));
     const cut = costCut(Date.now(), m.range.last, m.sessions);
     const { rows } = costRows({ ...m, cut, see, sheet: entries });
-    out.push({ ...costTotals(rows), month: m.range.key, open: cut !== Infinity, rows });
+    out.push({ ...scopedTotals(rows, see), month: m.range.key, open: cut !== Infinity, rows });
   }
   return out;
 }

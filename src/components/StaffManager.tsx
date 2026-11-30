@@ -79,6 +79,8 @@ type Person = {
   can_manage_quota?: boolean;
   /** Owner: ดูสรุป Mc TikTok (GMV / ROI) ได้แม้ไม่มีสิทธิ์ Analytics (ไม่มี = ยังไม่ได้รัน SQL 20261204000000_tiktok_mc_report) */
   can_view_tiktok_mc?: boolean;
+  /** Owner: Data analytics เฉพาะช่องทางนี้ · null = ทุกช่องทาง (ไม่มี = ยังไม่ได้รัน SQL 20261206000000_analytics_platform) */
+  analytics_platform?: AnalyticsPlatform | null;
   /** ทีมอื่น: ชื่อทีม / แผนก (ไม่มี = ยังไม่ได้รัน SQL 20261110000000_equipment_loans) */
   team_name?: string;
 };
@@ -138,6 +140,7 @@ const keepOf = (g: Person[]) => [...g].sort((a, b) =>
 
 // ---------- สิทธิ์ Owner 3 ระดับ: ไม่มี / ดูได้ / จัดการได้ ----------
 
+type AnalyticsPlatform = "TikTok" | "Shopee";
 type Level = "none" | "view" | "edit";
 type Area = "mc" | "admin" | "proofs" | "plan" | "analytics";
 const LEVELS: [Level, string][] = [["none", "ไม่มี"], ["view", "ดูได้"], ["edit", "จัดการได้"]];
@@ -166,7 +169,9 @@ function permBadges(p: Person) {
   // หลักฐานไลฟ์: ฝั่ง Mc ครอบอยู่แล้ว แสดงเฉพาะที่ได้มากกว่าฝั่ง Mc
   if (RANK[v.proofs] > RANK[v.mc]) out.push(v.proofs === "edit" ? "หลักฐานไลฟ์" : "ดูหลักฐานไลฟ์");
   if (v.plan !== "none") out.push(v.plan === "edit" ? "Plan Slot Live" : "ดู Plan Slot Live");
-  if (v.analytics !== "none") out.push(v.analytics === "edit" ? "Data analytics" : "ดู Data analytics");
+  if (v.analytics !== "none") {
+    out.push(`${v.analytics === "edit" ? "Data analytics" : "ดู Data analytics"}${p.analytics_platform ? ` เฉพาะ ${p.analytics_platform}` : ""}`);
+  }
   return out;
 }
 
@@ -513,6 +518,7 @@ export function StaffManager({ scope, canGrantPlan = false }: { scope: OwnerScop
           docsAdminReady={data.staff.some((p) => p.can_view_pay_docs_admin !== undefined)}
           quotaReady={data.staff.some((p) => p.can_manage_quota !== undefined)}
           tiktokReady={data.staff.some((p) => p.can_view_tiktok_mc !== undefined)}
+          platformReady={data.staff.some((p) => p.analytics_platform !== undefined)}
           others={editing === "new" ? [] : data.staff.filter((p) => p.role === editing.role && p.id !== editing.id)}
           onClose={(changed) => {
             setEditing(null);
@@ -649,8 +655,10 @@ function DuplicatePanel({ role, groups, onMerged }: { role: "mc" | "admin"; grou
   );
 }
 
-function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan, viewReady, notifyReady, teamReady, docsScope, docsAdminReady, quotaReady, tiktokReady, others, onClose }: {
+function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan, viewReady, notifyReady, teamReady, docsScope, docsAdminReady, quotaReady, tiktokReady, platformReady, others, onClose }: {
   person: Person | null;
+  /** รัน SQL 20261206000000_analytics_platform แล้ว (มีคอลัมน์ช่องทาง Data analytics) */
+  platformReady: boolean;
   /** แสดงปุ่มลบคนนี้ (Mc / Admin = เฉพาะเจ้าของระบบ) */
   canDelete: boolean;
   /** รัน SQL 20261107000000_mc_quota แล้ว (มีคอลัมน์กำหนดสิทธิ์จอง Mc) */
@@ -730,6 +738,11 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
   const [quota, setQuota] = useState(person?.can_manage_quota ?? false);
   // ดูสรุป Mc TikTok (ผลงาน Mc) — คนที่ดู Analytics ได้ + จัดการ Mc เห็นอยู่แล้ว
   const [tiktokView, setTiktokView] = useState(person?.can_view_tiktok_mc ?? false);
+  // ช่องทาง Data analytics (null = ทุกช่องทาง) · ไม่มีสิทธิ์ Data analytics = ล้างเป็นทุกช่องทาง
+  const [aPlatform, setAPlatform] = useState<AnalyticsPlatform | null>(person?.analytics_platform ?? null);
+  const platformValue = perm.analytics === "none" ? null : aPlatform;
+  // จัดการ Mc + ดู Analytics ได้ = เห็นสรุป Mc TikTok อยู่แล้ว (ยกเว้น Analytics เฉพาะ Shopee)
+  const tiktokAuto = perm.analytics !== "none" && perm.mc === "edit" && platformValue !== "Shopee";
   const fullPerm = perm.mc === "edit" && perm.admin === "edit";
   // ฝั่ง Mc ครอบหลักฐานไลฟ์อยู่แล้ว (จัดการ Mc = จัดการหลักฐานได้ / ดู Mc = ดูหลักฐานได้)
   const proofsLevel: Level = RANK[perm.mc] > RANK[perm.proofs] ? perm.mc : perm.proofs;
@@ -818,6 +831,8 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
         ...(role === "owner" && !isMe && (quotaReady || quota) ? { can_manage_quota: quota } : {}),
         // ดูสรุป Mc TikTok: ส่งเมื่อรัน SQL แล้ว หรือติ๊กไว้ (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
         ...(role === "owner" && !isMe && (tiktokReady || tiktokView) ? { can_view_tiktok_mc: tiktokView } : {}),
+        // ช่องทาง Data analytics: ส่งเมื่อรัน SQL แล้ว หรือเลือกเฉพาะช่องทาง (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
+        ...(role === "owner" && !isMe && (platformReady || platformValue) ? { analytics_platform: platformValue } : {}),
         // รับอีเมลแจ้งยกเลิก (ตั้งให้ตัวเองได้) ส่งเมื่อรัน SQL แล้ว หรือติ๊กไว้ (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
         ...(role === "owner" && (notifyReady || anyNotify) ? { notify_cancel_mc: notifyOn.mc, notify_cancel_admin: notifyOn.admin } : {}),
         ...(rateDirty ? { rate_from: rateFrom } : {}),
@@ -1217,6 +1232,28 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
                 </div>
               );
             })}
+            {perm.analytics !== "none" ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b py-2">
+                <span className="min-w-0 flex-1 leading-snug">
+                  <span className="font-medium">ช่องทาง Data analytics</span>
+                  <span className="block text-xs text-muted-foreground">
+                    เฉพาะช่องทาง = เห็นและดึงสไลด์ / Excel ได้เฉพาะช่องทางนั้น (หน้า Cost / ROI เห็น GMV เฉพาะช่องทางนั้น · ไม่มี GMV บนหน้าแรก{aPlatform === "Shopee" ? " · ไม่มี CEO Live" : ""})
+                    {!isMe && aPlatform && !platformReady ? <span className="block text-destructive">ต้องรัน SQL 20261206000000_analytics_platform ใน Supabase ก่อน</span> : null}
+                  </span>
+                </span>
+                <ToggleGroup
+                  type="single" variant="outline" size="sm" spacing={0} value={aPlatform ?? "all"} disabled={isMe}
+                  onValueChange={(v) => { if (v) setAPlatform(v === "all" ? null : (v as AnalyticsPlatform)); }}
+                  aria-label="ช่องทาง Data analytics"
+                >
+                  {([["all", "ทุกช่องทาง"], ["TikTok", "TikTok"], ["Shopee", "Shopee"]] as const).map(([v, text]) => (
+                    <ToggleGroupItem key={v} value={v} className="px-2.5 text-xs font-semibold data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!">
+                      {text}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </div>
+            ) : null}
             <span className="mt-1 block text-xs text-muted-foreground">
               {isMe ? "แก้สิทธิ์ของตัวเองไม่ได้ ให้ Owner คนอื่นที่จัดการได้ทั้ง Mc และ Admin แก้ให้"
                 : noScope ? <span className="text-destructive">ตั้งอย่างน้อย 1 อย่าง</span>
@@ -1271,13 +1308,13 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
             </Label>
             <Label className="mt-2 items-start border-t pt-2 leading-snug font-normal">
               <Checkbox
-                checked={tiktokView || (perm.analytics !== "none" && perm.mc === "edit")} disabled={isMe || (perm.analytics !== "none" && perm.mc === "edit")}
+                checked={tiktokView || tiktokAuto} disabled={isMe || tiktokAuto}
                 onCheckedChange={(v) => setTiktokView(v === true)} className="mt-0.5"
               />
               <span>
                 <span className="font-medium">ดูสรุป Mc TikTok (GMV / ROI)</span>
                 <span className="block text-xs text-muted-foreground">
-                  {perm.analytics !== "none" && perm.mc === "edit"
+                  {tiktokAuto
                     ? "จัดการ Mc + ดู Analytics ได้ = เห็นอยู่แล้ว"
                     : "ผลงาน Mc > สรุป Mc TikTok: ค่าจ้าง Mc ทีมเรา · GMV · ROI · ชั่วโมง · % เป้า + ดึงสไลด์ (ต้องจัดการฝั่ง Mc ได้ด้วย · ไม่เปิดหน้า Analytics ทั้งหมดให้)"}
                   {!isMe && tiktokView && !tiktokReady ? <span className="block text-destructive">ต้องรัน SQL 20261204000000_tiktok_mc_report ใน Supabase ก่อน</span> : null}
