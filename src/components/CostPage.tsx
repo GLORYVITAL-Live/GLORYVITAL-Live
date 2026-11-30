@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useId, useState } from "react";
+import { Fragment, useContext, useEffect, useId, useState } from "react";
 import {
   Building2Icon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, HeadsetIcon, MicIcon, PercentIcon, TrendingUpIcon, WalletIcon, type LucideIcon,
 } from "lucide-react";
@@ -19,6 +19,9 @@ import { BarChart, ChangeText, Legend, LineChart, TableView, TipRow } from "@/co
 import { CostForecast } from "@/components/CostForecast";
 import { McCostView } from "@/components/McCostView";
 import { MonthPicker } from "@/components/MonthPicker";
+import { OnlyPlatform } from "@/components/only-platform";
+import { ShopeeCostYear } from "@/components/ShopeeCostYear";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { KpiCard, type KpiChange } from "@/components/kpi";
 import { IconButton, LoadError, LoadingBlock, Notice, StateBox, api, useToast } from "@/components/shared";
 import { STICKY_CELL, STICKY_HEAD } from "@/components/SortHead";
@@ -32,6 +35,7 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 // หน้า Cost: ค่าใช้จ่ายของทีมไลฟ์ในหน้าเดียว (src/lib/cost-calc.ts + ชีตของทีม src/lib/cost-sheet.ts) · งานจ่ายเงิน (โอน / ปิดงวด / ไฟล์เบิก) ยังอยู่ที่หน้าเจ้าของ
 
 const MC_OPEN_KEY = "glory_cost_mc_open";
+const VIEW_KEY = "glory_cost_view";
 const baht = (n: number | null) => (n === null ? "-" : `฿${money(n)}`);
 const pct = (x: number | null) => (x === null ? "-" : `${(x * 100).toFixed(1)}%`);
 const shortMonth = (key: string) => fmtMonthShort.format(new Date(`${key}-01T12:00:00Z`));
@@ -71,7 +75,36 @@ function RowDetail({ r }: { r: CostRow }) {
   return <>{parts.map(([v, name]) => <span key={name} className="block sm:inline sm:not-last:after:content-['_·_']">{name} {baht(v)}</span>)}{tag}</>;
 }
 
+/**
+ * แท็บ Cost / ROI: รายเดือน (ทุกช่องทาง) / Shopee รายปี (ผู้ใช้ขอ 2026-11-30 · จำที่เลือกไว้)
+ *   ยังไม่เคยเลือก + ดู Data analytics ได้เฉพาะ Shopee = เปิดที่ Shopee รายปี · ดูได้เฉพาะ TikTok = ไม่มีมุมมอง Shopee
+ */
 export function CostPage() {
+  const only = useContext(OnlyPlatform);
+  const saved = useLocal(VIEW_KEY);
+  const canShopee = only !== "TikTok";
+  const view = canShopee && (saved === "shopee" || (saved === null && only === "Shopee")) ? "shopee" : "month";
+  return (
+    <>
+      {canShopee ? (
+        <ToggleGroup
+          type="single" spacing={1} value={view} aria-label="มุมมองหน้า Cost"
+          onValueChange={(v) => { if (v) writeLocal(VIEW_KEY, v); }}
+          className="mt-1 w-fit rounded-full border bg-card p-1"
+        >
+          {([["month", "รายเดือน"], ["shopee", "Shopee รายปี"]] as const).map(([id, text]) => (
+            <ToggleGroupItem key={id} value={id} className="rounded-full! px-3 text-[13px] font-semibold text-muted-foreground data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!">
+              {text}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      ) : null}
+      {view === "shopee" ? <ShopeeCostYear /> : <CostMonth />}
+    </>
+  );
+}
+
+function CostMonth() {
   const [month, setMonth] = useState(() => monthKey());
   const [state, setState] = useState<{ month: string; report?: CostReport; error?: string }>({ month: "" });
   const [trend, setTrend] = useState<CostPoint[] | null>(null);
