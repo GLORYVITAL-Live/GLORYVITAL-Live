@@ -123,8 +123,21 @@ describe("ปัดเงินทีละคิวแล้วรวม (ท�
     const items = [1.5, 1.5, 1.5].map((hours) => ({ hours, lateMinutes: 10, bonusMinutes: null }));
     expect(sumPay(items, 333)).toBe(350 * 3); // ปัดจากชั่วโมงรวม 3.15 x 333 = 1048.95 -> 1049 (ต่าง 1 บาท)
   });
-  test("ชั่วโมงเศษยาวปัด 2 ตำแหน่งก่อน (ตรงกับไฟล์เบิกเดิม)", () => {
-    expect(slotPay(5 / 3, null, null, 600)).toBe(Math.round(1.67 * 600));
+  test("คิดตามนาทีจริง (ไม่ปัดชั่วโมงเป็นทศนิยม 2 ตำแหน่งก่อนคูณ)", () => {
+    expect(slotPay(20 / 60, null, null, 600)).toBe(200); // เดิม 0.33 x 600 = 198
+    expect(slotPay(40 / 60, null, null, 600)).toBe(400); // เดิม 0.67 x 600 = 402
+    expect(slotPay(10 / 60, null, null, 600)).toBe(100);
+    expect(slotPay(5 / 3, null, null, 600)).toBe(1000); // 1 ชม. 40 นาที (เดิม 1002)
+    expect(slotPay(80 / 60, null, null, 333)).toBe(444); // 1 ชม. 20 นาที x 333 = 444
+  });
+  test("เวลาที่มีเศษทศนิยมจากการคำนวณ = ปัดเป็นนาทีเต็มก่อน", () => {
+    expect(slotPay((Date.parse("2026-12-01T10:20:00Z") - Date.parse("2026-12-01T10:00:00Z")) / 3600_000, null, null, 600)).toBe(200);
+    expect(slotPay(0.33333333, null, null, 600)).toBe(200);
+  });
+  test("ชั่วโมงลงตัว / มาสาย / ชดเชย คิดเหมือนเดิม", () => {
+    expect(slotPay(2, null, null, 600)).toBe(1200);
+    expect(slotPay(20 / 60, 10, null, 600)).toBe(140); // หักสาย 30%
+    expect(slotPay(2, null, 20, 600)).toBe(1500); // ชดเชย 20 นาที = ½ ชม.
   });
 });
 

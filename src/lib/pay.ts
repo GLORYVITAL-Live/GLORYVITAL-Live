@@ -152,12 +152,14 @@ export function checkInOf(remark: string | null | undefined, startMs: number, en
 }
 
 /**
- * เงินของคิว (บาท ปัดทีละคิว) = ชั่วโมง (ปัด 2 ตำแหน่ง) หลังหักมาสาย + ไลฟ์ชดเชย x ค่าจ้าง/ชม.
+ * เงินของคิว (บาท ปัดทีละคิว) = ชั่วโมงตามนาทีจริง หลังหักมาสาย + ไลฟ์ชดเชย x ค่าจ้าง/ชม.
+ *   คิดตามนาทีจริง (ผู้ใช้ขอ 2026-11-30): 20 นาที ที่ 600 บาท/ชม. = 200 บาท (เดิมปัดชั่วโมงเป็น 0.33 ก่อนคูณ = 198)
+ *   ปัดเป็นนาทีเต็มก่อน กันเศษทศนิยมของเวลา
  *   ทุกที่ที่แสดงเงิน (หน้าจอ / สรุป / ใบสรุปรายคน / ไฟล์เบิก / Advance Payment / ตารางของฉัน) ใช้ตัวนี้
  *   ยอดรวม = ผลรวมของคิว (ไม่คูณชั่วโมงรวมทีเดียว) ตัวเลขจึงตรงกันทุกที่ ไม่ต่างกัน ±1 บาท
  */
 export const slotPay = (hours: number, lateMinutes: number | null | undefined, bonusMinutes: number | null | undefined, rate: number) =>
-  rate ? Math.round(slotPaidHours(Math.round(hours * 100) / 100, lateMinutes, bonusMinutes) * rate) : 0;
+  rate ? Math.round(slotPaidHours(Math.round(hours * 60) / 60, lateMinutes, bonusMinutes) * rate) : 0;
 
 /** ค่ารถ Admin (staff.travel_allowance ติ๊กรายคน): ได้เฉพาะวันที่มีคิวเลิกเวลานี้ */
 export const TRAVEL_END = "23:30";
