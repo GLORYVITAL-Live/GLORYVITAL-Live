@@ -1,8 +1,8 @@
 // เทสเอกสารยืนยันการรับเงิน (bun test) — ชื่อในเทสเป็นชื่อสมมติ
 import { describe, expect, test } from "bun:test";
 import {
-  bkkMonth, cleanReason, cleanRequiredFrom, earlyReceiptMonths, receiptFolders, receiptMonthOk, receiptRole, receiptState,
-  shiftMonth, sniffType, RECEIPT_REASON_MAX,
+  bkkMonth, cleanReason, cleanRequiredFrom, earlyReceiptMonths, pickReceiptRound, receiptFolders, receiptMonthOk, receiptRole,
+  receiptRoundFolder, receiptState, shiftMonth, sniffType, RECEIPT_NO_ROUND, RECEIPT_REASON_MAX,
 } from "@/lib/receipts";
 import { tawiAccess } from "@/lib/tawi-verify";
 
@@ -100,9 +100,26 @@ describe("ส่งเอกสารไว้ก่อนใบ 50 ทวิเ
 });
 
 describe("โฟลเดอร์ / ชื่อไฟล์ใน Drive", () => {
-  test("โฟลเดอร์ปี + เดือนแบบ '10 October'", () => {
-    expect(receiptFolders("2026-10")).toEqual({ year: "2026", month: "10 October" });
-    expect(receiptFolders("2026-06")).toEqual({ year: "2026", month: "06 June" });
+  test("โฟลเดอร์ปี + เดือนแบบ '10 October' · ก่อน ธ.ค. 2026 ไม่มีชั้นรอบเบิก", () => {
+    expect(receiptFolders("2026-10")).toEqual({ year: "2026", month: "10 October", round: null });
+    expect(receiptFolders("2026-06", "2026-06-03")).toEqual({ year: "2026", month: "06 June", round: null });
+    expect(receiptFolders("2026-11", "2026-11-04").round).toBeNull();
+  });
+  test("ตั้งแต่ ธ.ค. 2026: โฟลเดอร์รอบเบิก 'รอบเบิก วว.ดด.ปปปป' · ไม่รู้วันที่ = ยังไม่ระบุรอบเบิก", () => {
+    expect(receiptFolders("2026-12", "2026-12-04")).toEqual({ year: "2026", month: "12 December", round: "รอบเบิก 04.12.2026" });
+    expect(receiptFolders("2027-01", "2027-01-15").round).toBe("รอบเบิก 15.01.2027");
+    expect(receiptFolders("2026-12").round).toBe(RECEIPT_NO_ROUND);
+    expect(receiptRoundFolder("ผิดรูปแบบ")).toBe(RECEIPT_NO_ROUND);
+  });
+  test("รอบเบิก: รอบสลิปล่าสุดของคนนี้ในเดือนนั้น · ไม่มี = รอบหลักของเดือน · ไม่มีสลิปเลย = null", () => {
+    const all = ["2026-12-04", "2026-12-04", "2026-12-04", "2026-12-11", "2026-11-04", null];
+    expect(pickReceiptRound("2026-12", ["2026-12-04"], all)).toBe("2026-12-04");
+    // โอน 2 รอบในเดือนเดียว = รอบหลัง
+    expect(pickReceiptRound("2026-12", ["2026-12-11", "2026-12-04"], all)).toBe("2026-12-11");
+    // สลิปของคนนี้อยู่เดือนอื่น / ยังไม่จับคู่ = รอบที่สลิปมากสุดของเดือน
+    expect(pickReceiptRound("2026-12", ["2026-11-04"], all)).toBe("2026-12-04");
+    expect(pickReceiptRound("2026-12", [], ["2026-12-04", "2026-12-11"])).toBe("2026-12-11");
+    expect(pickReceiptRound("2026-12", [], ["2026-11-04", null])).toBeNull();
   });
   test("Mc หรือ Admin: ตามบทบาทที่ใบ 50 ทวิจับคู่ · ไม่ชัด = Mc", () => {
     expect(receiptRole(["mc", "admin"], ["admin"])).toBe("admin");

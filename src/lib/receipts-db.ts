@@ -9,7 +9,8 @@ import {
   roleFolder, suggestReceiptPeople, type ReceiptCandidate, type Role,
 } from "@/lib/receipt-name";
 import {
-  cleanRequiredFrom, receiptExt, receiptFolders, receiptMonthOk, receiptRole, receiptState,
+  cleanRequiredFrom, pickReceiptRound, RECEIPT_ROUND_FROM, receiptExt, receiptFolders, receiptMonthOk, receiptRole, receiptState,
+  roundDateText, shiftMonth,
 } from "@/lib/receipts";
 import { docsCan, type DocsScope } from "@/lib/pay-docs-db";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -21,6 +22,7 @@ import type {
 /**
  * เอกสารยืนยันการรับเงินรายเดือน (ตาราง pay_receipts) — SQL 20261101000000_pay_receipts + 20261102000000_receipt_files
  *   ส่งผ่านเว็บ: settings.receipt_drive_folder > 2026 > 10 October > Mc / Admin > "Mc ชื่อเล่น (ชื่อจริง)" > "เอกสารรับเงิน 2026-10.pdf"
+ *     ตั้งแต่ ธ.ค. 2026 (RECEIPT_ROUND_FROM): 2026 > 12 December > "รอบเบิก 04.12.2026" > Mc / Admin > คน (วันที่รอบจากสลิปโอนเงิน)
  *   ไฟล์เดิมที่ทีมบัญชีอัปเอง (ตาราง receipt_files): ตรวจ + จับคู่ชื่อ -> จับคู่แล้ว = ส่งแล้ว (pay_receipts.source = 'drive')
  *     ไม่ย้าย / ไม่เปลี่ยนชื่อ / ไม่ลบไฟล์เดิม · เดือนนั้นส่งผ่านเว็บแล้ว = ใช้ไฟล์ที่ส่งผ่านเว็บ (ไม่ทับ)
  *   "คน" = อีเมล (1 อีเมล 1 เอกสารต่อเดือน — ส่งใหม่ = แทนไฟล์เดิม ไฟล์เดิมที่ส่งผ่านเว็บลงถังขยะ)
@@ -230,7 +232,41 @@ async function personFolder(drive: Drive, side: string, o: { remembered: string 
 }
 
 /**
+ * วันที่รอบเบิกของคนนี้ในเดือนนี้ จากสลิปโอนเงิน (ตาราง pay_slips · src/lib/slips-db.ts) — เลือกด้วย pickReceiptRound
+ *   อ่านไม่ได้ / ยังไม่ได้รัน SQL สลิป = null (ลงโฟลเดอร์ "ยังไม่ระบุรอบเบิก")
+ */
+async function slipRoundOf(db: Db, staffIds: number[], month: string) {
+  const { data, error } = await db.from("pay_slips").select("staff_id, round_date")
+    .gte("round_date", `${month}-01`).lt("round_date", `${shiftMonth(month, 1)}-01`).limit(5000);
+  if (error) return null;
+  const rows = (data ?? []) as { staff_id: number | null; round_date: string | null }[];
+  const ids = new Set(staffIds);
+  return pickReceiptRound(month, rows.filter((r) => ids.has(Number(r.staff_id))).map((r) => r.round_date), rows.map((r) => r.round_date));
+}
+
+/**
+ * โฟลเดอร์รอบเบิกใต้โฟลเดอร์เดือน: ชื่อตรง ("รอบเบิก 04.12.2026") ก่อน
+ *   ไม่มี = โฟลเดอร์ที่ชื่อมีวันที่เดียวกัน (ทีมบัญชีสร้างเองแบบ "04.12.2026") · ไม่มีเลย = สร้าง
+ */
+async function roundFolder(drive: Drive, parent: string, name: string, date: string | null, cache: Map<string, string>) {
+  const key = `${parent}/${name}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const { data } = await drive.files.list({
+    q: `${quote(parent)} in parents and trashed=false and mimeType='${FOLDER}'`,
+    fields: "files(id, name)", pageSize: 1000, supportsAllDrives: true, includeItemsFromAllDrives: true,
+  });
+  const list = (data.files ?? []).filter((f) => f.id).map((f) => ({ id: f.id!, name: (f.name ?? "").normalize("NFC").trim() }));
+  const d = roundDateText(date);
+  const found = list.find((f) => f.name === name) ?? (d ? list.find((f) => f.name.includes(d)) : undefined);
+  const id = found?.id ?? (await drive.files.create({ requestBody: { name, mimeType: FOLDER, parents: [parent] }, fields: "id" })).data.id!;
+  cache.set(key, id);
+  return id;
+}
+
+/**
  * เจ้าตัวส่งเอกสารรับเงินของเดือนนี้ (ไฟล์ผ่านการตรวจชนิด / ขนาดแล้ว) -> อัปขึ้น Drive -> บันทึก (สถานะ ok ดาวน์โหลดได้ทันที)
+ *   ตั้งแต่ ธ.ค. 2026: ปี > เดือน > โฟลเดอร์รอบเบิก (วันที่รอบสลิปของคนนี้ — slipRoundOf) ก่อนโฟลเดอร์ Mc / Admin
  *   ลงโฟลเดอร์ Mc / Admin ตามบทบาทที่ใบ 50 ทวิเดือนนั้นจับคู่ไว้ (ไม่ชัด = Mc) > โฟลเดอร์คน "Mc ชื่อเล่น (ชื่อจริง)"
  *   ชื่อจริง = ชื่อในใบ 50 ทวิเดือนนั้นที่จับคู่ให้คนนี้ (ที่เจ้าตัวยืนยันแล้วก่อน) / staff.legal_name — ไม่รู้ = ชื่อที่แสดงอย่างเดียว
  *   ส่งซ้ำ = ไฟล์เดิมที่ส่งผ่านเว็บ + "เอกสารรับเงิน YYYY-MM.*" ในโฟลเดอร์คนลงถังขยะ (ไฟล์เดิมที่ทีมบัญชีอัปเองไม่แตะ)
@@ -258,6 +294,7 @@ export async function saveReceipt(email: string, month: string, bytes: Uint8Arra
   const folderName = receiptPersonFolder(display, realName);
   const name = receiptWebFileName(month, receiptExt(mime));
   const v2 = await hasSource(db);
+  const roundDate = month >= RECEIPT_ROUND_FROM ? await slipRoundOf(db, staff.map((s) => s.id), month) : null;
 
   const run = await withSyncLock(`receipt:${key}`, async () => {
     const { data: curData, error } = await db.from("pay_receipts").select("*").eq("email", key).eq("month", month).maybeSingle();
@@ -272,11 +309,12 @@ export async function saveReceipt(email: string, month: string, bytes: Uint8Arra
     const drive = driveClient();
     let fileId: string, folderId: string, same: string[];
     try {
-      const f = receiptFolders(month);
+      const f = receiptFolders(month, roundDate);
       const cache = new Map<string, string>();
       const year = await folder(drive, f.year, cfg.folder!, cache);
       const mon = await folder(drive, f.month, year, cache);
-      const side = await folder(drive, role === "mc" ? "Mc" : "Admin", mon, cache);
+      const parent = f.round ? await roundFolder(drive, mon, f.round, roundDate, cache) : mon;
+      const side = await folder(drive, role === "mc" ? "Mc" : "Admin", parent, cache);
       folderId = await personFolder(drive, side, { remembered: cur?.folder_id ?? null, want: folderName, display, taken });
       // ไฟล์ของเดือนนี้ที่ส่งผ่านเว็บไว้ในโฟลเดอร์คนนี้ ลงถังขยะหลังบันทึกไฟล์ใหม่สำเร็จ
       const { data: inFolder } = await drive.files.list({
@@ -588,7 +626,8 @@ export async function listIn(drive: Drive, parents: string[], kind: "folders" | 
 type Seen = { fileName: string; month: string; role: Role; path: string; mime: string; size: number; created: string | null; nick: string; realName: string | null; key: string };
 
 /**
- * อ่านไฟล์ทั้งหมด: โฟลเดอร์หลัก > ปี (2026) > เดือน (09 September) > Mc / Admin > ไฟล์ + โฟลเดอร์ย่อย 1 ชั้น (เช่น Shopee / โฟลเดอร์คน)
+ * อ่านไฟล์ทั้งหมด: โฟลเดอร์หลัก > ปี (2026) > เดือน (09 September) > [รอบเบิก] > Mc / Admin > ไฟล์ + โฟลเดอร์ย่อย 1 ชั้น (เช่น Shopee / โฟลเดอร์คน)
+ *   รอบเบิก = โฟลเดอร์ใต้เดือนที่ไม่ใช่ Mc / Admin (ตั้งแต่ ธ.ค. 2026 เช่น "รอบเบิก 04.12.2026") — มีหรือไม่มีชั้นนี้ก็อ่านได้
  *   เฉพาะรูป / PDF · ข้ามไฟล์ที่ส่งผ่านเว็บ (webIds) · อ่านชื่อไม่ได้ / ใบแจ้งหนี้บริษัท = skipped
  */
 async function readDrive(drive: Drive, root: string, webIds: Set<string>) {
@@ -598,9 +637,18 @@ async function readDrive(drive: Drive, root: string, webIds: Set<string>) {
     .map((m) => ({ ...m, month: receiptFolderMonth(yearName.get(m.parent) ?? "", m.name) }))
     .filter((m): m is DFile & { month: string } => !!m.month);
   const monthOf = new Map(months.map((m) => [m.id, m.month]));
-  const roles = (await listIn(drive, months.map((m) => m.id), "folders"))
-    .map((r) => ({ ...r, role: roleFolder(r.name), month: monthOf.get(r.parent)! }))
-    .filter((r): r is DFile & { role: Role; month: string } => !!r.role);
+  type RoleDir = DFile & { role: Role; month: string; prefix: string };
+  const inMonth = await listIn(drive, months.map((m) => m.id), "folders");
+  const rounds = inMonth.filter((r) => !roleFolder(r.name));
+  const roundOf = new Map(rounds.map((r) => [r.id, r]));
+  const inRound = rounds.length ? await listIn(drive, rounds.map((r) => r.id), "folders") : [];
+  const roles: RoleDir[] = [
+    ...inMonth.flatMap((r) => { const role = roleFolder(r.name); return role ? [{ ...r, role, month: monthOf.get(r.parent)!, prefix: "" }] : []; }),
+    ...inRound.flatMap((r) => {
+      const role = roleFolder(r.name), rd = roundOf.get(r.parent);
+      return role && rd ? [{ ...r, role, month: monthOf.get(rd.parent)!, prefix: `${rd.name.trim()}/` }] : [];
+    }),
+  ];
   const roleOf = new Map(roles.map((r) => [r.id, r]));
   const items = roles.length ? await listIn(drive, roles.map((r) => r.id), "all") : [];
   const subs = items.filter((x) => x.mime === FOLDER);
@@ -618,7 +666,7 @@ async function readDrive(drive: Drive, root: string, webIds: Set<string>) {
     const p = okType ? parseReceiptFile(f.name, { month: r.month, role: r.role, subfolder: sub?.name ?? null }) : null;
     if (!p) { skipped++; continue; }
     seen.set(f.id, {
-      fileName: f.name, month: p.month, role: p.role, path: sub ? `${r.name}/${sub.name}` : r.name, mime: f.mime, size: f.size,
+      fileName: f.name, month: p.month, role: p.role, path: `${r.prefix}${sub ? `${r.name}/${sub.name}` : r.name}`, mime: f.mime, size: f.size,
       created: f.created, nick: p.nick, realName: p.realName, key: p.key,
     });
   }
@@ -690,8 +738,9 @@ async function syncDriveReceipts(db: Db) {
   let n = 0;
   const fileFields = (f: FileRow) => ({ drive_file_id: f.drive_file_id, file_name: f.file_name, mime: f.mime, size: Number(f.size) || 0 });
   for (const [k, g] of groups) {
-    // ไฟล์ในโฟลเดอร์ Mc / Admin โดยตรงก่อนไฟล์ในโฟลเดอร์ย่อย
-    const [f] = [...g.files].sort((a, b) => Number(a.path.includes("/")) - Number(b.path.includes("/")) || a.id - b.id);
+    // ไฟล์ในโฟลเดอร์ Mc / Admin โดยตรงก่อนไฟล์ในโฟลเดอร์ย่อย (path มีชั้นน้อยกว่า — มีโฟลเดอร์รอบเบิกนำหน้าได้)
+    const depth = (p: string) => p.split("/").length;
+    const [f] = [...g.files].sort((a, b) => depth(a.path) - depth(b.path) || a.id - b.id);
     const row = rows.get(k);
     if (!row) {
       const { error } = await db.from("pay_receipts").upsert({
