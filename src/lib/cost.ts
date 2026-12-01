@@ -1,7 +1,7 @@
 import "server-only";
 import { hasBudget } from "@/lib/agency-budget";
 import { monthRange } from "@/lib/api";
-import { costCut, costRows, costTotals, type CostPlanSlot, type CostPoint, type CostReport, type CostRow, type CostSee } from "@/lib/cost-calc";
+import { costCut, costRows, costTotals, visibleRows, type CostPlanSlot, type CostPoint, type CostReport, type CostRow, type CostSee } from "@/lib/cost-calc";
 import { withLockedForecasts } from "@/lib/cost-forecast";
 import { lockedForecasts } from "@/lib/cost-forecast-sync";
 import { parseCostSheet, sheetCoversPay, type CostSheetEntry } from "@/lib/cost-sheet";
@@ -108,13 +108,14 @@ export async function costReport(month: string | null, see: CostSee): Promise<Co
   const prev = await monthData(prevKey, see);
   const cut = costCut(Date.now(), cur.range.last, cur.sessions);
   const prevCut = cut === Infinity ? Infinity : sameTimePrevMonth(cut, prev.range.last)[0];
-  const { rows, salaried, unrated } = costRows({ ...cur, cut, see, sheet: sheet.months.get(cur.range.key) });
+  const { rows: allRows, salaried, unrated } = costRows({ ...cur, cut, see, sheet: sheet.months.get(cur.range.key) });
+  const rows = visibleRows(allRows, see);
   // เดือนก่อนนับถึงเวลาเดียวกัน: ยอดในชีตเป็นยอดทั้งเดือน เทียบกันไม่ได้ ใช้ตัวเลขระบบ
-  const prevRows = costRows({ ...prev, cut: prevCut, see, sheet: prevCut === Infinity ? sheet.months.get(prevKey) : null }).rows;
+  const prevRows = visibleRows(costRows({ ...prev, cut: prevCut, see, sheet: prevCut === Infinity ? sheet.months.get(prevKey) : null }).rows, see);
   // ช่องใส่เรท: กลุ่มในแพลนของเดือนนี้ + กลุ่มที่เคยตั้งเรทไว้ (ชั่วโมงตามแพลน ไม่ใช่ชั่วโมงในชีต)
   const hours = new Map<string, number>();
   for (const s of cur.plan) if (hasBudget(s.agency)) hours.set(s.agency, (hours.get(s.agency) ?? 0) + spanLen(s) / 60);
-  const names = new Set([...hours.keys(), ...cur.rates.keys()]);
+  const names = new Set([...hours.keys(), ...cur.rates.keys()].filter((a) => !see.hideOwners?.includes(a)));
   return {
     month: cur.range.key, prevMonth: prevKey, upTo: cut === Infinity ? null : cut, see,
     rows, totals: scopedTotals(rows, see), prev: scopedTotals(prevRows, see), prevRows,
@@ -181,7 +182,7 @@ export async function costTrend(year: string, see: CostSee): Promise<CostPoint[]
     const key = monthKey(i, `${year}-01`), entries = sheet.months.get(key);
     const m = await monthData(key, see, sheetCoversPay(entries));
     const cut = costCut(Date.now(), m.range.last, m.sessions);
-    const { rows } = costRows({ ...m, cut, see, sheet: entries });
+    const rows = visibleRows(costRows({ ...m, cut, see, sheet: entries }).rows, see);
     out.push({ ...scopedTotals(rows, see), month: m.range.key, open: cut !== Infinity, rows });
   }
   return out;

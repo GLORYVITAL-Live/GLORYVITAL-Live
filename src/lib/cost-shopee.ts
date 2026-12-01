@@ -1,12 +1,13 @@
 // หน้า Analytics > Cost / ROI > "Shopee รายปี": Cost + GMV ของฝั่ง Shopee รายเดือนทั้งปี แยกกลุ่ม — ฟังก์ชันล้วน (เทสได้)
 //   ตัวเลขชุดเดียวกับแนวโน้มทั้งปีของหน้า Cost (/api/cost?trend=YYYY · src/lib/cost.ts costTrend) แค่เลือกเฉพาะแถว Shopee
-//   เลือกกลุ่มที่นับได้ · ค่าเริ่มต้นไม่นับ MCN (ผู้ใช้ขอ 2026-11-30 ให้สิงดึงไปทำสไลด์) — ไม่นับทั้ง Cost และ GMV ของกลุ่มนั้น ROI จึงไม่เพี้ยน
+//   เลือกกลุ่มที่นับได้ — ปิดกลุ่ม = ไม่นับทั้ง Cost และ GMV ของกลุ่มนั้น ROI จึงไม่เพี้ยน
+//   MCN: เซิร์ฟเวอร์ไม่ส่งให้บัญชีที่ดูได้จำกัด (สิง) เลย · เจ้าของเห็นและนับเป็นค่าเริ่มต้น (ผู้ใช้ขอ 2026-12-01) — cost-calc HIDDEN_FOR_LIMITED
 
 import { costRatio, roiOf, rowCost, rowSource, type CostPoint, type CostRow } from "@/lib/cost-calc";
 import type { ExportBook } from "@/lib/export";
 
-/** กลุ่มที่ไม่นับเป็นค่าเริ่มต้น */
-export const SHOPEE_DEFAULT_OFF = ["MCN"];
+/** กลุ่มที่ไม่นับเป็นค่าเริ่มต้น (ยังไม่เคยกดเลือก) — นับทุกกลุ่มที่บัญชีนี้เห็น */
+export const SHOPEE_DEFAULT_OFF: string[] = [];
 
 /** key ของกลุ่ม = owner ในแถวของหน้า Cost ("In house" = Mc Shopee ทีมเรา) */
 export type ShopeeGroup = { key: string; label: string };

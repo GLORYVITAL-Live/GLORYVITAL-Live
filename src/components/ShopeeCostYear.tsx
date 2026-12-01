@@ -20,7 +20,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 /**
  * Analytics > Cost / ROI > "Shopee รายปี" (ผู้ใช้ขอ 2026-11-30 ให้สิงดึงไปทำสไลด์): Cost + GMV ของฝั่ง Shopee ทั้งปี แยกกลุ่ม
  *   ตัวเลขชุดเดียวกับ "Cost ปี ..." ของหน้า Cost (/api/cost?trend=YYYY) เฉพาะแถว Shopee — src/lib/cost-shopee.ts
- *   เลือกกลุ่มที่นับได้ (จำไว้ในเครื่อง) · ค่าเริ่มต้นไม่นับ MCN · ไม่นับทั้ง Cost และ GMV ของกลุ่มนั้น
+ *   เลือกกลุ่มที่นับได้ (จำไว้ในเครื่อง) · ค่าเริ่มต้นนับทุกกลุ่มที่เห็น · ไม่นับทั้ง Cost และ GMV ของกลุ่มที่ปิด
+ *   MCN: บัญชีที่ดูได้จำกัด (สิง) ไม่ได้รับจากเซิร์ฟเวอร์เลย จึงไม่มีปุ่ม MCN (ผู้ใช้ขอ 2026-12-01)
  */
 
 const OFF_KEY = "glory_cost_shopee_off";
@@ -34,7 +35,7 @@ const roiText = (v: number | null) => (v === null ? "-" : `×${v.toLocaleString(
 const shortMonth = (key: string) => fmtMonthShort.format(new Date(`${key}-01T12:00:00Z`));
 const axisBaht = (v: number) => (v >= 1_000_000 ? `฿${(v / 1_000_000).toLocaleString("th-TH", { maximumFractionDigits: 1 })}M` : v >= 1000 ? `฿${Math.round(v / 1000)}K` : `฿${Math.round(v)}`);
 
-/** กลุ่มที่ไม่นับ: ยังไม่เคยเลือก = ค่าเริ่มต้น (ไม่นับ MCN) */
+/** กลุ่มที่ไม่นับ: ยังไม่เคยเลือก = ค่าเริ่มต้น (นับทุกกลุ่ม) */
 function readOff(saved: string | null) {
   if (saved === null) return SHOPEE_DEFAULT_OFF;
   try {
