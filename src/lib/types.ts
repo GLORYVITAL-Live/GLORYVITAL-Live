@@ -2,6 +2,7 @@ import type { GmvBefore } from "@/lib/gmv";
 import type { LiveSession } from "@/lib/live-stats";
 import type { LiveTeam } from "@/lib/live-team";
 import type { MyQuota } from "@/lib/mc-quota";
+import type { McnClaim } from "@/lib/mcn-calc";
 
 export type Role = "mc" | "admin" | "owner";
 
@@ -581,6 +582,8 @@ export type OwnerSummary = {
   month: string;
   /** คิวหลุดของเดือน (เฉพาะคนที่เห็นฝั่ง Mc · คำนวณสดทุกครั้ง ไม่ขึ้นกับการปิดงวด) */
   drops?: DropRow[];
+  /** ไฟล์เบิก MCN (เฉพาะ Owner ที่ติ๊ก "ดู Cost MCN" + เห็นค่าจ้างฝั่ง Mc) */
+  mcn?: McnClaim;
   scope: OwnerScope; // ฝั่งที่ Owner คนนี้เห็นได้ (ฝั่งที่ไม่มีสิทธิ์ส่งมาเป็นรายการว่าง)
   /** ฝั่งที่ดูได้อย่างเดียว = ไม่ส่งค่าจ้างมา (ซ่อนคอลัมน์ยอดเงิน) */
   payHidden?: { mc: boolean; admin: boolean };

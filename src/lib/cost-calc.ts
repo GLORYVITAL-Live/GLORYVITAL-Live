@@ -24,8 +24,8 @@ export type CostApp = "TikTok" | "Shopee";
  */
 export type CostSee = { mc: boolean; admin: boolean; agency: boolean; gmv: boolean; gmvApp?: CostApp | null; hideOwners?: string[] };
 /**
- * กลุ่มที่บัญชีดูได้จำกัด (Data analytics แบบดูอย่างเดียว / เฉพาะช่องทาง เช่น สิง) ไม่เห็นในหน้า Cost / ROI
- *   ผู้ใช้ขอ 2026-12-01: MCN ให้เจ้าของเห็นคนเดียว ไม่ให้สิงเห็น
+ * กลุ่มที่ซ่อนจากคนที่ไม่ได้ติ๊ก "ดู Cost MCN" (src/lib/mcn.ts · ยังไม่ได้รัน SQL = ซ่อนจากบัญชีที่ดู Data analytics ได้จำกัด)
+ *   ผู้ใช้ขอ 2026-12-01: MCN ให้เจ้าของเห็น ไม่ให้สิงเห็น
  */
 export const HIDDEN_FOR_LIMITED = ["MCN"];
 /** ตัดแถว / กลุ่มที่บัญชีนี้ไม่เห็น */

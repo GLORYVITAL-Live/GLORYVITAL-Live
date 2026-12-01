@@ -79,6 +79,8 @@ type Person = {
   can_manage_quota?: boolean;
   /** Owner: ดูสรุป Mc TikTok (GMV / ROI) ได้แม้ไม่มีสิทธิ์ Analytics (ไม่มี = ยังไม่ได้รัน SQL 20261204000000_tiktok_mc_report) */
   can_view_tiktok_mc?: boolean;
+  /** ดู Cost MCN (ส่งมาเฉพาะตอนคนที่เปิดดูเห็น MCN เอง) */
+  can_view_mcn?: boolean;
   /** Owner: Data analytics เฉพาะช่องทางนี้ · null = ทุกช่องทาง (ไม่มี = ยังไม่ได้รัน SQL 20261206000000_analytics_platform) */
   analytics_platform?: AnalyticsPlatform | null;
   /** ทีมอื่น: ชื่อทีม / แผนก (ไม่มี = ยังไม่ได้รัน SQL 20261110000000_equipment_loans) */
@@ -518,6 +520,7 @@ export function StaffManager({ scope, canGrantPlan = false }: { scope: OwnerScop
           docsAdminReady={data.staff.some((p) => p.can_view_pay_docs_admin !== undefined)}
           quotaReady={data.staff.some((p) => p.can_manage_quota !== undefined)}
           tiktokReady={data.staff.some((p) => p.can_view_tiktok_mc !== undefined)}
+          mcnReady={data.staff.some((p) => p.can_view_mcn !== undefined)}
           platformReady={data.staff.some((p) => p.analytics_platform !== undefined)}
           others={editing === "new" ? [] : data.staff.filter((p) => p.role === editing.role && p.id !== editing.id)}
           onClose={(changed) => {
@@ -655,8 +658,10 @@ function DuplicatePanel({ role, groups, onMerged }: { role: "mc" | "admin"; grou
   );
 }
 
-function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan, viewReady, notifyReady, teamReady, docsScope, docsAdminReady, quotaReady, tiktokReady, platformReady, others, onClose }: {
+function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan, viewReady, notifyReady, teamReady, docsScope, docsAdminReady, quotaReady, tiktokReady, mcnReady, platformReady, others, onClose }: {
   person: Person | null;
+  /** คนที่เปิดดูเห็น Cost MCN และรัน SQL 20261207000000_view_mcn แล้ว (ส่งค่า can_view_mcn มา) = มีช่องติ๊กนี้ */
+  mcnReady: boolean;
   /** รัน SQL 20261206000000_analytics_platform แล้ว (มีคอลัมน์ช่องทาง Data analytics) */
   platformReady: boolean;
   /** แสดงปุ่มลบคนนี้ (Mc / Admin = เฉพาะเจ้าของระบบ) */
@@ -738,6 +743,8 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
   const [quota, setQuota] = useState(person?.can_manage_quota ?? false);
   // ดูสรุป Mc TikTok (ผลงาน Mc) — คนที่ดู Analytics ได้ + จัดการ Mc เห็นอยู่แล้ว
   const [tiktokView, setTiktokView] = useState(person?.can_view_tiktok_mc ?? false);
+  // ดู Cost MCN (หน้า Cost / ROI + ไฟล์เบิก MCN) — ช่องนี้มีเฉพาะตอนคนที่เปิดดูเห็น MCN เอง
+  const [mcnView, setMcnView] = useState(person?.can_view_mcn ?? false);
   // ช่องทาง Data analytics (null = ทุกช่องทาง) · ไม่มีสิทธิ์ Data analytics = ล้างเป็นทุกช่องทาง
   const [aPlatform, setAPlatform] = useState<AnalyticsPlatform | null>(person?.analytics_platform ?? null);
   const platformValue = perm.analytics === "none" ? null : aPlatform;
@@ -831,6 +838,8 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
         ...(role === "owner" && !isMe && (quotaReady || quota) ? { can_manage_quota: quota } : {}),
         // ดูสรุป Mc TikTok: ส่งเมื่อรัน SQL แล้ว หรือติ๊กไว้ (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
         ...(role === "owner" && !isMe && (tiktokReady || tiktokView) ? { can_view_tiktok_mc: tiktokView } : {}),
+        // ดู Cost MCN: ส่งเฉพาะคนที่เห็นช่องนี้ (เห็น MCN เอง)
+        ...(role === "owner" && !isMe && mcnReady ? { can_view_mcn: mcnView } : {}),
         // ช่องทาง Data analytics: ส่งเมื่อรัน SQL แล้ว หรือเลือกเฉพาะช่องทาง (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
         ...(role === "owner" && !isMe && (platformReady || platformValue) ? { analytics_platform: platformValue } : {}),
         // รับอีเมลแจ้งยกเลิก (ตั้งให้ตัวเองได้) ส่งเมื่อรัน SQL แล้ว หรือติ๊กไว้ (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
@@ -1322,6 +1331,23 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
                 </span>
               </span>
             </Label>
+            {mcnReady ? (
+              <Label className="mt-2 items-start border-t pt-2 leading-snug font-normal">
+                <Checkbox
+                  checked={mcnView} disabled={isMe}
+                  onCheckedChange={(v) => setMcnView(v === true)} className="mt-0.5"
+                />
+                <span>
+                  <span className="font-medium">ดู Cost MCN</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {isMe
+                      ? "แก้สิทธิ์ของตัวเองไม่ได้"
+                      : "เห็นกลุ่ม MCN ในหน้า Cost / ROI (รายเดือน / Shopee รายปี / เรท Agency) + ปุ่ม \"ไฟล์เบิก MCN\" ในสรุปรายเดือน · ไม่ติ๊ก = ไม่เห็น MCN เลย · ช่องนี้เห็นเฉพาะคนที่ดู Cost MCN ได้"}
+                    {!isMe && mcnView && perm.mc !== "edit" ? <span className="block text-destructive">ไฟล์เบิก MCN ต้องจัดการฝั่ง Mc ได้ด้วย (เห็นค่าจ้าง)</span> : null}
+                  </span>
+                </span>
+              </Label>
+            ) : null}
           </fieldset>
         ) : null}
 

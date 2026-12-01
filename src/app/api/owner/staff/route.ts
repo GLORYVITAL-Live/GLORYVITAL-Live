@@ -7,6 +7,7 @@ import { monthKey } from "@/lib/format";
 import { notifyNewSlots, notifySlotChanges } from "@/lib/notifications";
 import { parseTierHours } from "@/lib/pay";
 import { lockBeforeRateChange } from "@/lib/pay-months";
+import { mcnAccess } from "@/lib/mcn";
 import { LIVE_PLATFORM_RE, liveTeamOf, type LiveTeam } from "@/lib/live-team";
 import { docsCan, payDocsScope, payDocsStatus } from "@/lib/pay-docs-db";
 import { staffChangeText } from "@/lib/staff-history";
@@ -156,6 +157,8 @@ function clean(role: Role, body: Record<string, unknown>, partial: boolean) {
     if ("can_manage_quota" in body) out.can_manage_quota = body.can_manage_quota === true;
     // ดูสรุป Mc TikTok (SQL 20261204000000_tiktok_mc_report): บันทึกเฉพาะตอนส่งมา (ตั้งได้เฉพาะ Owner ที่จัดการได้ทั้งคู่ — ตรวจใน POST / PATCH)
     if ("can_view_tiktok_mc" in body) out.can_view_tiktok_mc = body.can_view_tiktok_mc === true;
+    // ดู Cost MCN (SQL 20261207000000_view_mcn): บันทึกเฉพาะตอนส่งมา (ตั้งได้เฉพาะคนที่เห็น MCN — ตรวจใน POST / PATCH)
+    if ("can_view_mcn" in body) out.can_view_mcn = body.can_view_mcn === true;
     // ช่องทาง Data analytics (SQL 20261206000000_analytics_platform): null = ทุกช่องทาง · บันทึกเฉพาะตอนส่งมา (ตั้งได้เฉพาะ Owner ที่จัดการได้ทั้งคู่)
     if ("analytics_platform" in body) out.analytics_platform = analyticsPlatformOf(body.analytics_platform);
   }
@@ -170,6 +173,7 @@ const noPayDocsGrant = () => fail("ติ๊ก / เอาสิทธิ์ด
 const docsSql = (msg: string) => /can_view_pay_docs_admin/.test(msg) ? "ต้องรัน SQL 20261106000000_pay_docs_admin ใน Supabase ก่อน ถึงจะตั้งสิทธิ์ดูเอกสารฝั่ง Admin แยกได้"
   : /can_manage_quota/.test(msg) ? "ต้องรัน SQL 20261107000000_mc_quota ใน Supabase ก่อน ถึงจะตั้งสิทธิ์กำหนดสิทธิ์จอง Mc ได้"
   : /can_view_tiktok_mc/.test(msg) ? "ต้องรัน SQL 20261204000000_tiktok_mc_report ใน Supabase ก่อน ถึงจะตั้งสิทธิ์ดูสรุป Mc TikTok ได้"
+  : /can_view_mcn/.test(msg) ? "ต้องรัน SQL 20261207000000_view_mcn ใน Supabase ก่อน ถึงจะตั้งสิทธิ์ดู Cost MCN ได้"
   : /analytics_platform/.test(msg) ? ANALYTICS_PLATFORM_SQL : msg;
 const ANALYTICS_PLATFORM_SQL = "ต้องรัน SQL 20261206000000_analytics_platform ใน Supabase ก่อน ถึงจะตั้งช่องทาง Data analytics ได้";
 
@@ -194,6 +198,7 @@ const needViewSql = (msg: string) =>
     : /notify_cancel/.test(msg) ? "ต้องรัน SQL 20261020000000_notify_cancel ใน Supabase ก่อน ถึงจะตั้งรับอีเมลแจ้งยกเลิกได้"
     : VIEW_COL_RE.test(msg) ? "ต้องรัน SQL 20261018000000_view_only ใน Supabase ก่อน ถึงจะตั้งสิทธิ์แบบดูได้อย่างเดียวได้" : msg;
 const noPlanGrant = () => fail("ติ๊ก / เอาสิทธิ์ Plan Slot Live ออกได้เฉพาะคนที่มีสิทธิ์นี้", 403);
+const noMcnGrant = () => fail("ติ๊ก / เอาสิทธิ์ดู Cost MCN ออกได้เฉพาะคนที่เห็น Cost MCN", 403);
 
 /**
  * ลบรายชื่อ Mc / Admin ได้ไหม — staff.can_delete_staff (SQL 20261112000000_delete_staff · ตั้งด้วย SQL เท่านั้น ไม่มีช่องในหน้าพนักงาน)
@@ -284,6 +289,11 @@ export async function GET() {
   // Owner ที่ติ๊ก "ดูสรุป Mc TikTok" (ยังไม่ได้รัน SQL 20261204000000_tiktok_mc_report = ไม่มีช่องนี้)
   const { data: tiktokRows, error: tiktokErr } = await db.from("staff").select("id, can_view_tiktok_mc").eq("role", "owner");
   const tiktokView = new Map((tiktokErr ? [] : tiktokRows ?? []).map((x) => [x.id as number, x.can_view_tiktok_mc === true]));
+  // Owner ที่ติ๊ก "ดู Cost MCN": บอกเฉพาะคนที่เห็น MCN เอง (คนอื่นไม่เห็นช่องนี้เลย · ยังไม่ได้รัน SQL = ไม่มีช่องนี้)
+  const mcnRows = (await mcnAccess(r.me)) === true
+    ? await db.from("staff").select("id, can_view_mcn").eq("role", "owner").then(({ data: d, error: e }) => (e ? [] : d ?? []))
+    : [];
+  const mcnView = new Map(mcnRows.map((x) => [x.id as number, x.can_view_mcn === true]));
   // ช่องทาง Data analytics ของ Owner (ยังไม่ได้รัน SQL 20261206000000_analytics_platform = ไม่มีช่องนี้)
   const { data: apRows, error: apErr } = await db.from("staff").select("id, analytics_platform").eq("role", "owner");
   const analyticsPlatform = new Map((apErr ? [] : apRows ?? []).map((x) => [x.id as number, analyticsPlatformOf(x.analytics_platform)]));
@@ -309,6 +319,7 @@ export async function GET() {
       ...(payTo.has(s.id) ? { pay_to_id: payTo.get(s.id) } : {}),
       ...(quotaMgr.has(s.id) ? { can_manage_quota: quotaMgr.get(s.id) } : {}),
       ...(tiktokView.has(s.id) ? { can_view_tiktok_mc: tiktokView.get(s.id) } : {}),
+      ...(mcnView.has(s.id) ? { can_view_mcn: mcnView.get(s.id) } : {}),
       ...(analyticsPlatform.has(s.id) ? { analytics_platform: analyticsPlatform.get(s.id) } : {}),
       ...(teamName.has(s.id) ? { team_name: teamName.get(s.id) } : {}),
       ...(docViewers.get(s.id) ?? {}),
@@ -350,6 +361,9 @@ export async function POST(request: Request) {
   // ดูสรุป Mc TikTok: ให้ได้เฉพาะ Owner ที่จัดการได้ทั้ง Mc และ Admin · ไม่ติ๊ก = ค่าเริ่มต้น (ไม่ต้องส่ง)
   if (c.data?.can_view_tiktok_mc && !r.scope.full) return noRole("owner");
   if (c.data && !c.data.can_view_tiktok_mc) delete c.data.can_view_tiktok_mc;
+  // ดู Cost MCN: ให้ได้เฉพาะคนที่เห็น MCN เอง · ไม่ติ๊ก = ค่าเริ่มต้น (ไม่ต้องส่ง)
+  if (c.data?.can_view_mcn && (await mcnAccess(r.me)) !== true) return noMcnGrant();
+  if (c.data && !c.data.can_view_mcn) delete c.data.can_view_mcn;
   // ช่องทาง Data analytics: กติกาเดียวกัน · ทุกช่องทาง (null) = ค่าเริ่มต้น ไม่ต้องส่ง
   if (c.data?.analytics_platform && !r.scope.full) return noRole("owner");
   if (c.data && !c.data.analytics_platform) delete c.data.analytics_platform;
@@ -446,6 +460,17 @@ export async function PATCH(request: Request) {
         if (isMe) return fail("แก้สิทธิ์ของตัวเองไม่ได้ ให้ Owner คนอื่นที่มีสิทธิ์ทั้ง Mc และ Admin แก้ให้");
         if (!r.scope.full) return noRole("owner");
         (cur as Record<string, unknown>).can_view_tiktok_mc = before;
+      }
+    }
+    // ดู Cost MCN: แก้ของตัวเองไม่ได้ · ให้ / เอาออกได้เฉพาะคนที่เห็น MCN เอง · ไม่เปลี่ยน = ไม่ส่ง
+    if ("can_view_mcn" in changes) {
+      const { data: m, error: mErr } = await db.from("staff").select("can_view_mcn").eq("id", id).maybeSingle();
+      const before = !mErr && m?.can_view_mcn === true;
+      if (changes.can_view_mcn === before) delete changes.can_view_mcn;
+      else {
+        if (isMe) return fail("แก้สิทธิ์ของตัวเองไม่ได้ ให้ Owner คนอื่นที่เห็น Cost MCN แก้ให้");
+        if ((await mcnAccess(r.me)) !== true) return noMcnGrant();
+        (cur as Record<string, unknown>).can_view_mcn = before;
       }
     }
     // ช่องทาง Data analytics: กติกาเดียวกัน (แก้ของตัวเองไม่ได้ · เฉพาะ Owner ที่จัดการได้ทั้งคู่ · ไม่เปลี่ยน = ไม่ส่ง)

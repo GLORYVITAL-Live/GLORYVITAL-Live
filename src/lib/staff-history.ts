@@ -12,7 +12,7 @@ const LABEL: Record<string, string> = {
   notify_cancel_mc: "รับเมลยกเลิก Mc", notify_cancel_admin: "รับเมลยกเลิก Admin", live_platform: "ทีมไลฟ์",
   can_view_pay_docs: "ดูเอกสารของ Mc", can_view_pay_docs_admin: "ดูเอกสารของ Admin", can_manage_quota: "กำหนดสิทธิ์จอง Mc", can_view_tiktok_mc: "ดูสรุป Mc TikTok",
   team_name: "ทีม / แผนก", can_manage_briefs: "บรีฟการแต่งตัว", shopee_rate: "ค่าจ้าง Shopee", pay_to_id: "จ่ายค่าตัวผ่าน",
-  travel_allowance: "ค่ารถ", analytics_platform: "ช่องทาง Data analytics",
+  travel_allowance: "ค่ารถ", analytics_platform: "ช่องทาง Data analytics", can_view_mcn: "ดู Cost MCN",
 };
 
 function show(key: string, v: unknown) {

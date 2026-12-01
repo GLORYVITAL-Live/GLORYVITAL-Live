@@ -6,6 +6,7 @@ import { fmtDayMonth, fmtDayShort, monthKey, monthLabel, money, num, parseKey, t
 import { fmtGmv } from "@/lib/gmv";
 import { bonusPaidMinutes, lateCut, slotPaidHours, slotPay, tiersLabel } from "@/lib/pay";
 import { hasRateOf, itemRate, payOfItems, rateOf, shopeeRateOf, travelOf, type PayType } from "@/lib/owner-pay";
+import { MCN_CLAIM_NAME, mcnPart, mcnSlotMoney, mcnTotals, type McnClaim } from "@/lib/mcn-calc";
 import { useLocal, writeLocal } from "@/lib/hooks";
 import { ChevronRightIcon, LockIcon, LockOpenIcon } from "lucide-react";
 import { SortHead, sortRows, STICKY_CELL, STICKY_HEAD, type SortState } from "@/components/SortHead";
@@ -276,9 +277,12 @@ const CLAIM_HEAD = ["ชื่อ", "Name", "channel", "วันที่ live"
  *   ราคาต่อชั่วโมง = เรทของแต่ละคิว (คิว Shopee = เรท Shopee ถ้าตั้งแยก) · คืนยอดรวม (ไม่มีคนเลย = null)
  *   Admin ที่มีค่ารถ: เพิ่มคอลัมน์ "ค่ารถ" ก่อน Total (แบบไฟล์ของฝ่ายบัญชี) Total รวมค่ารถแล้ว · travelCol = มีคอลัมน์นี้
  */
-function claimRows(out: SheetParts, data: OwnerSummary, type: Type, keep: (d: OwnerDetail) => boolean, title: string, titleBg: string, totalLabel: string) {
+function claimRows(
+  out: SheetParts, data: OwnerSummary, type: Type, keep: (d: OwnerDetail) => boolean, title: string, titleBg: string, totalLabel: string,
+  mcn: ReturnType<typeof mcnPart> = null,
+) {
   const { people, salaried, noRate } = claimPeople(data, type, keep);
-  if (!people.length) return null;
+  if (!people.length && !mcn) return null;
   const travelCol = people.some(({ items }) => items.some((d) => d.travel));
   const tv = (cell: Cell) => (travelCol ? [cell] : []);
   const { rows, rowStyles, cellStyles } = out;
@@ -310,11 +314,27 @@ function claimRows(out: SheetParts, data: OwnerSummary, type: Type, keep: (d: Ow
     grandHours += items.reduce((a, d) => a + d.hours, 0);
     rows.push([]);
   }
+  // MCN (เฉพาะคนที่ติ๊ก "ดู Cost MCN"): คิวกลุ่ม MCN ในแพลน × เรท MCN ต่อท้าย Mc ของแพลตฟอร์มเดียวกัน แบบบล็อกรายคน
+  const mcnRate = mcn?.rate ?? 0;
+  if (mcn && mcnRate) {
+    mcn.slots.forEach((s, i) => {
+      cellStyles[`${rows.length}:3`] = channelStyle(s.platform);
+      rows.push([
+        "", i === 0 ? MCN_CLAIM_NAME : "", MCN_CLAIM_NAME, s.platform, fmtDayMonth.format(parseKey(s.date)), shortTime(s.start), shortTime(s.end),
+        s.hours, { v: mcnRate, f: "int" }, { v: mcnSlotMoney(s, mcnRate), f: "int" }, ...tv(null),
+        i === mcn.slots.length - 1 ? { v: mcn.total, f: "money" } : null, null, "MCN · ชั่วโมงตามแพลน",
+      ]);
+    });
+    grand += mcn.total;
+    grandHours += mcn.hours;
+    rows.push([]);
+  }
   rowStyles[rows.length] = { bg: "F3F3F3", bold: true, border: true };
   rows.push([
-    "", totalLabel, `${people.length} คน`, "", "", "", "", round2(grandHours), "", "", ...tv({ v: grandTravel, f: "money" }),
+    "", totalLabel, `${people.length + (mcn && mcnRate ? 1 : 0)} คน`, "", "", "", "", round2(grandHours), "", "", ...tv({ v: grandTravel, f: "money" }),
     { v: grand, f: "money" }, grandGmv ? { v: round2(grandGmv), f: "money" } : null, "",
   ]);
+  if (mcn && !mcnRate) rows.push([], ["", `ไม่อยู่ในไฟล์เบิก: ${MCN_CLAIM_NAME} ${mcn.slots.length} คิว (ยังไม่ได้ตั้งเรท MCN ของเดือนนี้ — Analytics > Cost / ROI > เรท Agency)`]);
   if (salaried.length || noRate.length) rows.push([]);
   if (salaried.length) rows.push(["", `ไม่อยู่ในไฟล์เบิก (${type} ประจำ ได้เงินเดือน): ${salaried.map((p) => p.name).join(", ")}`]);
   if (noRate.length) rows.push(["", `ไม่อยู่ในไฟล์เบิก (ยังไม่ได้ตั้งค่าจ้างรายชั่วโมง): ${noRate.map((p) => p.name).join(", ")}`]);
@@ -328,10 +348,11 @@ const claimWidths = (travelCol: boolean) => (travelCol ? [...CLAIM_WIDTHS.slice(
 /**
  * กลุ่มในไฟล์ของฝ่ายบัญชี: Mc Shopee / Mc TikTok / Admin เสริม (Admin มีแต่ TikTok)
  *   Mc ที่ไลฟ์ทั้งสองแพลตฟอร์มอยู่ทั้งกลุ่ม Shopee และ TikTok (แยกยอด + ค่าตัว/ชม. ของแต่ละแพลตฟอร์ม)
+ *   mcn = แพลตฟอร์มของคิว MCN ที่ต่อท้ายกลุ่มนี้ (เฉพาะคนที่ติ๊ก "ดู Cost MCN" — เซิร์ฟเวอร์ส่ง data.mcn มาให้เฉพาะคนนั้น)
  */
-const ACCOUNT_GROUPS: { type: Type; keep: (d: OwnerDetail) => boolean; fee: string; item: string; detail: string; bg: string }[] = [
-  { type: "Mc", keep: (d) => !!d.shopee, fee: "MC LIVESTREAM Shopee Fee", item: "MC LIVESTREAM Shopee-", detail: "MC LIVESTREAMING Shopee", bg: "FF9900" },
-  { type: "Mc", keep: (d) => !d.shopee, fee: "MC LIVESTREAM Tiktok Fee", item: "MC LIVESTREAM Tiktok-", detail: "MC LIVESTREAMING Tiktok", bg: "000000" },
+const ACCOUNT_GROUPS: { type: Type; keep: (d: OwnerDetail) => boolean; fee: string; item: string; detail: string; bg: string; mcn?: string }[] = [
+  { type: "Mc", keep: (d) => !!d.shopee, fee: "MC LIVESTREAM Shopee Fee", item: "MC LIVESTREAM Shopee-", detail: "MC LIVESTREAMING Shopee", bg: "FF9900", mcn: "Shopee" },
+  { type: "Mc", keep: (d) => !d.shopee, fee: "MC LIVESTREAM Tiktok Fee", item: "MC LIVESTREAM Tiktok-", detail: "MC LIVESTREAMING Tiktok", bg: "000000", mcn: "TikTok" },
   { type: "Admin", keep: () => true, fee: "ADMIN LIVESTREAM Tiktok Fee", item: "ADMIN LIVESTREAM Tiktok-", detail: "Adminเสริม Tiktok", bg: "000000" },
 ];
 
@@ -347,7 +368,7 @@ function detailBlocks(out: SheetParts, data: OwnerSummary, list: typeof ACCOUNT_
     const start = out.rows.length;
     if (start) out.rows.push([], []);
     const title = `สรุปรายละเอียดชั่วโมงทำงาน ${g.detail} รอบ ${dmy(first)} - ${dmy(last)}`;
-    const res = claimRows(out, data, g.type, g.keep, title, g.bg, "Grand Total");
+    const res = claimRows(out, data, g.type, g.keep, title, g.bg, "Grand Total", mcnPart(data.mcn, g.mcn));
     if (!res) { out.rows.length = start; continue; }
     found = true;
     travelCol ||= res.travelCol;
@@ -455,7 +476,10 @@ function accountBook(data: OwnerSummary): ExportBook {
   let allNet = 0;
   for (const g of list) {
     const { people } = claimPeople(data, g.type, g.keep);
-    if (!people.length) continue;
+    // MCN ต่อท้ายกลุ่มแพลตฟอร์มเดียวกัน (เฉพาะคนที่ติ๊ก "ดู Cost MCN" + ตั้งเรทเดือนนี้แล้ว)
+    const mcnRaw = mcnPart(data.mcn, g.mcn);
+    const mcn = mcnRaw?.rate ? mcnRaw : null;
+    if (!people.length && !mcn) continue;
     if (sum.rows.length) sum.rows.push([], []);
     sum.rowStyles[sum.rows.length] = { bg: "FFFFFF", bold: true };
     sum.rows.push([`รายการเบิกสำหรับ ${g.fee}`]);
@@ -479,6 +503,15 @@ function accountBook(data: OwnerSummary): ExportBook {
         "", "", "", p.name, "", rates.join(" · "), "",
       ]);
     });
+    if (mcn) {
+      const tax = whtOf(mcn.total);
+      net += mcn.total; wht += tax; paid += mcn.total - tax;
+      sum.rowStyles[sum.rows.length] = BORDER;
+      sum.rows.push([
+        people.length + 1, `${g.item}${MCN_CLAIM_NAME}`, { v: mcn.total, f: "money" }, { v: mcn.total - tax, f: "money" }, tax ? { v: tax, f: "money" } : "", 0,
+        "", "", "", MCN_CLAIM_NAME, "", String(mcn.rate), "",
+      ]);
+    }
     allNet += net;
     sum.rowStyles[sum.rows.length] = { bg: "F3F3F3", bold: true, border: true };
     sum.rows.push(["", "ยอดเบิกทั้งหมด", { v: net, f: "money" }, { v: paid, f: "money" }, { v: wht, f: "money" }, "", "", "", "", "", "", "", ""]);
@@ -498,6 +531,78 @@ function accountBook(data: OwnerSummary): ExportBook {
       // ชื่อแผ่นงานยาวได้ไม่เกิน 31 ตัวอักษร (Excel)
       { name: `รอบเบิกจ่าย ${round}`.slice(0, 31), ...sum, header: -1, colWidths: [7, 34, 14, 14, 14, 11, 12, 14, 18, 14, 16, 12, 14] },
       { name: `Details รอบเบิกจ่าย ${round}`.slice(0, 31), ...det, header: -1, colWidths: CLAIM_WIDTHS },
+    ],
+  };
+}
+
+// ---------- ไฟล์เบิก MCN (เฉพาะ Owner ที่ติ๊ก "ดู Cost MCN") ----------
+
+/**
+ * ไฟล์เบิก MCN แบบไฟล์ของฝ่ายบัญชี: "รอบเบิกจ่าย MCN" (บรรทัดละแพลตฟอร์ม · หัก ณ ที่จ่าย 3%) + "Details MCN" (คิวในแพลนทีละวัน)
+ *   ยอด = ชั่วโมงในแพลน (Plan Slot Live กลุ่ม MCN ทั้งเดือน) × เรท MCN ของเดือน (หน้า Cost / ROI) — src/lib/mcn-calc.ts
+ */
+function mcnBook(c: McnClaim): ExportBook {
+  if (!c.slots.length) throw new Error("เดือนนี้ไม่มีคิว MCN ในหน้า Plan");
+  if (!c.rate) throw new Error("ยังไม่ได้ตั้งเรท MCN ของเดือนนี้ (ตั้งที่ Analytics > Cost / ROI > เรท Agency)");
+  const rate = c.rate;
+  const round = madeOn();
+  const { first, last } = monthSpan(c.month);
+  const t = mcnTotals(c);
+  const item = (p: string) => `MC LIVESTREAM ${p === "Shopee" ? "Shopee" : "Tiktok"}-${MCN_CLAIM_NAME}`;
+
+  const sum: SheetParts = { rows: [], rowStyles: {}, cellStyles: {} };
+  const HEAD = ["ลำดับ", "รายการ", "ยอดเต็ม (Net.)", "ยอดเงินเบิก", "หัก ณ ที่จ่าย3%", "หัก Vat 7%", "ธนาคาร", "เลขที่บัญชี", "ชื่อบัญชี", "เอกสารแนบ", "ใบเสนอราคา", "ค่าตัว/ชม.", "เอกสารรับเงิน"];
+  sum.rowStyles[0] = { bg: "FFFFFF", bold: true };
+  sum.rows.push(["รายการเบิกสำหรับ MC LIVESTREAM Fee (MCN)"], []);
+  sum.rowStyles[sum.rows.length] = { bg: "D9D9D9", bold: true, border: true, align: "center" };
+  sum.rows.push(HEAD);
+  let paid = 0, wht = 0;
+  t.groups.forEach((g, i) => {
+    const tax = whtOf(g.total);
+    wht += tax; paid += g.total - tax;
+    sum.rowStyles[sum.rows.length] = BORDER;
+    sum.rows.push([
+      i + 1, item(g.platform), { v: g.total, f: "money" }, { v: g.total - tax, f: "money" }, tax ? { v: tax, f: "money" } : "", 0,
+      "", "", "", MCN_CLAIM_NAME, "", `${rate} · ${num(g.hours)} ชม.`, "",
+    ]);
+  });
+  sum.rowStyles[sum.rows.length] = { bg: "F3F3F3", bold: true, border: true };
+  sum.rows.push(["", "ยอดเบิกทั้งหมด", { v: t.total, f: "money" }, { v: paid, f: "money" }, { v: wht, f: "money" }, "", "", "", "", "", "", "", ""]);
+  sum.rows.push([], [], ["", `รวม ${money(t.total)} บาท · ${num(t.hours)} ชม. × ${rate} บาท/ชม. ตามแพลน (Plan Slot Live กลุ่ม MCN) · รอบ ${dmy(first)} - ${dmy(last)}`], [], []);
+  sum.rows.push(["", "...............................................", "", "", ".....................................................", "", "", "........................................................"]);
+  sum.rows.push(["", "(ผู้ทำจ่าย)", "", "", "(ผู้อนุมัติ)", "", "", "(ผู้อนุมัติ)"]);
+
+  const det: SheetParts = { rows: [], rowStyles: {}, cellStyles: {} };
+  const dm = (d: string) => `${Number(d.slice(8))} ${MONTHS_EN[Number(d.slice(5, 7)) - 1]}`;
+  for (const g of t.groups) {
+    if (det.rows.length) det.rows.push([], []);
+    const shopee = g.platform === "Shopee";
+    det.rowStyles[det.rows.length] = { bg: shopee ? "FF9900" : "000000", color: shopee ? "000000" : "FFFFFF", bold: true };
+    det.rows.push(["", `สรุปรายละเอียดชั่วโมงทำงาน MC LIVESTREAMING ${shopee ? "Shopee" : "Tiktok"} (MCN) รอบ ${dmy(first)} - ${dmy(last)}`]);
+    det.rowStyles[det.rows.length] = { bg: "F3F3F3", bold: true, border: true };
+    det.rows.push([madeOn(), ...CLAIM_HEAD]);
+    g.slots.forEach((s, i) => {
+      det.cellStyles[`${det.rows.length}:3`] = channelStyle(s.platform);
+      const lastRow = i === g.slots.length - 1;
+      det.rows.push([
+        "", i === 0 ? MCN_CLAIM_NAME : "", MCN_CLAIM_NAME, s.platform, fmtDayMonth.format(parseKey(s.date)), shortTime(s.start), shortTime(s.end),
+        s.hours, { v: rate, f: "int" }, { v: mcnSlotMoney(s, rate), f: "int" }, lastRow ? { v: g.total, f: "money" } : null, null, "ตามแพลน",
+      ]);
+    });
+    det.rows.push([]);
+    det.rowStyles[det.rows.length] = { bg: "F3F3F3", bold: true, border: true };
+    det.rows.push(["", "Grand Total", `${g.slots.length} คิว`, "", "", "", "", g.hours, "", "", { v: g.total, f: "money" }, null, ""]);
+    const pad = Array<Cell>(10).fill("");
+    det.rows.push([...pad, `Duration : ${dm(first)} - ${dm(last)}`]);
+    det.rowStyles[det.rows.length] = { bg: "F3F3F3", bold: true };
+    det.rows.push([...pad, "Total Cost", { v: g.total, f: "money" }]);
+  }
+
+  return {
+    title: `GLORY ไฟล์เบิก MCN ${monthLabel(c.month)}`,
+    sheets: [
+      { name: `รอบเบิกจ่าย MCN ${round}`.slice(0, 31), ...sum, header: -1, colWidths: [7, 34, 14, 14, 14, 11, 12, 14, 18, 14, 16, 16, 14] },
+      { name: `Details MCN ${round}`.slice(0, 31), ...det, header: -1, colWidths: CLAIM_WIDTHS },
     ],
   };
 }
@@ -574,6 +679,8 @@ function platformView(data: OwnerSummary, p: Exclude<Platform, "all">): OwnerSum
   return {
     ...data, details, mc: people("Mc", data.mc), admin: people("Admin", data.admin),
     drops: data.drops?.filter((d) => (p === "shopee") === d.shopee),
+    // คิว MCN (ไฟล์เบิก): เฉพาะแพลตฟอร์มที่เลือก
+    mcn: data.mcn && { ...data.mcn, slots: data.mcn.slots.filter((s) => (s.platform === "Shopee") === (p === "shopee")) },
     payments: {}, paySides: { mc: false, admin: false }, periods: undefined, changes: undefined, periodLog: undefined, canClose: false,
   };
 }
@@ -705,6 +812,8 @@ export function OwnerView({ requester = "" }: { requester?: string }) {
         {!hideAll ? <ExportMenu variant="default" label="ไฟล์เบิก" build={() => claimBook(view, requester)} /> : null}
         {/* รูปแบบไฟล์ของฝ่ายบัญชี: แยกกลุ่ม Mc Shopee / Mc TikTok / Admin เสมอ (ไม่ขึ้นกับปุ่มเลือกแพลตฟอร์ม) */}
         {!hideAll ? <ExportMenu label="สรุปรายการเบิก" build={() => accountBook(data)} /> : null}
+        {/* MCN: เฉพาะคนที่ติ๊ก "ดู Cost MCN" (เซิร์ฟเวอร์ไม่ส่งข้อมูลให้คนอื่น) · ไม่ขึ้นกับปุ่มเลือกแพลตฟอร์ม */}
+        {data.mcn ? <ExportMenu label="ไฟล์เบิก MCN" build={() => mcnBook(data.mcn!)} /> : null}
         <ExportMenu label={hideAll ? "ใบสรุปรายคน" : "ใบสรุปค่าจ้าง (ละเอียด)"} build={() => payrollBook(view)} />
         <ExportMenu label="รายคน-รายวัน" build={() => dailyBook(view)} />
         <ExportMenu label="สรุป" build={() => summaryBook(view)} />

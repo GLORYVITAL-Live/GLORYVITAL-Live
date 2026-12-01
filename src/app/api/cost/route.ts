@@ -2,6 +2,7 @@ import { cleanAgency, validRate } from "@/lib/agency-budget";
 import { analyticsOnly, fail, ok, requireMe, requirePlanner } from "@/lib/api";
 import { costReport, costTrend } from "@/lib/cost";
 import { HIDDEN_FOR_LIMITED } from "@/lib/cost-calc";
+import { MCN, mcnAccess } from "@/lib/mcn";
 import { createAdminClient } from "@/lib/supabase/server";
 
 // หน้า Cost: ค่าใช้จ่ายของทีมไลฟ์
@@ -19,9 +20,11 @@ export async function GET(request: Request) {
   const o = r.me.owner;
   // gmvApp = ดู Data analytics ได้เฉพาะช่องทางเดียว (GMV เฉพาะแถวของช่องทางนั้น)
   const gmvApp = analyticsOnly(r.me);
-  // ดู Data analytics แบบดูอย่างเดียว / เฉพาะช่องทาง (เช่น สิง) = ไม่เห็นกลุ่ม MCN (ผู้ใช้ขอ 2026-12-01)
+  // กลุ่ม MCN: เฉพาะคนที่ติ๊ก "ดู Cost MCN" (ผู้ใช้ขอ 2026-12-01) · ยังไม่ได้รัน SQL = บัญชีที่ดู Data analytics ได้จำกัด (เช่น สิง) ไม่เห็น
+  const mcn = await mcnAccess(r.me);
   const limited = !!o?.see.analytics && (!o.analytics || !!gmvApp);
-  const see = { mc: !!o?.mc, admin: !!o?.admin, agency: !!o?.plan, gmv: !!o?.see.analytics, gmvApp, hideOwners: limited ? HIDDEN_FOR_LIMITED : [] };
+  const hideMcn = mcn === null ? limited : !mcn;
+  const see = { mc: !!o?.mc, admin: !!o?.admin, agency: !!o?.plan, gmv: !!o?.see.analytics, gmvApp, hideOwners: hideMcn ? HIDDEN_FOR_LIMITED : [] };
   if (!see.mc && !see.admin && !see.agency) return fail("บัญชีนี้ไม่มีสิทธิ์ดูหน้า Cost", 403);
   const params = new URL(request.url).searchParams;
   try {
@@ -45,6 +48,8 @@ export async function POST(request: Request) {
     if (!agency || (x?.rate !== null && !validRate(x?.rate))) return fail("ข้อมูลเรท Agency ไม่ถูกต้อง");
     rates.push({ agency, rate: x.rate });
   }
+  // เรท MCN: เฉพาะคนที่เห็น Cost MCN (ยังไม่ได้รัน SQL = ตามเดิม)
+  if (rates.some((x) => x.agency === MCN) && (await mcnAccess(r.me)) === false) return fail("บัญชีนี้ไม่มีสิทธิ์ดู / ตั้งเรท MCN", 403);
   const db = createAdminClient();
   try {
     const set = rates.filter((x) => x.rate !== null).map((x) => ({ ...x, month, updated_by: r.me.email, updated_at: new Date().toISOString() }));
