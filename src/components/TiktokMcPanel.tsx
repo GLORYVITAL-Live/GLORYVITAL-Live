@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { fmtMonthLong, fmtMonthShort, monthKey } from "@/lib/format";
 import {
-  ROI_NOTE, achieveOf, baht, costPerHour, gmvPerHour, hrsText, peopleByRoi, pctText, roiOf, roiText, sumMonths,
+  ROI_NOTE, achieveOf, baht, costPerHour, gmvPerHour, hrsText, isSpanPeople, peopleByRoi, pctText, roiOf, roiText, sumMonths,
   type TiktokMcMonth, type TiktokMcPeople,
 } from "@/lib/tiktok-mc-calc";
 import { BarChart, TableView } from "@/components/LiveCharts";
@@ -41,6 +41,10 @@ export function TiktokMcPanel() {
   const [month, setMonth] = useState(thisMonth);
   const [months, setMonths] = useState<{ year: string; list: TiktokMcMonth[] } | null>(null);
   const [people, setPeople] = useState<TiktokMcPeople | null>(null);
+  // ราย Mc: รายเดือน / ทั้งปี (ผู้ใช้ขอ 2026-12-02 ค่าจ้าง + GMV ทั้งปีของ Mc ที่เตยดูแล เป็นสไลด์)
+  const [scope, setScope] = useState<"month" | "year">("month");
+  const [yearPeople, setYearPeople] = useState<{ year: string; data: TiktokMcPeople } | null>(null);
+  const [yearError, setYearError] = useState<{ year: string; message: string } | null>(null);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
 
@@ -61,6 +65,26 @@ export function TiktokMcPanel() {
       .catch(() => undefined);
     return () => { alive = false; };
   }, [month, tick]);
+
+  // ราย Mc ทั้งปี: โหลดเมื่อเปิดมุมมองทั้งปี หรือตอนกดสไลด์ (ใช้ซ้ำถ้าโหลดปีนั้นแล้ว)
+  const loadYearPeople = async (y: string) => {
+    if (yearPeople?.year === y) return yearPeople.data;
+    const res = await api<{ people: TiktokMcPeople }>(`/api/owner/tiktok-mc?peopleYear=${y}`);
+    if (!res.ok) throw new Error(res.message);
+    setYearPeople({ year: y, data: res.people });
+    return res.people;
+  };
+  useEffect(() => {
+    if (scope !== "year" || yearPeople?.year === year) return;
+    let alive = true;
+    api<{ people: TiktokMcPeople }>(`/api/owner/tiktok-mc?peopleYear=${year}`)
+      .then((res) => {
+        if (!res.ok) throw new Error(res.message);
+        if (alive) setYearPeople({ year, data: res.people });
+      })
+      .catch((err) => { if (alive) setYearError({ year, message: (err as Error).message }); });
+    return () => { alive = false; };
+  }, [scope, year, yearPeople?.year, tick]);
 
   const years = Array.from({ length: Number(thisMonth.slice(0, 4)) - FIRST_YEAR + 1 }, (_, i) => String(FIRST_YEAR + i)).reverse();
   const list = months?.year === year ? months.list : null;
@@ -86,24 +110,43 @@ export function TiktokMcPanel() {
           <span className="ml-auto flex flex-wrap gap-2">
             <SlidesMenu
               label="สไลด์" title={`GLORY สรุป Mc TikTok ปี ${year}`} variant="default"
-              build={async () => (await import("@/lib/tiktok-mc-slides")).buildTiktokMcDeck({ year, months: list, people: shownPeople, exportedAt: stampNow() })}
+              build={async () => (await import("@/lib/tiktok-mc-slides")).buildTiktokMcDeck({ year, months: list, people: shownPeople, peopleYear: await loadYearPeople(year), exportedAt: stampNow() })}
             />
-            <ExportMenu label="ไฟล์ตัวเลข" size="sm" build={async () => (await import("@/lib/tiktok-mc-slides")).tiktokMcBook({ year, months: list, people: shownPeople })} />
+            <ExportMenu label="ไฟล์ตัวเลข" size="sm" build={async () => (await import("@/lib/tiktok-mc-slides")).tiktokMcBook({ year, months: list, people: shownPeople, peopleYear: await loadYearPeople(year) })} />
           </span>
         ) : null}
       </div>
-      <p className="text-xs text-muted-foreground">{ROI_NOTE} · สไลด์ใช้ราย Mc ของเดือนที่เลือกด้านล่าง</p>
+      <p className="text-xs text-muted-foreground">{ROI_NOTE} · สไลด์มีสรุปทั้งปีราย Mc (ค่าจ้าง vs GMV) และราย Mc ของเดือนที่เลือกด้านล่าง</p>
 
       {!list ? (error ? <LoadError title="โหลดสรุป Mc TikTok ไม่สำเร็จ" message={error} onRetry={() => setTick((n) => n + 1)} /> : <LoadingBlock className="h-64" />) : (
         <YearView list={list} />
       )}
 
       <Section
-        title="ROI ราย Mc"
-        note="ค่าจ้างจากระบบ (ต่อคิว) · GMV = ยอดที่กรอกใน slot / ประมาณจากไฟล์ Export · ไม่รวม Mc ประจำ (ไม่มีค่าจ้างรายชั่วโมง)"
+        title={scope === "year" ? `ROI ราย Mc · ทั้งปี ${year}` : "ROI ราย Mc"}
+        note="ค่าจ้างจากระบบ (ต่อคิว) · GMV = ยอดที่กรอกใน slot / ประมาณจากไฟล์ Export · ไม่รวม Mc ประจำ (ไม่มีค่าจ้างรายชั่วโมง) · ทั้งปีอาจต่างจากยอดรวมด้านบนที่ใช้ยอดจริงจากชีต"
       >
-        <MonthNav label={monText(month)} onPrev={() => goMonth(-1)} onNext={() => goMonth(1)} />
-        {!shownPeople ? <LoadingBlock className="h-40" /> : <PeopleTable data={shownPeople} />}
+        <div role="group" aria-label="ช่วงของราย Mc" className="inline-flex rounded-full border bg-muted p-0.5 text-xs">
+          {([["month", "รายเดือน"], ["year", "ทั้งปี"]] as const).map(([k, label]) => (
+            <button key={k} type="button" aria-pressed={scope === k} onClick={() => setScope(k)}
+              className={cn("rounded-full px-3 py-1 font-medium transition-colors", scope === k ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {scope === "month" ? (
+          <>
+            <MonthNav label={monText(month)} onPrev={() => goMonth(-1)} onNext={() => goMonth(1)} />
+            {!shownPeople ? <LoadingBlock className="h-40" /> : <PeopleTable data={shownPeople} />}
+          </>
+        ) : yearPeople?.year === year ? (
+          <>
+            <YearPeopleKpis data={yearPeople.data} />
+            <PeopleTable data={yearPeople.data} />
+          </>
+        ) : yearError?.year === year ? (
+          <LoadError title="โหลดราย Mc ทั้งปีไม่สำเร็จ" message={yearError.message} onRetry={() => { setYearError(null); setTick((n) => n + 1); }} />
+        ) : <LoadingBlock className="h-40" />}
       </Section>
     </div>
   );
@@ -191,7 +234,7 @@ function YearView({ list }: { list: TiktokMcMonth[] }) {
 
 function PeopleTable({ data }: { data: TiktokMcPeople }) {
   const list = peopleByRoi(data.people);
-  if (!list.length) return <p className="py-3 text-center text-sm text-muted-foreground">เดือนนี้ยังไม่มีคิว Mc ที่มีค่าจ้าง</p>;
+  if (!list.length) return <p className="py-3 text-center text-sm text-muted-foreground">{isSpanPeople(data) ? "ปีนี้" : "เดือนนี้"}ยังไม่มีคิว Mc ที่มีค่าจ้าง</p>;
   return (
     <>
       <div className="overflow-x-auto">
@@ -221,9 +264,21 @@ function PeopleTable({ data }: { data: TiktokMcPeople }) {
         </table>
       </div>
       <p className="mt-1.5 text-[11px] text-muted-foreground">
-        {data.open ? "เดือนนี้ยังไม่จบ · " : ""}ไม่รวม Mc ประจำ {data.salaried} คิว{data.unknown.slots ? ` · ยังไม่มียอด ${data.unknown.slots} คิว (ค่าจ้าง ${baht(data.unknown.cost)})` : ""} · เขียว = 3 อันดับแรก / แดง = 3 อันดับท้าย
+        {data.open ? (isSpanPeople(data) ? "เดือนล่าสุดยังไม่จบ · " : "เดือนนี้ยังไม่จบ · ") : ""}ไม่รวม Mc ประจำ {data.salaried} คิว{data.unknown.slots ? ` · ยังไม่มียอด ${data.unknown.slots} คิว (ค่าจ้าง ${baht(data.unknown.cost)})` : ""} · เขียว = 3 อันดับแรก / แดง = 3 อันดับท้าย
       </p>
     </>
+  );
+}
+
+/** ยอดรวมราย Mc ทั้งปี: ค่าจ้าง / GMV / ROI */
+function YearPeopleKpis({ data }: { data: TiktokMcPeople }) {
+  const t = data.people.reduce((a, p) => ({ cost: a.cost + p.cost, gmv: a.gmv + p.gmv, hours: a.hours + p.hours }), { cost: 0, gmv: 0, hours: 0 });
+  return (
+    <div className="grid grid-cols-3 gap-2">
+      <Kpi label="ค่าจ้าง Mc รวม" value={baht(t.cost)} sub={`${data.people.length} คน`} />
+      <Kpi label="GMV รวม" value={baht(t.gmv)} sub={hrsText(Math.round(t.hours))} />
+      <Kpi label="ROI" value={roiText(roiOf(t.gmv, t.cost))} sub="GMV ÷ ค่าจ้าง" />
+    </div>
   );
 }
 
