@@ -4,7 +4,7 @@ import { monthRange } from "@/lib/api";
 import { costCut, costRows, costTotals, visibleRows, type CostPlanSlot, type CostPoint, type CostReport, type CostRow, type CostSee } from "@/lib/cost-calc";
 import { withLockedForecasts } from "@/lib/cost-forecast";
 import { lockedForecasts } from "@/lib/cost-forecast-sync";
-import { parseCostSheet, sheetCoversPay, type CostSheetEntry } from "@/lib/cost-sheet";
+import { parseCommitHours, parseCostSheet, sheetCoversPay, type CommitCell, type CostSheetEntry } from "@/lib/cost-sheet";
 import { sameTimePrevMonth } from "@/lib/dashboard-calc";
 import { fetchAll, ownerSummary } from "@/lib/data";
 import { monthKey } from "@/lib/format";
@@ -23,27 +23,27 @@ const SHEET_TTL = 5 * 60_000;
 const addDays = (date: string, by: number) => new Date(Date.parse(`${date}T00:00:00Z`) + by * 86400_000).toISOString().slice(0, 10);
 const NO_PAY = { rates: { mc: {}, admin: {}, shopee: {}, defaultMc: 0, defaultAdmin: 0 }, mc: [], admin: [], details: [] };
 
-let sheetCache: { at: number; id: string; months: Map<string, CostSheetEntry[]> } | null = null;
+let sheetCache: { at: number; id: string; months: Map<string, CostSheetEntry[]>; commit: CommitCell[] } | null = null;
 
 /**
  * ค่าใช้จ่ายรายเดือนจากแท็บ "Sum 2" (ลิงก์อยู่ที่ settings.cost_sheet_id ไม่อยู่ในโค้ด เพราะ repo เป็น public · SQL 20261126000000_cost_sheet)
  *   ยังไม่ตั้งลิงก์ / ยังไม่รัน SQL = ใช้ตัวเลขระบบอย่างเดียว · อ่านไม่ได้ชั่วคราว = ใช้ชุดเดิมที่จำไว้ ไม่มีก็แจ้ง error แล้วใช้ตัวเลขระบบ
  */
-async function costSheet(): Promise<{ months: Map<string, CostSheetEntry[]>; ready: boolean; error: string | null }> {
+async function costSheet(): Promise<{ months: Map<string, CostSheetEntry[]>; commit: CommitCell[]; ready: boolean; error: string | null }> {
   const res = await readCostSheet();
   // เดือนที่ล็อค Forecast แล้ว: ใช้ชุดที่ล็อค (ตัวเลขในชีตเปลี่ยนทีหลังได้) · ยังไม่ได้รัน SQL = ใช้ชีตตามเดิม
   return { ...res, months: withLockedForecasts(res.months, await lockedForecasts().catch(() => [])) };
 }
 
-async function readCostSheet(): Promise<{ months: Map<string, CostSheetEntry[]>; ready: boolean; error: string | null }> {
+async function readCostSheet(): Promise<{ months: Map<string, CostSheetEntry[]>; commit: CommitCell[]; ready: boolean; error: string | null }> {
   const none = new Map<string, CostSheetEntry[]>();
   const { data, error } = await createAdminClient().from("settings").select("cost_sheet_id").eq("id", 1).maybeSingle();
-  if (error) return { months: none, ready: false, error: null };
+  if (error) return { months: none, commit: [], ready: false, error: null };
   const raw = String(data?.cost_sheet_id ?? "").trim();
-  if (!raw) return { months: none, ready: false, error: null };
+  if (!raw) return { months: none, commit: [], ready: false, error: null };
   const id = spreadsheetIdOf(raw);
-  if (!id) return { months: none, ready: true, error: "ลิงก์ชีตค่าใช้จ่ายไม่ถูกต้อง (settings.cost_sheet_id)" };
-  if (sheetCache?.id === id && Date.now() - sheetCache.at < SHEET_TTL) return { months: sheetCache.months, ready: true, error: null };
+  if (!id) return { months: none, commit: [], ready: true, error: "ลิงก์ชีตค่าใช้จ่ายไม่ถูกต้อง (settings.cost_sheet_id)" };
+  if (sheetCache?.id === id && Date.now() - sheetCache.at < SHEET_TTL) return { months: sheetCache.months, commit: sheetCache.commit, ready: true, error: null };
   try {
     const api = sheetsApi();
     const meta = await api.spreadsheets.get({ spreadsheetId: id, fields: "sheets.properties.title" });
@@ -51,13 +51,15 @@ async function readCostSheet(): Promise<{ months: Map<string, CostSheetEntry[]>;
     if (!tab) throw new Error('ไม่พบแท็บ "Sum 2"');
     // อ่านตามที่แสดงในชีต: หัวเดือนเก็บเป็นวันที่ ค่าดิบเป็นเลขวันที่ ไม่ใช่ "Nov 2026"
     const res = await api.spreadsheets.values.get({ spreadsheetId: id, range: `'${tab}'!A1:AZ200` });
-    const months = parseCostSheet(res.data.values ?? []);
-    sheetCache = { at: Date.now(), id, months };
-    return { months, ready: true, error: null };
+    const values = res.data.values ?? [];
+    const months = parseCostSheet(values);
+    const commit = parseCommitHours(values);
+    sheetCache = { at: Date.now(), id, months, commit };
+    return { months, commit, ready: true, error: null };
   } catch (err) {
-    if (sheetCache?.id === id) return { months: sheetCache.months, ready: true, error: null };
+    if (sheetCache?.id === id) return { months: sheetCache.months, commit: sheetCache.commit, ready: true, error: null };
     const msg = String((err as Error)?.message ?? err);
-    return { months: none, ready: true, error: /permission/i.test(msg) ? "บัญชีระบบเปิดชีตค่าใช้จ่ายไม่ได้ ต้องแชร์ชีตให้บัญชีที่เว็บใช้อยู่" : `อ่านชีตค่าใช้จ่ายไม่สำเร็จ: ${msg.slice(0, 160)}` };
+    return { months: none, commit: [], ready: true, error: /permission/i.test(msg) ? "บัญชีระบบเปิดชีตค่าใช้จ่ายไม่ได้ ต้องแชร์ชีตให้บัญชีที่เว็บใช้อยู่" : `อ่านชีตค่าใช้จ่ายไม่สำเร็จ: ${msg.slice(0, 160)}` };
   }
 }
 
@@ -186,4 +188,14 @@ export async function costTrend(year: string, see: CostSee): Promise<CostPoint[]
     out.push({ ...scopedTotals(rows, see), month: m.range.key, open: cut !== Infinity, rows });
   }
   return out;
+}
+
+/**
+ * Commit ชั่วโมงของปี (ตาราง HR ในแท็บ Sum 2: แถว Total เทียบ Target) — src/lib/commit-hours.ts คิดต่อ
+ *   apps = ช่องทางที่ดูได้ (ดู Data analytics ได้เฉพาะ Shopee = เฉพาะกลุ่ม Shopee)
+ */
+export async function commitHours(year: string, apps: ("Shopee" | "TikTok")[]) {
+  const sheet = await readCostSheet();
+  const cells = sheet.commit.filter((c) => c.month.startsWith(`${year}-`) && apps.includes(c.group === "Shopee" ? "Shopee" : "TikTok"));
+  return { cells, ready: sheet.ready, error: sheet.error };
 }
