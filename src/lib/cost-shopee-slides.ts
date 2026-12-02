@@ -2,8 +2,7 @@
 //   ปก / ตัวเลขหลัก / Cost รายเดือน (แท่งซ้อนตามกลุ่ม) / GMV รายเดือน / ROI รายเดือน / ตารางรายเดือน / แยกกลุ่มทั้งปี / Commit ชั่วโมง Shopee
 
 import type PptxGenJS from "pptxgenjs";
-import type { CommitYear } from "@/lib/commit-hours";
-import { commitYearSlides } from "@/lib/commit-slides";
+import { commitYearSlides, type CommitLoad } from "@/lib/commit-slides";
 import { costRatio, roiOf } from "@/lib/cost-calc";
 import { costGroups, freeGroupText, shopeeScopeText, type ShopeeYear } from "@/lib/cost-shopee";
 import {
@@ -17,8 +16,8 @@ export type ShopeeDeckInput = {
   shortMonth: (key: string) => string;
   monthLabel: (key: string) => string;
   exportedAt: string;
-  /** Commit ชั่วโมงของ Shopee ปีนี้ (src/lib/commit-hours.ts) · null / ไม่ส่ง = ไม่มีสไลด์ Commit */
-  commit?: CommitYear | null;
+  /** Commit ชั่วโมงของ Shopee ปีนี้ (src/lib/commit-hours.ts + error ตอนโหลด) · ไม่ส่ง = ไม่มีสไลด์ Commit */
+  commit?: CommitLoad | null;
 };
 
 /** สีของกลุ่ม (เหมือนเว็บ SHOPEE_COLOR ใน ShopeeCostYear.tsx) */
@@ -242,6 +241,6 @@ export async function buildShopeeCostDeck(o: ShopeeDeckInput, target: "pptx" | "
   }
 
   // 8) Commit ชั่วโมง Shopee ทั้งปี (ชั่วโมงไลฟ์เทียบ Target ในชีต Sum 2)
-  if (o.commit) commitYearSlides({ pres, shortMonth: o.shortMonth, monthLabel: o.monthLabel }, [o.commit], year);
+  if (o.commit) commitYearSlides({ pres, shortMonth: o.shortMonth, monthLabel: o.monthLabel }, o.commit, year);
   return finish(pres);
 }

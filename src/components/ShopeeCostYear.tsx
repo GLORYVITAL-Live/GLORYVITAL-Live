@@ -148,7 +148,7 @@ export function ShopeeCostYear() {
           <ExportMenu size="sm" label="ส่งออก" build={() => shopeeCostBook(year, y, monthLabel)} />
           <SlidesMenu label="สไลด์" title={`GLORY Shopee Cost ROI ${year}`} build={async (target) => buildShopeeCostDeck({
             year, data: y, shortMonth, monthLabel, exportedAt: bkkStamp(new Date().toISOString()),
-            commit: (await loadCommit(year))?.find((g) => g.group === "Shopee") ?? null,
+            commit: await loadCommit(year).then((c) => ({ ...c, groups: c.groups.filter((g) => g.group === "Shopee") })),
           }, target)} />
         </div>
       </div>

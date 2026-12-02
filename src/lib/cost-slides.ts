@@ -6,8 +6,7 @@
 import type PptxGenJS from "pptxgenjs";
 import { costMoM, costRatio, costTotals, roiOf, rowCost, rowSource, yearRows, type CostApp, type CostPoint, type CostReport, type CostRow } from "@/lib/cost-calc";
 import { hasBudget } from "@/lib/agency-budget";
-import type { CommitYear } from "@/lib/commit-hours";
-import { commitMonthSlide, commitYearSlides } from "@/lib/commit-slides";
+import { commitMonthSlide, commitYearSlides, type CommitLoad } from "@/lib/commit-slides";
 import { MC_COST_DIMS, mcCostRows, type CostReport as McCostReport } from "@/lib/mc-cost-calc";
 import {
   finish, lineChart, newDeck, pctColor, pctText, shapeBars, shapeLegend, sparkline,
@@ -26,8 +25,8 @@ export type CostDeckInput = {
   shortMonth: (key: string) => string;
   monthLabel: (key: string) => string;
   exportedAt: string;
-  /** Commit ชั่วโมงของปีนี้ (src/lib/commit-hours.ts commitYear) · null / ไม่ส่ง = ไม่มีสไลด์ Commit */
-  commit?: CommitYear[] | null;
+  /** Commit ชั่วโมงของปีนี้ (src/lib/commit-hours.ts commitYear + error ตอนโหลด) · ไม่ส่ง = ไม่มีสไลด์ Commit */
+  commit?: CommitLoad | null;
 };
 
 const baht = (v: number | null) => (v === null ? "-" : `฿${Math.round(v).toLocaleString("th-TH")}`);
@@ -195,7 +194,7 @@ export async function buildCostDeck(o: CostDeckInput, target: "pptx" | "gslides"
   }
 
   // 3.3) Commit ชั่วโมงของเดือนนี้ (ชั่วโมงไลฟ์เทียบ Target ในชีต Sum 2)
-  if (o.commit?.length) commitMonthSlide({ pres, shortMonth: o.shortMonth, monthLabel: o.monthLabel }, o.commit, report.month);
+  if (o.commit) commitMonthSlide({ pres, shortMonth: o.shortMonth, monthLabel: o.monthLabel }, o.commit, report.month);
 
   // 3.5) เทียบ MoM รายกลุ่ม (เหมือนเว็บ: ดรอปดาวน์ 4 ตัวชี้วัด → กราฟครบทุกตัว) + ตารางครบทุกค่า
   if (report.prevRows && (report.rows.length || report.prevRows.length)) {
@@ -395,7 +394,7 @@ export async function buildCostDeck(o: CostDeckInput, target: "pptx" | "gslides"
   }
 
   // 7.5) Commit ชั่วโมง ภาพรวมทั้งปี
-  if (o.commit?.length) commitYearSlides({ pres, shortMonth: o.shortMonth, monthLabel: o.monthLabel }, o.commit, report.month.slice(0, 4));
+  if (o.commit) commitYearSlides({ pres, shortMonth: o.shortMonth, monthLabel: o.monthLabel }, o.commit, report.month.slice(0, 4));
 
   // 8) ความคุ้มค่า Mc: ทุกมุมเหมือนแท็บบนเว็บ (ช่วงเวลา / ช่อง / Mc / แคมเปญ / แพลตฟอร์ม)
   const mc = o.mc;

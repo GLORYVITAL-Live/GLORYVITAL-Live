@@ -20,15 +20,19 @@ const TONE: Record<CommitMonth["status"], string> = {
   met: "text-success", short: "text-destructive", plan: "text-muted-foreground", changed: "text-muted-foreground",
 };
 
-/** Commit ชั่วโมงของปี สำหรับใส่สไลด์ (โหลดตอนกดสไลด์ · อ่านชีตไม่ได้ / ยังไม่ตั้งลิงก์ = null ไม่มีสไลด์ Commit) */
-export async function loadCommit(year: string): Promise<CommitYear[] | null> {
+/**
+ * Commit ชั่วโมงของปี สำหรับใส่สไลด์ (โหลดตอนกดสไลด์)
+ *   โหลดไม่ได้ / ยังไม่ตั้งลิงก์ชีต = error (สไลด์ขึ้นหน้าบอกสาเหตุ ไม่หายเงียบ ๆ)
+ */
+export async function loadCommit(year: string): Promise<{ groups: CommitYear[]; error: string | null }> {
   try {
     const res = await api<{ commit: { cells: CommitCell[]; ready: boolean; error: string | null } }>(`/api/cost?commit=${year}`);
-    if (!res.ok || !res.commit.ready || res.commit.error) return null;
-    const groups = commitYear(res.commit.cells, monthKey());
-    return groups.length ? groups : null;
-  } catch {
-    return null;
+    if (!res.ok) return { groups: [], error: res.message ?? "โหลดข้อมูลไม่สำเร็จ" };
+    if (!res.commit.ready) return { groups: [], error: "ยังไม่ได้ตั้งลิงก์ชีตค่าใช้จ่าย (แท็บ Sum 2)" };
+    if (res.commit.error) return { groups: [], error: res.commit.error };
+    return { groups: commitYear(res.commit.cells, monthKey()), error: null };
+  } catch (err) {
+    return { groups: [], error: (err as Error).message };
   }
 }
 

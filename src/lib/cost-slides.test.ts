@@ -93,13 +93,22 @@ describe("สไลด์ Cost / ROI: Commit ชั่วโมง (ผู้ใ
     { month: "2026-11", group: "TikTok", actual: 800, forecast: 742, target: null },
   ], "2026-12");
   test("ส่ง commit มา = หน้ารายเดือน + ภาพรวมทั้งปี (สรุปทุกกลุ่ม + กลุ่มละหน้า)", async () => {
-    const slides = await slidesOf(await buildCostDeck({ ...input(), commit }));
+    const slides = await slidesOf(await buildCostDeck({ ...input(), commit: { groups: commit, error: null } }));
     expect(titled(slides, "Commit ชั่วโมง 2026-11<")).toBe(true);
     expect(titled(slides, "Commit ชั่วโมง ปี 2026<")).toBe(true);
     expect(titled(slides, "Commit ชั่วโมง Shopee ปี 2026")).toBe(true);
     expect(titled(slides, "Commit ชั่วโมง TikTok ปี 2026")).toBe(true);
     expect(titled(slides, "เปลี่ยนวิธี commit")).toBe(true);
     expect(titled(slides, "+15 ชม.")).toBe(true); // พ.ย. Shopee 640 - 625
+  });
+  test("เดือนที่เลือกยังไม่มีข้อมูลในชีต = ใช้เดือนล่าสุดที่มีข้อมูล และบอกในหัวข้อ", async () => {
+    const dec = { ...input(), report: { ...input().report, month: "2026-12" } };
+    const slides = await slidesOf(await buildCostDeck({ ...dec, commit: { groups: commit, error: null } }));
+    expect(titled(slides, "Commit ชั่วโมง 2026-11 (2026-12 ยังไม่มีข้อมูลในชีต)")).toBe(true);
+  });
+  test("โหลดไม่ได้ = มีหน้าบอกสาเหตุ (ไม่หายเงียบ ๆ)", async () => {
+    const slides = await slidesOf(await buildCostDeck({ ...input(), commit: { groups: [], error: "บัญชีระบบเปิดชีตค่าใช้จ่ายไม่ได้" } }));
+    expect(titled(slides, "โหลดข้อมูล Commit ชั่วโมงไม่สำเร็จ: บัญชีระบบเปิดชีตค่าใช้จ่ายไม่ได้")).toBe(true);
   });
   test("ไม่ส่ง commit = ไม่มีหน้า Commit", async () => {
     const slides = await slidesOf(await buildCostDeck(input()));
