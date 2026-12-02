@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 
 export type KpiChange = { cur: number | null; prev: number | null; neutral?: boolean; goodDown?: boolean };
 
-export function KpiCard({ icon: Icon, label, note, value, format, unit, empty, change, children, spark, sparkKind = "line", roll = false, selected, onSelect, index = 0, className }: {
+export function KpiCard({ icon: Icon, label, note, value, format, unit, empty, change, children, spark, sparkKind = "line", sparkColor, roll = false, selected, onSelect, index = 0, className }: {
   icon?: LucideIcon;
   label: ReactNode;
   /** ใต้ชื่อ เช่น "เฉพาะ TikTok" */
@@ -31,6 +31,8 @@ export function KpiCard({ icon: Icon, label, note, value, format, unit, empty, c
   spark?: (number | null)[];
   /** bars = ยอดรวมที่เป็นก้อนแยกวัน / เดือน (GMV ออเดอร์ ชั่วโมง ...) · line = ค่าเฉลี่ย / อัตรา (ผู้ใช้ขอ 2026-11-23) */
   sparkKind?: "line" | "bars";
+  /** สีเส้น / แท่งเล็ก ไม่ใส่ = ชมพู (--viz-cur) · หน้า Cost / ROI = ส้ม (src/lib/cost-colors.ts) */
+  sparkColor?: string;
   /** ตัวเลขหมุนทีละหลัก (ตัวเลขใหญ่: GMV / Cost / ROI) · ไม่ใส่ = นับขึ้น */
   roll?: boolean;
   /** กดการ์ดเพื่อเลือกตัวชี้วัดของกราฟด้านล่าง: selected = การ์ดที่เลือกอยู่ (พื้นชมพูอ่อน + ขอบชมพู) */
@@ -73,7 +75,7 @@ export function KpiCard({ icon: Icon, label, note, value, format, unit, empty, c
         {unit && value !== null ? <span className="ml-1 text-xs font-normal text-muted-foreground">{unit}</span> : null}
       </div>
       {children ? <div className="mt-0.5 text-xs leading-snug">{children}</div> : null}
-      {spark ? (sparkKind === "bars" ? <MiniBars values={spark} className="mt-auto pt-2" /> : <Sparkline values={spark} className="mt-auto pt-2" />) : null}
+      {spark ? (sparkKind === "bars" ? <MiniBars values={spark} color={sparkColor} className="mt-auto pt-2" /> : <Sparkline values={spark} color={sparkColor} className="mt-auto pt-2" />) : null}
     </div>
   );
 }

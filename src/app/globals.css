@@ -56,6 +56,11 @@
   --plat-tiktok-soft: #b3aeb0;
   --plat-shopee: #ee4d2d;
   --plat-shopee-soft: #f6b3a2;
+  /* กราฟหน้า Cost / ROI โทนส้มดำ (ผู้ใช้ขอ 2026-12-02 · src/lib/cost-colors.ts): ส้ม / ดำ / เทา / ส้มจาง */
+  --cost-orange: #ee4d2d;
+  --cost-ink: #1a1a1a;
+  --cost-gray: #8c8789;
+  --cost-peach: #f6b3a2;
   color-scheme: light;
 }
 /* โหมดมืด: ดำกลาง (ไม่อมม่วง) แยกชั้นด้วยความสว่าง ชมพูเฉพาะจุดสำคัญเหมือนโหมดสว่าง */
@@ -100,6 +105,11 @@
   --plat-tiktok-soft: #6b6668;
   --plat-shopee: #ff6a45;
   --plat-shopee-soft: #7d3a2a;
+  /* โหมดมืด: ดำ = ขาวนวล (ดำจะหายไปกับพื้น) */
+  --cost-orange: #ff6a45;
+  --cost-ink: #ecebeb;
+  --cost-gray: #8f8a8c;
+  --cost-peach: #7d3a2a;
   color-scheme: dark;
 }
 

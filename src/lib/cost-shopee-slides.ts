@@ -4,6 +4,7 @@
 import type PptxGenJS from "pptxgenjs";
 import { commitYearSlides, type CommitLoad } from "@/lib/commit-slides";
 import { costRatio, roiOf } from "@/lib/cost-calc";
+import { COST_HEX, TOTAL_LINE, shopeeGroupHex } from "@/lib/cost-colors";
 import { costGroups, freeGroupText, shopeeScopeText, type ShopeeYear } from "@/lib/cost-shopee";
 import {
   finish, lineChart, newDeck, pctColor, pctText, shapeBars, sparkline,
@@ -20,9 +21,8 @@ export type ShopeeDeckInput = {
   commit?: CommitLoad | null;
 };
 
-/** สีของกลุ่ม (เหมือนเว็บ SHOPEE_COLOR ใน ShopeeCostYear.tsx) */
-const GROUP_HEX: Record<string, string> = { "In house": "EB6834", Infinite: C.blue, MCN: "1BAF7A", Vis: "6250D6" };
-export const shopeeHex = (key: string) => GROUP_HEX[key] ?? C.muted;
+/** สีของกลุ่ม โทนส้มดำ (เหมือนเว็บ · src/lib/cost-colors.ts) */
+const shopeeHex = shopeeGroupHex;
 
 const baht = (v: number | null) => (v === null ? "-" : `฿${Math.round(v).toLocaleString("th-TH")}`);
 const pctOf = (v: number | null) => (v === null ? "-" : `${(v * 100).toFixed(1)}%`);
@@ -99,7 +99,7 @@ export async function buildShopeeCostDeck(o: ShopeeDeckInput, target: "pptx" | "
       s.addText(k.label, { x: x + 0.25, y: yy + 0.15, w: cw - 0.5, h: 0.35, fontSize: 13, color: C.muted, fontFace: FONT, margin: 0, isTextBox: true });
       s.addText(k.value, { x: x + 0.25, y: yy + 0.5, w: cw - 0.5, h: 0.6, fontSize: 28, bold: true, color: C.text, fontFace: FONT, margin: 0, fit: "shrink", isTextBox: true });
       if (k.sub) s.addText(k.sub, { x: x + 0.25, y: yy + 1.15, w: cw - 0.5, h: 0.3, fontSize: 12, color: C.muted, fontFace: FONT, margin: 0, fit: "shrink", isTextBox: true });
-      sparkline(pres, s, { x: x + 0.25, y: yy + 1.65, w: cw - 0.5, h: 0.5 }, k.spark, C.pink);
+      sparkline(pres, s, { x: x + 0.25, y: yy + 1.65, w: cw - 0.5, h: 0.5 }, k.spark, COST_HEX.orange);
     });
     note(s, `${range} · ${scope} · เส้นในการ์ด = ยอดรายเดือน · ไม่รวมเงินเดือน Mc ประจำ${free ? ` · ${free}` : ""}`);
   }
@@ -141,10 +141,10 @@ export async function buildShopeeCostDeck(o: ShopeeDeckInput, target: "pptx" | "
       : [];
     lineChart(pres, s, target, {
       title: "ROI รายเดือน", labels, box: { x: M, y: 1.4, w: W - 2 * M, h: 5.05 },
-      series: [{ name: perGroup.length ? "รวม" : "ROI", color: perGroup.length ? C.text : C.pink, values: rois }, ...perGroup],
+      series: [perGroup.length ? { name: "รวม", color: TOTAL_LINE.hex, dash: true, values: rois } : { name: "ROI", color: COST_HEX.orange, values: rois }, ...perGroup],
       format: { code: '"×"0.0', fn: (v) => `×${v.toFixed(1)}` },
     });
-    note(s, `จ่าย ฿1 ได้ยอดขายกี่บาท · สูงขึ้น = คุ้มขึ้น · ${legend}${free ? ` · ${free}` : ""}`);
+    note(s, `จ่าย ฿1 ได้ยอดขายกี่บาท · สูงขึ้น = คุ้มขึ้น${perGroup.length ? " · เส้นประ = รวมทุกกลุ่มที่นับ" : ""} · ${legend}${free ? ` · ${free}` : ""}`);
   }
 
   // 6) ตารางรายเดือน
@@ -196,8 +196,8 @@ export async function buildShopeeCostDeck(o: ShopeeDeckInput, target: "pptx" | "
     s.addText(`Shopee แยกกลุ่ม ปี ${year}`, { placeholder: "title" });
     const labels = y.byGroup.map((g) => g.label.replace(/^Agency /, "").slice(0, 14));
     const charts = [
-      { title: "Cost", color: C.pink, values: y.byGroup.map((g) => g.cost) },
-      ...(hasGmv ? [{ title: "GMV", color: C.blue, values: y.byGroup.map((g) => g.gmv ?? 0) }] : []),
+      { title: "Cost", color: COST_HEX.orange, values: y.byGroup.map((g) => g.cost) },
+      ...(hasGmv ? [{ title: "GMV", color: COST_HEX.ink, values: y.byGroup.map((g) => g.gmv ?? 0) }] : []),
     ];
     const gh = charts.length > 1 ? 2.45 : 4.9;
     charts.forEach((c, i) => {

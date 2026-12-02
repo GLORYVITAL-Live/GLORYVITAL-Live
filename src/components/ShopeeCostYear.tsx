@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Building2Icon, ChevronLeftIcon, ChevronRightIcon, MicIcon, PercentIcon, ShoppingBagIcon, TrendingUpIcon, WalletIcon, type LucideIcon } from "lucide-react";
 import { costRatio, roiOf, type CostPoint } from "@/lib/cost-calc";
+import { COST_VAR, TOTAL_LINE, shopeeGroupVar } from "@/lib/cost-colors";
 import { SHOPEE_DEFAULT_OFF, costGroups, freeGroupText, shopeeCostBook, shopeeGroups, shopeeScopeText, shopeeYear, type ShopeeCell } from "@/lib/cost-shopee";
 import { buildShopeeCostDeck } from "@/lib/cost-shopee-slides";
 import { fmtMonthShort, money, monthKey, monthLabel } from "@/lib/format";
@@ -26,9 +27,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
  */
 
 const OFF_KEY = "glory_cost_shopee_off";
-/** สีตามกลุ่ม (ไม่ตามยอด) — In house / Infinite / MCN เหมือนกราฟแยก Agency ของสถิติไลฟ์ · สไลด์ใช้ชุดเดียวกัน (shopeeHex) */
-const SHOPEE_COLOR: Record<string, string> = { "In house": "var(--cost-mc)", Infinite: "var(--viz-prev)", MCN: "var(--cost-admin)", Vis: "var(--cost-agency)" };
-const colorOf = (key: string) => SHOPEE_COLOR[key] ?? "var(--muted-foreground)";
+/** สีตามกลุ่ม (ไม่ตามยอด) โทนส้มดำ (src/lib/cost-colors.ts) · สไลด์ใช้ชุดเดียวกัน */
+const colorOf = shopeeGroupVar;
 
 const baht = (n: number | null) => (n === null ? "-" : `฿${money(n)}`);
 const pct = (x: number | null) => (x === null ? "-" : `${(x * 100).toFixed(1)}%`);
@@ -165,7 +165,7 @@ export function ShopeeCostYear() {
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
             {kpis.map((k, i) => (
               <KpiCard
-                key={k.label} index={i} icon={k.icon} label={k.label} value={k.value} format={k.format} empty="-" spark={k.spark} sparkKind={k.kind} roll={k.roll}
+                key={k.label} index={i} icon={k.icon} label={k.label} value={k.value} format={k.format} empty="-" spark={k.spark} sparkKind={k.kind} sparkColor={COST_VAR.orange} roll={k.roll}
                 className={cn(i === 0 && kpis.length % 2 === 1 && "max-sm:col-span-2")}
               >
                 {k.note ? <span className="block text-muted-foreground">{k.note}</span> : null}
@@ -215,13 +215,13 @@ export function ShopeeCostYear() {
             {hasGmv && rois.some((v) => v !== null) ? (
               <>
                 <h3 className="mt-4 text-sm font-semibold">ROI รายเดือน (GMV ÷ Cost)</h3>
-                <p className="text-xs text-muted-foreground">จ่าย ฿1 ได้ยอดขายกี่บาท · สูงขึ้น = คุ้มขึ้น{roiGroups.length ? " · เส้นดำ = รวมทุกกลุ่มที่นับ" : ""}</p>
+                <p className="text-xs text-muted-foreground">จ่าย ฿1 ได้ยอดขายกี่บาท · สูงขึ้น = คุ้มขึ้น{roiGroups.length ? " · เส้นประ = รวมทุกกลุ่มที่นับ" : ""}</p>
                 <LineChart
                   label={`ROI Shopee รายเดือน ปี ${year}`} height={220} categories={categories} tooltipTitles={titles}
-                  series={[{ name: roiGroups.length ? "รวม" : "ROI", color: roiGroups.length ? "var(--foreground)" : "var(--viz-cur)", values: rois }, ...roiGroups]}
+                  series={[roiGroups.length ? { name: "รวม", color: TOTAL_LINE.var, dash: true, values: rois } : { name: "ROI", color: COST_VAR.orange, values: rois }, ...roiGroups]}
                   format={roiText} formatAxis={(v) => `×${v.toLocaleString("th-TH", { maximumFractionDigits: 1 })}`}
                 />
-                {roiGroups.length ? <div className="mt-1"><Legend line series={[{ name: "รวม", color: "var(--foreground)" }, ...roiGroups]} /></div> : null}
+                {roiGroups.length ? <div className="mt-1"><Legend line series={[{ name: "รวม", color: TOTAL_LINE.var, dash: true }, ...roiGroups]} /></div> : null}
               </>
             ) : null}
 
