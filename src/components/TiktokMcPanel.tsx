@@ -10,6 +10,7 @@ import { BarChart, TableView } from "@/components/LiveCharts";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
 import { LoadError, LoadingBlock, MonthNav, Notice, api } from "@/components/shared";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { PLATFORM_VAR } from "@/lib/platform-colors";
 import { cn } from "@/lib/utils";
 
 /**
@@ -23,6 +24,8 @@ const monShort = (m: string) => `${fmtMonthShort.format(new Date(`${m}-01T12:00:
 const compact = (v: number) => (v >= 1_000_000 ? `฿${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")}M` : v >= 1_000 ? `฿${Math.round(v / 1_000)}K` : `฿${Math.round(v)}`);
 const stampNow = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
 const FIRST_YEAR = 2026;
+/** ทั้งหน้าเป็นข้อมูล TikTok: แท่งกราฟสีของ TikTok (ดำ · ผู้ใช้ขอ 2026-12-02) */
+const TIKTOK = PLATFORM_VAR.TikTok;
 
 /** แท็บนี้เห็นได้ไหม (ซ่อนแท็บถ้าไม่มีสิทธิ์) */
 export function useTiktokMcAccess() {
@@ -174,32 +177,32 @@ function YearView({ list }: { list: TiktokMcMonth[] }) {
 
       <Section title="ค่าจ้าง Mc รายเดือน" note="แท่งลายทแยง = เดือนที่ยังไม่จบ (นับถึงไลฟ์ล่าสุดในไฟล์ Export)">
         <BarChart label="ค่าจ้าง Mc รายเดือน" categories={cats} tooltipTitles={titles} hatched={hatched} format={baht} formatAxis={compact}
-          series={[{ name: "ค่าจ้าง Mc", color: "var(--viz-cur)", values: list.map((m) => m.cost) }]} />
+          series={[{ name: "ค่าจ้าง Mc", color: TIKTOK, values: list.map((m) => m.cost) }]} />
       </Section>
 
       <Section title="GMV ของเรา และ ROI">
         <BarChart label="GMV ของเรา" categories={cats} tooltipTitles={titles} hatched={hatched} format={baht} formatAxis={compact} height={180}
-          series={[{ name: "GMV ของเรา", color: "var(--viz-cur)", values: list.map((m) => m.gmv) }]}
+          series={[{ name: "GMV ของเรา", color: TIKTOK, values: list.map((m) => m.gmv) }]}
           extra={(i) => <span className="text-muted-foreground">ROI {roiText(roiOf(list[i].gmv, list[i].cost))}</span>} />
         <BarChart label="ROI รายเดือน" categories={cats} tooltipTitles={titles} hatched={hatched} height={150}
           format={(v) => (v === null ? "-" : roiText(v))} formatAxis={(v) => `${Math.round(v)}`}
-          series={[{ name: "ROI (เท่า)", color: "var(--viz-prev)", values: list.map((m) => roiOf(m.gmv, m.cost)) }]} />
+          series={[{ name: "ROI (เท่า)", color: TIKTOK, values: list.map((m) => roiOf(m.gmv, m.cost)) }]} />
       </Section>
 
       <Section title="ชั่วโมงไลฟ์ และต้นทุนต่อชั่วโมง">
         <BarChart label="ชั่วโมงไลฟ์" categories={cats} tooltipTitles={titles} hatched={hatched} height={170}
           format={(v) => (v === null ? "-" : hrsText(Math.round(v)))} formatAxis={(v) => `${Math.round(v)}`}
-          series={[{ name: "ชั่วโมงไลฟ์", color: "var(--viz-prev)", values: list.map((m) => m.hours) }]}
+          series={[{ name: "ชั่วโมงไลฟ์", color: TIKTOK, values: list.map((m) => m.hours) }]}
           extra={(i) => <span className="text-muted-foreground">{baht(costPerHour(list[i]))}/ชม. · GMV {baht(gmvPerHour(list[i]))}/ชม.</span>} />
         <BarChart label="ต้นทุนต่อชั่วโมง" categories={cats} tooltipTitles={titles} hatched={hatched} height={150} format={baht} formatAxis={compact}
-          series={[{ name: "บาท/ชม.", color: "var(--viz-cur)", values: list.map((m) => costPerHour(m)) }]} />
+          series={[{ name: "บาท/ชม.", color: TIKTOK, values: list.map((m) => costPerHour(m)) }]} />
       </Section>
 
       {list.some((m) => m.target) ? (
         <Section title="% เป้า GMV ช่อง TikTok" note="GMV ทั้งช่อง TikTok (รวมช่วงของ Agency) ของช่องที่ตั้งเป้า ÷ เป้า · ตั้งเป้าที่ Analytics > ภาพรวม">
           <BarChart label="% เป้า GMV TikTok" categories={cats} tooltipTitles={titles} hatched={hatched} height={170}
             format={(v) => pctText(v)} formatAxis={(v) => `${Math.round(v * 100)}%`} avg={{ value: 1, label: "เป้า 100%" }}
-            series={[{ name: "% เป้า", color: "var(--viz-cur)", values: list.map((m) => achieveOf(m)) }]}
+            series={[{ name: "% เป้า", color: TIKTOK, values: list.map((m) => achieveOf(m)) }]}
             extra={(i) => <span className="text-muted-foreground">เป้า {list[i].target ? compact(list[i].target!) : "-"} · ทำได้ {list[i].targetGmv !== null ? compact(list[i].targetGmv!) : "-"}</span>} />
         </Section>
       ) : null}

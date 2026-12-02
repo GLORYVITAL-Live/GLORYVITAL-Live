@@ -17,6 +17,7 @@ import { FUNNEL_STEPS, funnelCause, funnelCauseText } from "@/lib/live-funnel";
 import { AGENCY_OURS, mergePlatforms, type AgencyTrend, type ChannelSplit, type OwnerSpan } from "@/lib/live-owners";
 import { accountLabel, accountsOf, changeOf, fmtMetric, METRICS, metricOf, totalsOf, type LiveSession, type MetricKey, type Platform, type Totals } from "@/lib/live-stats";
 import type { targetReport } from "@/lib/live-targets";
+import { PLATFORM_HEX } from "@/lib/platform-colors";
 
 export type CompareDeckInput = {
   report: string; // เช่น "Campaign on Campaign" / "เทียบเดือน (MoM)"
@@ -307,8 +308,8 @@ type ChartTarget = "pptx" | "gslides";
 type ChartBox = { x: number; y: number; w: number; h: number };
 type LineSeries = { name: string; color: string; values: (number | null)[] };
 
-/** สีตามแพลตฟอร์ม (เหมือนเว็บ) */
-const PLATFORM_COLOR: Record<string, string> = { TikTok: C.pink, Shopee: C.blue };
+/** สีตามแพลตฟอร์ม (เหมือนเว็บ · TikTok ดำ / Shopee ส้ม src/lib/platform-colors.ts) */
+const PLATFORM_COLOR: Record<string, string> = PLATFORM_HEX;
 /** GMV / ค่าต่างๆ ของแต่ละกลุ่มแยกแพลตฟอร์ม พร้อมสี */
 const platformLines = (groups: LiveSession[][], metric: MetricKey): LineSeries[] =>
   platformSeries(groups, metric).map((x) => ({ name: x.platform, color: PLATFORM_COLOR[x.platform], values: x.values }));
@@ -319,7 +320,8 @@ const platformLines = (groups: LiveSession[][], metric: MetricKey): LineSeries[]
 function platformTrend(groups: LiveSession[][], metric: MetricKey, withTotal: boolean): LineSeries[] {
   const lines = platformLines(groups, metric);
   const total = totalSeries(groups, metric);
-  return withTotal && lines.length > 1 && total.some((v) => v !== null) ? [...lines, { name: "รวม", color: C.text, values: total }] : lines;
+  // เส้นรวม = เทา (สีตัวอักษรเข้มเกือบดำ แยกจากเส้น TikTok สีดำไม่ออก)
+  return withTotal && lines.length > 1 && total.some((v) => v !== null) ? [...lines, { name: "รวม", color: C.muted, values: total }] : lines;
 }
 
 /**
