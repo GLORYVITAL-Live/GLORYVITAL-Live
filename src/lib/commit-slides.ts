@@ -3,7 +3,7 @@
 //   ตัวเลขชุดเดียวกับมุมมอง "Commit ชั่วโมง" บนเว็บ (src/lib/commit-hours.ts)
 
 import type PptxGenJS from "pptxgenjs";
-import { STATUS_TEXT, diffText, hoursText, type CommitMonth, type CommitYear } from "@/lib/commit-hours";
+import { STATUS_TEXT, diffText, hoursText, isOpenMonth, type CommitMonth, type CommitYear } from "@/lib/commit-hours";
 import { SLIDE_C as C, SLIDE_FONT as FONT, SLIDE_M as M, SLIDE_W as W, shapeBars } from "@/lib/live-slides";
 
 const pctOf = (v: number | null) => (v === null ? "-" : `${(v * 100).toFixed(1)}%`);
@@ -108,8 +108,8 @@ export function commitYearSlides(ctx: Ctx, load: CommitLoad, year: string) {
     const hasTarget = ms.some((m) => m.target !== null);
     if (hasTarget) {
       shapeBars(ctx.pres, s, {
-        labels: ms.map((m) => `${ctx.shortMonth(m.month)}${m.status === "plan" ? "*" : ""}`), box: { x: M, y: 1.7, w: W - 2 * M, h: 2.85 }, showValue: true, change: false,
-        hatched: ms.map((m) => m.status === "plan"), format: hrs1,
+        labels: ms.map((m) => `${ctx.shortMonth(m.month)}${isOpenMonth(m) ? "*" : ""}`), box: { x: M, y: 1.7, w: W - 2 * M, h: 2.85 }, showValue: true, change: false,
+        hatched: ms.map(isOpenMonth), format: hrs1,
         series: [
           { name: "Target (ชม.)", color: C.muted, values: ms.map((m) => m.target ?? 0) },
           { name: "ชั่วโมงจริง / แผน", color: C.pink, values: ms.map((m) => m.hours ?? 0) },
@@ -119,7 +119,7 @@ export function commitYearSlides(ctx: Ctx, load: CommitLoad, year: string) {
     // ตารางแนวนอน: เดือนเป็นคอลัมน์
     const cell = (t: string, o: PptxGenJS.TableCellProps = {}) => ({ text: t, options: { align: "right" as const, ...o } });
     s.addTable([
-      [head("", "left"), ...ms.map((m) => head(`${ctx.shortMonth(m.month)}${m.status === "plan" ? "*" : ""}`))],
+      [head("", "left"), ...ms.map((m) => head(`${ctx.shortMonth(m.month)}${isOpenMonth(m) ? "*" : ""}`))],
       [{ text: "Target", options: { bold: true } }, ...ms.map((m) => cell(m.target === null ? "-" : `${Math.round(m.target)}`))],
       [{ text: "ชั่วโมง", options: { bold: true } }, ...ms.map((m) => cell(m.hours === null ? "-" : `${Math.round(m.hours * 10) / 10}`))],
       [{ text: "ส่วนต่าง", options: { bold: true } }, ...ms.map((m) => cell(m.diff === null ? (m.status === "changed" ? "ไม่มี Target" : "-") : diffText(m.diff).replace(" ชม.", ""), {

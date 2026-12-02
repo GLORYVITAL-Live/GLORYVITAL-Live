@@ -68,4 +68,17 @@ describe("คิด commit", () => {
     expect(diffText(-0.5)).toBe("−0.5 ชม.");
     expect(diffText(null)).toBe("-");
   });
+  test("เดือนนี้ยังไม่ใส่ Target แต่เดือนก่อนมี = ยังไม่ได้ใส่ Target (ไม่ใช่เปลี่ยนวิธี commit) · ต่อเนื่องจากเดือนที่ไม่มี Target = เปลี่ยนวิธี", () => {
+    const [shopee, tiktok] = commitYear([
+      { month: "2026-11", group: "Shopee", actual: 640, forecast: 604, target: 625 },
+      { month: "2026-12", group: "Shopee", actual: null, forecast: 620, target: null },
+      { month: "2026-11", group: "TikTok", actual: 800, forecast: 742, target: null },
+      { month: "2026-12", group: "TikTok", actual: null, forecast: 750, target: null },
+    ], "2026-12");
+    expect(shopee.months[1].status).toBe("awaiting");
+    expect(shopee.awaiting).toEqual(["2026-12"]);
+    expect(shopee.changed).toEqual([]);
+    expect(tiktok.changed).toEqual(["2026-11", "2026-12"]);
+    expect(tiktok.awaiting).toEqual([]);
+  });
 });

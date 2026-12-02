@@ -10,8 +10,9 @@ export { COMMIT_GROUPS, type CommitCell, type CommitGroup };
 /**
  * met = ทำได้ตาม commit / เกิน · short = ขาด · plan = ยังไม่จบเดือน / ยังไม่กรอก Actual (ดูตามแผน Forecast)
  * changed = ไม่ได้ใส่ Target (เปลี่ยนวิธี commit)
+ * awaiting = เดือนนี้ / เดือนหน้ายังไม่ได้ใส่ Target แต่เดือนก่อนยังมี Target (ยังไม่ได้กรอก ไม่ใช่เปลี่ยนวิธี)
  */
-export type CommitStatus = "met" | "short" | "plan" | "changed";
+export type CommitStatus = "met" | "short" | "plan" | "changed" | "awaiting";
 
 export type CommitMonth = CommitCell & {
   status: CommitStatus;
@@ -37,6 +38,8 @@ export type CommitYear = {
   changed: string[];
   /** เดือนที่ยังไม่จบ / ยังไม่กรอก Actual */
   planned: string[];
+  /** เดือนนี้ / เดือนหน้าที่ยังไม่ได้ใส่ Target (เดือนก่อนยังมี Target) */
+  awaiting: string[];
 };
 
 /** เดือนหนึ่งของกลุ่มหนึ่ง · thisMonth = "YYYY-MM" ของเวลาไทย (เดือนนี้ยังไม่จบ = แผน) */
@@ -54,6 +57,11 @@ export function commitYear(cells: CommitCell[], thisMonth: string): CommitYear[]
   return COMMIT_GROUPS.flatMap((group) => {
     const months = cells.filter((c) => c.group === group).sort((a, b) => a.month.localeCompare(b.month)).map((c) => commitMonth(c, thisMonth));
     if (!months.length) return [];
+    // เดือนที่ยังไม่จบไม่มี Target แต่เดือนก่อนมี = ยังไม่ได้กรอก (ผู้ใช้เห็น Shopee ธ.ค. ขึ้นว่าเปลี่ยนวิธี commit 2026-12-02)
+    for (let i = 1; i < months.length; i++) {
+      const m = months[i];
+      if (m.status === "changed" && m.month >= thisMonth && (months[i - 1].target !== null || months[i - 1].status === "awaiting")) months[i] = { ...m, status: "awaiting" };
+    }
     const done = months.filter((m) => m.status === "met" || m.status === "short");
     const target = done.reduce((a, m) => a + m.target!, 0);
     const actual = done.reduce((a, m) => a + m.hours!, 0);
@@ -62,6 +70,7 @@ export function commitYear(cells: CommitCell[], thisMonth: string): CommitYear[]
       counted: done.length, metCount: done.filter((m) => m.status === "met").length,
       changed: months.filter((m) => m.status === "changed").map((m) => m.month),
       planned: months.filter((m) => m.status === "plan").map((m) => m.month),
+      awaiting: months.filter((m) => m.status === "awaiting").map((m) => m.month),
     }];
   });
 }
@@ -69,4 +78,8 @@ export function commitYear(cells: CommitCell[], thisMonth: string): CommitYear[]
 /** +12.5 ชม. / -3 ชม. / 0 ชม. */
 export const diffText = (v: number | null) => (v === null ? "-" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v * 10) / 10).toLocaleString("th-TH")} ชม.`);
 export const hoursText = (v: number | null) => (v === null ? "-" : `${(Math.round(v * 10) / 10).toLocaleString("th-TH")} ชม.`);
-export const STATUS_TEXT: Record<CommitStatus, string> = { met: "ตาม commit", short: "ขาด commit", plan: "ยังไม่จบ (ตามแผน)", changed: "เปลี่ยนวิธี commit" };
+export const STATUS_TEXT: Record<CommitStatus, string> = {
+  met: "ตาม commit", short: "ขาด commit", plan: "ยังไม่จบ (ตามแผน)", changed: "เปลี่ยนวิธี commit", awaiting: "ยังไม่ได้ใส่ Target",
+};
+/** เดือนที่ยังไม่จบ (แท่งลายทแยง / เครื่องหมาย *) */
+export const isOpenMonth = (m: Pick<CommitMonth, "status">) => m.status === "plan" || m.status === "awaiting";
