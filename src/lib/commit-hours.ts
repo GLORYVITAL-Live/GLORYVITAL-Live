@@ -75,6 +75,55 @@ export function commitYear(cells: CommitCell[], thisMonth: string): CommitYear[]
   });
 }
 
+type Sum = { target: number; actual: number; diff: number; pct: number | null };
+const sumOf = (target: number, actual: number): Sum => ({ target, actual, diff: actual - target, pct: target ? actual / target : null });
+const isCounted = (m: Pick<CommitMonth, "status">) => m.status === "met" || m.status === "short";
+
+export type CommitTotal = Sum & {
+  /** กลุ่มที่มีเดือนให้เทียบ Target พร้อมเดือนที่นับของแต่ละกลุ่ม */
+  parts: (Sum & { group: CommitGroup; months: string[] })[];
+  /** กลุ่มที่ไม่มีเดือนให้เทียบ (เช่น Admin TikTok ไม่ได้ใส่ Target) */
+  excluded: CommitGroup[];
+  /** ช่วงเดียวกัน = เดือนที่ทุกกลุ่มนับได้ · null = ทุกกลุ่มนับเดือนเดียวกันอยู่แล้ว / ไม่มีเดือนร่วม */
+  same: (Sum & { months: string[] }) | null;
+};
+
+/**
+ * รวมทุกแพลตฟอร์ม (ผู้ใช้ขอการ์ดรวม 2026-12-02): รวมชั่วโมงจริง ÷ รวม Target ของเดือนที่นับของแต่ละกลุ่ม
+ *   ถ่วงตามชั่วโมง ไม่ใช่เฉลี่ย % ของแต่ละกลุ่ม · มีกลุ่มที่นับได้ไม่ถึง 2 กลุ่ม = null (ซ้ำกับการ์ดของกลุ่มนั้น)
+ *   แต่ละกลุ่มนับไม่เท่ากัน (TikTok เลิกใส่ Target ตั้งแต่ ก.ย.) = ให้ตัวเลขช่วงเดียวกันไว้เทียบด้วย
+ */
+export function commitTotal(groups: CommitYear[]): CommitTotal | null {
+  const inc = groups.filter((g) => g.counted);
+  if (inc.length < 2) return null;
+  const parts = inc.map((g) => ({ group: g.group, months: g.months.filter(isCounted).map((m) => m.month), ...sumOf(g.target, g.actual) }));
+  const common = parts[0].months.filter((k) => parts.every((p) => p.months.includes(k)));
+  let same: CommitTotal["same"] = null;
+  if (common.length && parts.some((p) => p.months.length !== common.length)) {
+    const ms = inc.flatMap((g) => g.months.filter((m) => common.includes(m.month) && isCounted(m)));
+    same = { months: common, ...sumOf(ms.reduce((a, m) => a + m.target!, 0), ms.reduce((a, m) => a + m.hours!, 0)) };
+  }
+  return {
+    ...sumOf(inc.reduce((a, g) => a + g.target, 0), inc.reduce((a, g) => a + g.actual, 0)),
+    parts, excluded: groups.filter((g) => !g.counted).map((g) => g.group), same,
+  };
+}
+
+const nextMonth = (k: string) => {
+  const [y, m] = k.split("-").map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+};
+/** ["2026-01" … "2026-08"] → "ม.ค.–ส.ค." · ไม่ต่อกัน = "ม.ค.–มี.ค., พ.ค." */
+export function monthRanges(keys: string[], short: (key: string) => string): string {
+  const runs: string[][] = [];
+  for (const k of [...keys].sort()) {
+    const last = runs[runs.length - 1];
+    if (last && nextMonth(last[last.length - 1]) === k) last.push(k);
+    else runs.push([k]);
+  }
+  return runs.map((r) => (r.length > 1 ? `${short(r[0])}–${short(r[r.length - 1])}` : short(r[0]))).join(", ");
+}
+
 /** +12.5 ชม. / -3 ชม. / 0 ชม. */
 export const diffText = (v: number | null) => (v === null ? "-" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v * 10) / 10).toLocaleString("th-TH")} ชม.`);
 export const hoursText = (v: number | null) => (v === null ? "-" : `${(Math.round(v * 10) / 10).toLocaleString("th-TH")} ชม.`);

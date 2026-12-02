@@ -3,7 +3,7 @@
 //   ตัวเลขชุดเดียวกับมุมมอง "Commit ชั่วโมง" บนเว็บ (src/lib/commit-hours.ts)
 
 import type PptxGenJS from "pptxgenjs";
-import { STATUS_TEXT, diffText, hoursText, isOpenMonth, type CommitMonth, type CommitYear } from "@/lib/commit-hours";
+import { STATUS_TEXT, commitTotal, diffText, hoursText, isOpenMonth, monthRanges, type CommitMonth, type CommitTotal, type CommitYear } from "@/lib/commit-hours";
 import type { ExportBook } from "@/lib/export";
 import { PLATFORM_HEX, PLATFORM_SOFT_HEX, platformOfLabel } from "@/lib/platform-colors";
 import { SLIDE_C as C, SLIDE_FONT as FONT, SLIDE_H as H, SLIDE_M as M, SLIDE_W as W, finish, newDeck, shapeBars } from "@/lib/live-slides";
@@ -30,6 +30,9 @@ const text = (s: PptxGenJS.Slide, t: string | PptxGenJS.TextProps[], opts: PptxG
   s.addText(t, { fontFace: FONT, margin: 0, isTextBox: true, ...opts });
 const note = (s: PptxGenJS.Slide, t: string) => text(s, t, { x: M, y: 6.55, w: W - 2 * M, h: 0.35, fontSize: 11, italic: true, color: C.muted, fit: "shrink" });
 const head = (t: string, align: "left" | "right" = "right") => ({ text: t, options: { bold: true, color: C.white, fill: { color: C.pink }, align } });
+/** "Shopee ม.ค.–พ.ย. (11 เดือน) + TikTok ม.ค.–ส.ค. (8 เดือน)" */
+const partsText = (t: CommitTotal, short: (key: string) => string) =>
+  t.parts.map((p) => `${p.group} ${monthRanges(p.months, short)} (${p.months.length} เดือน)`).join(" + ");
 
 /**
  * สไลด์รายเดือน: ทุกกลุ่มของเดือนนี้
@@ -83,6 +86,22 @@ export function commitYearSlides(ctx: Ctx, load: CommitLoad, year: string) {
   if (groups.length > 1) {
     const s = ctx.pres.addSlide({ masterName: "CONTENT" });
     s.addText(`Commit ชั่วโมง ปี ${year}`, { placeholder: "title" });
+    // แถวรวมทุกแพลตฟอร์ม (+ ช่วงเดียวกัน ถ้าแต่ละกลุ่มนับไม่เท่ากัน) · พื้นจาง ตัวหนา
+    const total = commitTotal(groups);
+    const sumRow = (label: string, v: { target: number; actual: number; diff: number; pct: number | null }): PptxGenJS.TableRow => {
+      const o = { bold: true, fill: { color: C.tint } };
+      return [
+        { text: label, options: o },
+        { text: hoursText(v.target), options: { ...o, align: "right" } }, { text: hoursText(v.actual), options: { ...o, align: "right" } },
+        { text: diffText(v.diff), options: { ...o, align: "right", color: v.diff >= 0 ? C.up : C.down } },
+        { text: pctOf(v.pct), options: { ...o, align: "right", color: v.pct !== null && v.pct >= 1 ? C.up : C.down } },
+        { text: "-", options: { ...o, align: "right", bold: false, color: C.muted } }, { text: "-", options: { ...o, bold: false, color: C.muted } },
+      ];
+    };
+    const totalRows = total ? [
+      sumRow("รวมทุกแพลตฟอร์ม", total),
+      ...(total.same ? [sumRow(`ช่วงเดียวกัน ${monthRanges(total.same.months, ctx.shortMonth)}`, total.same)] : []),
+    ] : [];
     s.addTable([
       [head("กลุ่ม", "left"), head("Target ทั้งปี"), head("ชั่วโมงจริง"), head("เกิน / ขาด"), head("% commit"), head("ตาม commit"), head("เปลี่ยนวิธี commit", "left")],
       ...groups.map((g): PptxGenJS.TableRow => [
@@ -94,10 +113,19 @@ export function commitYearSlides(ctx: Ctx, load: CommitLoad, year: string) {
         { text: g.counted ? `${g.metCount} / ${g.counted} เดือน` : "-", options: { align: "right" } },
         { text: g.changed.length ? g.changed.map(ctx.shortMonth).join(", ") : "-", options: { color: C.muted, fontSize: 11 } },
       ]),
+      ...totalRows,
     ], {
-      x: M, y: 1.4, w: W - 2 * M, colW: [1.9, 1.6, 1.6, 1.5, 1.3, 1.5, W - 2 * M - 9.4], fontSize: 13, fontFace: FONT, color: C.text,
+      x: M, y: 1.4, w: W - 2 * M, colW: [2.4, 1.5, 1.5, 1.4, 1.3, 1.4, W - 2 * M - 9.5], fontSize: 13, fontFace: FONT, color: C.text,
       rowH: 0.5, border: { type: "solid", pt: 0.5, color: C.grid }, valign: "middle", margin: [0, 0.08, 0, 0.08],
     });
+    if (total) {
+      text(s, [
+        { text: "รวมทุกแพลตฟอร์ม = ", options: { color: C.muted } }, { text: partsText(total, ctx.shortMonth), options: { bold: true } },
+        { text: `${total.excluded.length ? ` · ไม่นับ ${total.excluded.join(", ")} (ไม่มีเดือนที่มี Target)` : ""}\n`, options: { color: C.muted } },
+        { text: "% = รวมชั่วโมงจริง ÷ รวม Target (ถ่วงตามชั่วโมง ไม่ใช่เฉลี่ย % ของแต่ละกลุ่ม)", options: { color: C.muted } },
+        ...(total.same ? [{ text: ` · ช่วงเดียวกัน = เดือนที่ทุกกลุ่มมี Target`, options: { color: C.muted } }] : []),
+      ], { x: M, y: 1.4 + 0.5 * (groups.length + 1 + totalRows.length) + 0.2, w: W - 2 * M, h: 0.7, fontSize: 12, color: C.text, valign: "top", fit: "shrink" });
+    }
     note(s, `${NOTE} · ยอดทั้งปีนับเฉพาะเดือนที่จบแล้ว มี Target และกรอก Actual แล้ว`);
   }
   for (const g of groups) {
@@ -164,11 +192,14 @@ export async function buildCommitDeck(o: CommitDeckInput): Promise<Blob> {
     text(s, "ชั่วโมงไลฟ์รวมเทียบ Target ที่ commit (ชีต Sum 2)", { x: M, y: 2.95, w: 7.6, h: 0.6, fontSize: 20, color: C.mutedOnDark });
     text(s, `ส่งออกเมื่อ ${o.exportedAt}`, { x: M, y: H - 0.9, w: 8, h: 0.35, fontSize: 11, color: C.mutedOnDark });
     s.addShape(pres.ShapeType.roundRect, { x: 8.55, y: 1.3, w: 4.2, h: 4.7, fill: { color: "4A2236" }, line: { color: "4A2236" }, rectRadius: 0.15 });
-    text(s, o.groups.flatMap((g, i) => [
+    // บนสุด = รวมทุกแพลตฟอร์ม (มีอย่างน้อย 2 กลุ่มที่เทียบได้)
+    const total = commitTotal(o.groups);
+    const cover = [...(total ? [{ group: "รวมทุกแพลตฟอร์ม", counted: 1, diff: total.diff, pct: total.pct }] : []), ...o.groups];
+    text(s, cover.flatMap((g, i) => [
       { text: `${g.group}\n`, options: { color: C.mutedOnDark, fontSize: 12 } },
       {
         text: g.counted ? `${diffText(g.diff)} (${pctOf(g.pct)})` : "ไม่มี Target ให้เทียบ",
-        options: { color: g.counted ? C.white : C.mutedOnDark, bold: true, fontSize: g.counted ? 20 : 14, breakLine: i < o.groups.length - 1 },
+        options: { color: g.counted ? C.white : C.mutedOnDark, bold: true, fontSize: g.counted ? 20 : 14, breakLine: i < cover.length - 1 },
       },
     ]), { x: 8.85, y: 1.5, w: 3.6, h: 4.3, valign: "top", paraSpaceAfter: 8, fit: "shrink" });
   }
@@ -178,9 +209,18 @@ export async function buildCommitDeck(o: CommitDeckInput): Promise<Blob> {
 }
 
 /** ไฟล์ Excel / Google Sheet: แผ่นสรุปทั้งปี + แผ่นรายเดือนของแต่ละกลุ่ม */
-export function commitBook(o: Pick<CommitDeckInput, "year" | "groups" | "monthLabel">): ExportBook {
+export function commitBook(o: Pick<CommitDeckInput, "year" | "groups" | "shortMonth" | "monthLabel">): ExportBook {
   const dec = (v: number | null) => ({ v: v === null ? null : Math.round(v * 10) / 10, f: "dec" as const });
   const pct = (v: number | null) => ({ v: v === null ? null : Math.round(v * 10000) / 10000, f: "pct" as const });
+  // แถวรวมทุกแพลตฟอร์ม (+ ช่วงเดียวกัน) ใต้แถวของแต่ละกลุ่ม
+  const total = commitTotal(o.groups);
+  const totalRows = total ? [
+    ["รวมทุกแพลตฟอร์ม", dec(total.target), dec(total.actual), dec(total.diff), pct(total.pct), null, partsText(total, o.shortMonth), "", ""],
+    ...(total.same ? [[
+      `ช่วงเดียวกัน ${monthRanges(total.same.months, o.shortMonth)}`, dec(total.same.target), dec(total.same.actual), dec(total.same.diff), pct(total.same.pct),
+      null, `${total.same.months.length} เดือน (ทุกกลุ่มมี Target)`, "", "",
+    ]] : []),
+  ] : [];
   return {
     title: `Commit ชั่วโมง ปี ${o.year}`,
     sheets: [
@@ -192,9 +232,13 @@ export function commitBook(o: Pick<CommitDeckInput, "year" | "groups" | "monthLa
             g.group, dec(g.counted ? g.target : null), dec(g.counted ? g.actual : null), dec(g.counted ? g.diff : null), pct(g.pct),
             g.metCount, g.counted, g.changed.map(o.monthLabel).join(", "), g.awaiting.map(o.monthLabel).join(", "),
           ]),
+          ...totalRows,
           [],
           [NOTE],
           ["ยอดทั้งปีนับเฉพาะเดือนที่จบแล้ว มี Target และกรอก Actual แล้ว"],
+          ...(total ? [[
+            `รวมทุกแพลตฟอร์ม: % = รวมชั่วโมงจริง ÷ รวม Target (ถ่วงตามชั่วโมง)${total.excluded.length ? ` · ไม่นับ ${total.excluded.join(", ")} (ไม่มีเดือนที่มี Target)` : ""}`,
+          ]] : []),
         ],
       },
       ...o.groups.map((g) => ({

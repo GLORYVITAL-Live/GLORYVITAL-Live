@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { STATUS_TEXT, commitYear, diffText, hoursText, isOpenMonth, type CommitCell, type CommitMonth, type CommitYear } from "@/lib/commit-hours";
+import {
+  STATUS_TEXT, commitTotal, commitYear, diffText, hoursText, isOpenMonth, monthRanges, type CommitCell, type CommitMonth, type CommitTotal, type CommitYear,
+} from "@/lib/commit-hours";
 import { fmtMonthShort, monthKey, monthLabel } from "@/lib/format";
 import { bkkStamp } from "@/lib/live-export";
 import { PLATFORM_SOFT_VAR, PLATFORM_VAR, platformOfLabel } from "@/lib/platform-colors";
@@ -77,11 +79,12 @@ export function CommitHoursView() {
   // หน้ารายเดือนในสไลด์ = เดือนล่าสุดที่จบแล้ว (เดือนนี้ยังมีแค่ Forecast) · ปีก่อน = ธ.ค.
   const prev = monthKey(-1);
   const slideMonth = year !== thisYear ? `${year}-12` : prev.startsWith(year) ? prev : thisMonth;
+  const total = commitTotal(groups);
   return (
     <div className="space-y-3">
       {nav}
       <div className="flex flex-wrap justify-end gap-2">
-        <ExportMenu size="sm" label="ส่งออก" build={async () => (await import("@/lib/commit-slides")).commitBook({ year, groups, monthLabel })} />
+        <ExportMenu size="sm" label="ส่งออก" build={async () => (await import("@/lib/commit-slides")).commitBook({ year, groups, shortMonth, monthLabel })} />
         <SlidesMenu label="สไลด์" title={`GLORY Commit ชั่วโมง ${year}`} build={async () => (await import("@/lib/commit-slides")).buildCommitDeck({
           year, groups, month: slideMonth, shortMonth, monthLabel, exportedAt: bkkStamp(new Date().toISOString()),
         })} />
@@ -90,8 +93,58 @@ export function CommitHoursView() {
         ชั่วโมงไลฟ์รวมของแต่ละกลุ่ม (แถว Total ในตาราง HR ของแท็บ Sum 2) เทียบ Target ที่ commit · ยอดทั้งปีนับเฉพาะเดือนที่จบแล้ว มี Target และกรอก Actual แล้ว
         · เดือนที่ไม่ได้ใส่ Target = เปลี่ยนวิธี commit ไม่นับ
       </p>
+      {total ? <TotalSection t={total} /> : null}
       {groups.map((g) => <GroupSection key={g.group} g={g} />)}
     </div>
+  );
+}
+
+/** การ์ดรวมทุกแพลตฟอร์ม (ผู้ใช้ขอ 2026-12-02): รวมชั่วโมงจริง ÷ รวม Target ของเดือนที่นับของแต่ละกลุ่ม · สูตร: commitTotal */
+function TotalSection({ t }: { t: CommitTotal }) {
+  const tone = (pct: number | null) => (pct !== null && pct >= 1 ? "text-success" : "text-destructive");
+  return (
+    <section className="space-y-3 rounded-xl border bg-card p-3 sm:p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-base font-bold">รวมทุกแพลตฟอร์ม</h3>
+        <span className="text-xs text-muted-foreground">{t.parts.map((p) => p.group).join(" + ")}</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label="Target ทั้งปี" value={hoursText(t.target)} sub="รวมเดือนที่นับของทุกกลุ่ม" />
+        <Stat label="ชั่วโมงจริง" value={hoursText(t.actual)} sub="Actual ในชีต" />
+        <Stat label={t.diff >= 0 ? "เกิน commit" : "ขาด commit"} value={diffText(t.diff)} sub="ชั่วโมงจริง - Target" tone={t.diff >= 0 ? "text-success" : "text-destructive"} />
+        <Stat label="% ของ commit" value={pctText(t.pct)} sub="รวมชั่วโมงจริง ÷ รวม Target" tone={tone(t.pct)} />
+      </div>
+      <ul className="divide-y rounded-xl border bg-background text-xs">
+        {t.parts.map((p) => (
+          <li key={p.group} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3 py-2">
+            <span className="flex items-baseline gap-1.5">
+              <span aria-hidden className="size-2 shrink-0 translate-y-[-1px] rounded-full" style={{ background: PLATFORM_VAR[platformOfLabel(p.group)] }} />
+              <span className="font-semibold">{p.group}</span>
+              <span className="text-muted-foreground">{monthRanges(p.months, shortMonth)} ({p.months.length} เดือน)</span>
+            </span>
+            <span className="tabular-nums">
+              {hoursText(p.actual)} / {hoursText(p.target)} · <span className={cn("font-semibold", tone(p.pct))}>{pctText(p.pct)}</span>
+            </span>
+          </li>
+        ))}
+        {t.same ? (
+          <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3 py-2">
+            <span>
+              <span className="font-semibold">ช่วงเดียวกัน {monthRanges(t.same.months, shortMonth)}</span>
+              <span className="text-muted-foreground"> · ทุกกลุ่มมี Target</span>
+            </span>
+            <span className="tabular-nums">
+              {hoursText(t.same.actual)} / {hoursText(t.same.target)} · <span className={cn("font-semibold", tone(t.same.pct))}>{pctText(t.same.pct)}</span>
+              <span className="text-muted-foreground"> ({diffText(t.same.diff)})</span>
+            </span>
+          </li>
+        ) : null}
+      </ul>
+      <p className="text-xs text-muted-foreground">
+        แต่ละกลุ่มนับเฉพาะเดือนที่จบแล้ว มี Target และกรอก Actual แล้ว · % ถ่วงตามชั่วโมง (ไม่ใช่เฉลี่ย % ของแต่ละกลุ่ม)
+        {t.excluded.length ? ` · ไม่นับ ${t.excluded.join(", ")} (ไม่มีเดือนที่มี Target ให้เทียบ)` : ""}
+      </p>
+    </section>
   );
 }
 

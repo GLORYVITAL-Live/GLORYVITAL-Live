@@ -1,7 +1,7 @@
 // เทส Commit ชั่วโมง (bun test): อ่านแถว Total / Target ในตาราง HR ของแท็บ Sum 2 + คิดรายเดือน / ทั้งปี
 //   ตารางจำลองตามภาพชีตจริง (ผู้ใช้ส่งมา 2026-12-02) · TikTok ไม่ใส่ Target ตั้งแต่ ก.ย. = เปลี่ยนวิธี commit
 import { describe, expect, test } from "bun:test";
-import { commitMonth, commitYear, diffText } from "@/lib/commit-hours";
+import { commitMonth, commitTotal, commitYear, diffText, monthRanges } from "@/lib/commit-hours";
 import { parseCommitHours } from "@/lib/cost-sheet";
 
 const HEAD = ["Forecast", "Actual", "Forecast", "Actual", "Forecast", "Actual", "Forecast", "Actual", "Forecast"];
@@ -83,6 +83,30 @@ describe("คิด commit", () => {
   });
 });
 
+describe("รวมทุกแพลตฟอร์ม", () => {
+  test("รวมชั่วโมงจริง ÷ รวม Target ของเดือนที่นับของแต่ละกลุ่ม (ถ่วงตามชั่วโมง) · ไม่นับกลุ่มที่ไม่มี Target · ช่วงเดียวกัน", () => {
+    const t = commitTotal(commitYear(parseCommitHours(rows), "2026-12"))!;
+    // Shopee ก.ค.-ต.ค. 2320 / 2302 + TikTok ก.ค.-ส.ค. 1457 / 1390
+    expect(t).toMatchObject({ target: 3692, actual: 3777, diff: 85, excluded: ["Admin TikTok"] });
+    expect(t.pct).toBeCloseTo(3777 / 3692, 6);
+    expect(t.parts.map((p) => [p.group, p.months.length, p.target])).toEqual([["Shopee", 4, 2302], ["TikTok", 2, 1390]]);
+    // ก.ค.-ส.ค. ทั้งสองกลุ่ม: Shopee 551.5 + 573.5 / 540 + 569 · TikTok 716 + 741 / 690 + 700
+    expect(t.same).toMatchObject({ months: ["2026-07", "2026-08"], target: 2499, actual: 2582, diff: 83 });
+  });
+  test("กลุ่มที่เทียบได้ไม่ถึง 2 กลุ่ม = null · นับเดือนเดียวกันหมด = ไม่มีช่วงเดียวกัน", () => {
+    const cell = (group: "Shopee" | "TikTok", month: string, actual: number, target: number | null) => ({ month, group, actual, forecast: null, target });
+    expect(commitTotal(commitYear([cell("Shopee", "2026-01", 10, 8), cell("TikTok", "2026-01", 5, null)], "2026-12"))).toBeNull();
+    const t = commitTotal(commitYear([cell("Shopee", "2026-01", 10, 8), cell("TikTok", "2026-01", 5, 6)], "2026-12"))!;
+    expect(t).toMatchObject({ target: 14, actual: 15, diff: 1, same: null, excluded: [] });
+  });
+  test("ช่วงเดือน", () => {
+    const short = (k: string) => k.slice(5);
+    expect(monthRanges(["2026-03", "2026-01", "2026-02", "2026-05"], short)).toBe("01–03, 05");
+    expect(monthRanges(["2025-12", "2026-01"], (k) => k)).toBe("2025-12–2026-01");
+    expect(monthRanges(["2026-04"], short)).toBe("04");
+  });
+});
+
 describe("สไลด์ / ไฟล์ตัวเลขของหน้า Commit ชั่วโมง", () => {
   test("สไลด์: ปก + เดือนล่าสุดที่จบ + ภาพรวมทั้งปี + กลุ่มละหน้า · Excel: สรุป + แผ่นละกลุ่ม", async () => {
     const { strFromU8, unzipSync } = await import("fflate");
@@ -97,7 +121,15 @@ describe("สไลด์ / ไฟล์ตัวเลขของหน้า 
     expect(has("Commit ชั่วโมง ปี 2026<")).toBe(true);
     expect(has("Commit ชั่วโมง Shopee ปี 2026")).toBe(true);
     expect(has("+18 ชม.")).toBe(true);
-    const book = commitBook({ year: "2026", groups, monthLabel: (k) => k });
+    // รวมทุกแพลตฟอร์ม: ปก + ตารางสรุปทั้งปี (+ ช่วงเดียวกัน)
+    expect(slides.filter((x) => x.includes("รวมทุกแพลตฟอร์ม")).length).toBe(2);
+    expect(has("+85 ชม.")).toBe(true);
+    expect(has("ช่วงเดียวกัน 2026-07–2026-08")).toBe(true);
+    const book = commitBook({ year: "2026", groups, shortMonth: (k) => k, monthLabel: (k) => k });
     expect(book.sheets.map((x) => x.name)).toEqual(["สรุปทั้งปี", "Shopee", "TikTok", "Admin TikTok"]);
+    const sum = book.sheets[0].rows;
+    expect(sum[4].slice(0, 4)).toMatchObject(["รวมทุกแพลตฟอร์ม", { v: 3692 }, { v: 3777 }, { v: 85 }]);
+    expect(sum[4][6]).toBe("Shopee 2026-07–2026-10 (4 เดือน) + TikTok 2026-07–2026-08 (2 เดือน)");
+    expect(sum[5].slice(0, 4)).toMatchObject(["ช่วงเดียวกัน 2026-07–2026-08", { v: 2499 }, { v: 2582 }, { v: 83 }]);
   });
 });
