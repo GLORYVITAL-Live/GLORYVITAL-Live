@@ -211,32 +211,17 @@ function toWhen(v: string | undefined) {
 
 // ---------- รูปแบบไฟล์ของแต่ละแพลตฟอร์ม ----------
 
-/** อ่านค่าตามชื่อคอลัมน์ (ชื่อที่เว้นวรรค / ตัวพิมพ์ / วงเล็บเต็มความกว้างต่างกันนับว่าตรงกัน)
- *  หรือตาม RegExp ที่ทดสอบกับชื่อคอลัมน์ ไม่เจอ = undefined */
-type Get = (col: string | RegExp) => string | undefined;
-
-/** ชื่อคอลัมน์แบบเทียบได้: ตัดช่องว่าง (รวมช่องว่างแปลก ๆ จาก Excel) แปลงวงเล็บเต็มความกว้าง และเป็นตัวพิมพ์เล็ก */
-const normHeader = (h: string) =>
-  h.normalize("NFC").replace(/[\s\u00a0\u200b\ufeff]/g, "").replace(/（/g, "(").replace(/）/g, ")").toLowerCase();
-
-/** ลองชื่อคอลัมน์ทีละตัว ใช้ตัวแรกที่มีในไฟล์ */
-const firstOf = (get: Get, cols: (string | RegExp)[]) => {
-  for (const c of cols) { const v = get(c); if (v !== undefined) return v; }
-  return undefined;
-};
+type Get = (col: string) => string | undefined;
 
 const FORMATS: {
   platform: Platform;
   /** คอลัมน์ที่ต้องมี (ใช้ทั้งหาแถวหัวตาราง และตรวจว่าไฟล์ถูกแบบ) */
   required: string[];
-  /** คอลัมน์จำนวนชิ้นที่ขาย (ลองตามลำดับ) ไม่เจอเลย = เตือนตอนอัปไฟล์ */
-  itemsCols: (string | RegExp)[];
   build: (get: Get) => Omit<LiveSession, "platform" | "raw"> | null;
 }[] = [
   {
     platform: "TikTok",
     required: ["Creator ID", "Launched Time", "Duration", "LIVE-attributed GMV (฿)", "Orders Paid", "Viewers"],
-    itemsCols: ["LIVE-attributed items sold", /items\s*sold/i],
     build: (get) => {
       const startedAt = toWhen(get("Launched Time"));
       const accountId = get("Creator ID") ?? "";
@@ -249,7 +234,7 @@ const FORMATS: {
         durationSec: toSeconds(get("Duration"), "day") ?? 0,
         gmv: toNum(get("LIVE-attributed GMV (฿)")) ?? 0,
         orders: toInt(get("Orders Paid")) ?? 0,
-        itemsSold: toInt(firstOf(get, FORMATS[0].itemsCols)) ?? 0,
+        itemsSold: toInt(get("LIVE-attributed items sold")) ?? 0,
         customers: toInt(get("Unique customers")),
         viewers: toInt(get("Viewers")) ?? 0,
         views: toInt(get("Views")),
@@ -268,7 +253,6 @@ const FORMATS: {
   {
     platform: "Shopee",
     required: ["User Id", "เวลาเริ่มต้น", "ระยะเวลา", "ยอดขาย(คำสั่งซื้อที่ยืนยันแล้ว)", "คำสั่งซื้อ(คำสั่งซื้อที่ยืนยันแล้ว)", "ผู้ชมทั้งหมด"],
-    itemsCols: ["สินค้าที่ขายได้(คำสั่งซื้อที่ยืนยันแล้ว)", /สินค้าที่ขาย.*ยืนยัน/, /สินค้าที่ขาย/, /จำนวนสินค้า.*ยืนยัน/],
     build: (get) => {
       const startedAt = toWhen(get("เวลาเริ่มต้น"));
       const id = toNum(get("User Id"));
@@ -282,7 +266,7 @@ const FORMATS: {
         durationSec: toSeconds(get("ระยะเวลา"), "day") ?? 0,
         gmv: toNum(get("ยอดขาย(คำสั่งซื้อที่ยืนยันแล้ว)")) ?? 0,
         orders: toInt(get("คำสั่งซื้อ(คำสั่งซื้อที่ยืนยันแล้ว)")) ?? 0,
-        itemsSold: toInt(firstOf(get, FORMATS[1].itemsCols)) ?? 0,
+        itemsSold: toInt(get("สินค้าที่ขายได้(คำสั่งซื้อที่ยืนยันแล้ว)")) ?? 0,
         customers: null,
         viewers: toInt(get("ผู้ชมทั้งหมด")) ?? 0,
         views: null,
@@ -305,35 +289,21 @@ export type ParsedFile = {
   sessions: LiveSession[];
   /** แถวที่อ่านไม่ได้ (เลขแถวตาม Excel) */
   skipped: { row: number; reason: string }[];
-  /** ข้อมูลที่ไฟล์ขาด (บันทึกได้ แต่ตัวชี้วัดนั้นจะขึ้นว่าไม่มีข้อมูล) */
-  warnings: string[];
 };
-
-/** จำนวนชิ้นของไลฟ์นี้เชื่อไม่ได้: มีออเดอร์แต่ชิ้นที่ขายเป็น 0 (ไฟล์ไม่มีคอลัมน์ / ช่องว่าง) */
-export const itemsMissing = (s: Pick<LiveSession, "orders" | "itemsSold">) => s.orders > 0 && !s.itemsSold;
 
 /** ตาราง -> ไลฟ์ (หาแถวหัวตารางเองใน 10 แถวแรก ดูว่าเป็นไฟล์ของแพลตฟอร์มไหนจากชื่อคอลัมน์) */
 export function parseRows(rows: string[][]): ParsedFile {
   for (const fmt of FORMATS) {
-    const headerAt = rows.slice(0, 10).findIndex((r) => {
-      const have = new Set(r.map(normHeader));
-      return fmt.required.every((h) => have.has(normHeader(h)));
-    });
+    const headerAt = rows.slice(0, 10).findIndex((r) => fmt.required.every((h) => r.includes(h)));
     if (headerAt < 0) continue;
     const header = rows[headerAt];
-    const normed = header.map(normHeader);
-    const colOf = (col: string | RegExp) => {
-      if (typeof col !== "string") return header.findIndex((h, j) => col.test(h) || col.test(normed[j]));
-      const at = header.indexOf(col);
-      return at >= 0 ? at : normed.indexOf(normHeader(col));
-    };
     const byKey = new Map<string, LiveSession>();
     const skipped: ParsedFile["skipped"] = [];
     rows.slice(headerAt + 1).forEach((r, i) => {
       const rowNo = headerAt + i + 2;
       if (r.every((c) => !c)) return;
       const get: Get = (col) => {
-        const at = colOf(col);
+        const at = header.indexOf(col);
         return at < 0 ? undefined : r[at];
       };
       const s = fmt.build(get);
@@ -358,18 +328,7 @@ export function parseRows(rows: string[][]): ParsedFile {
       header.forEach((h, j) => { if (h && r[j]) raw[h] = r[j]; });
       byKey.set(key, { platform: fmt.platform, ...s, raw });
     });
-    const sessions = [...byKey.values()];
-    const warnings: string[] = [];
-    const withOrders = sessions.filter((s) => s.orders > 0);
-    if (!fmt.itemsCols.some((c) => colOf(c) >= 0)) {
-      warnings.push("ไฟล์นี้ไม่มีคอลัมน์จำนวนชิ้นที่ขาย ตัวชี้วัด “ชิ้นที่ขาย” ของไลฟ์ในไฟล์นี้จะขึ้นว่าไม่มีข้อมูล");
-    } else if (withOrders.length && withOrders.every(itemsMissing)) {
-      warnings.push("คอลัมน์จำนวนชิ้นที่ขายในไฟล์นี้ว่างหรือเป็น 0 ทุกไลฟ์ที่มีออเดอร์ ตัวชี้วัด “ชิ้นที่ขาย” จะขึ้นว่าไม่มีข้อมูล");
-    } else {
-      const n = withOrders.filter(itemsMissing).length;
-      if (n) warnings.push(`มี ${n} ไลฟ์ที่มีออเดอร์แต่จำนวนชิ้นที่ขายเป็น 0 ตัวชี้วัด “ชิ้นที่ขาย” ของช่วงที่มีไลฟ์เหล่านี้จะขึ้นว่าไม่มีข้อมูล`);
-    }
-    return { platform: fmt.platform, sessions, skipped, warnings };
+    return { platform: fmt.platform, sessions: [...byKey.values()], skipped };
   }
   throw new Error("ไม่รู้จักรูปแบบไฟล์นี้ ต้องเป็นไฟล์ Export รายการไลฟ์จาก TikTok LIVE หรือ Shopee Live");
 }
@@ -381,8 +340,6 @@ export type Totals = {
   gmv: number;
   orders: number;
   items: number;
-  /** มีไลฟ์ที่จำนวนชิ้นเชื่อไม่ได้ (มีออเดอร์แต่ชิ้นเป็น 0) ในชุดนี้ = ยอดรวมชิ้นใช้ไม่ได้ */
-  itemsMissing: boolean;
   durationSec: number;
   viewers: number;
   /** ค่าที่มีเฉพาะ TikTok: null = ไม่มีไลฟ์ TikTok ในชุดนี้ */
@@ -396,7 +353,7 @@ export type Totals = {
 };
 
 export function totalsOf(list: LiveSession[]): Totals {
-  const t: Totals = { lives: 0, gmv: 0, orders: 0, items: 0, itemsMissing: false, durationSec: 0, viewers: 0, views: null, impressions: null, clicks: null, tiktokSec: null, coBase: 0 };
+  const t: Totals = { lives: 0, gmv: 0, orders: 0, items: 0, durationSec: 0, viewers: 0, views: null, impressions: null, clicks: null, tiktokSec: null, coBase: 0 };
   const platforms = new Set<Platform>();
   const add = (a: number | null, b: number | null) => (b === null ? a : (a ?? 0) + b);
   for (const s of list) {
@@ -405,7 +362,6 @@ export function totalsOf(list: LiveSession[]): Totals {
     t.gmv += s.gmv;
     t.orders += s.orders;
     t.items += s.itemsSold;
-    if (itemsMissing(s)) t.itemsMissing = true;
     t.durationSec += s.durationSec;
     t.viewers += s.viewers;
     if (s.platform === "TikTok") {
@@ -438,8 +394,7 @@ export const METRICS: {
   { key: "orders", label: "ออเดอร์", kind: "int", value: (t) => t.orders },
   // มูลค่าต่อออเดอร์ (AOV) — ยอดเปลี่ยนเพราะตะกร้าใหญ่ / เล็กลง หรือเพราะจำนวนออเดอร์
   { key: "aov", label: "มูลค่าต่อออเดอร์", note: "GMV ÷ ออเดอร์", kind: "baht", value: (t) => ratio(t.gmv, t.orders) },
-  // ไลฟ์ที่มีออเดอร์แต่ไม่มีจำนวนชิ้น (ไฟล์ขาดคอลัมน์) ทำให้ยอดรวมต่ำกว่าจริง จึงไม่แสดงตัวเลข
-  { key: "items", label: "ชิ้นที่ขาย", kind: "int", value: (t) => (t.itemsMissing ? null : t.items) },
+  { key: "items", label: "ชิ้นที่ขาย", kind: "int", value: (t) => t.items },
   { key: "duration", label: "ชั่วโมงไลฟ์", kind: "hours", value: (t) => t.durationSec / 3600 },
   { key: "gmvPerHour", label: "GMV / ชม.", kind: "baht", value: (t) => ratio(t.gmv, t.durationSec / 3600) },
   { key: "viewers", label: "Viewers", kind: "int", value: (t) => t.viewers },
