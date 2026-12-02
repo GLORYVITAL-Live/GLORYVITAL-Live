@@ -63,6 +63,32 @@ export function sumMonths(list: TiktokMcMonth[]): TiktokMcMonth {
   };
 }
 
+/**
+ * รวมราย Mc หลายเดือนเป็นสรุปทั้งปี (ผู้ใช้ขอ 2026-12-02: ค่าจ้าง + GMV ทั้งปีของ Mc TikTok ที่เตยดูแล เป็นสไลด์)
+ *   month = "เดือนแรก..เดือนสุดท้าย" ที่รวม (ใช้ isSpanPeople แยกจากรายเดือน) · Mc คนเดียวกันหลายเดือน = บวกกัน
+ */
+export function mergePeople(list: TiktokMcPeople[]): TiktokMcPeople {
+  const by = new Map<string, TiktokMcPerson>();
+  for (const m of list) {
+    for (const p of m.people) {
+      const q = by.get(p.mc) ?? { mc: p.mc, slots: 0, hours: 0, cost: 0, gmv: 0, estHours: 0 };
+      q.slots += p.slots; q.hours += p.hours; q.cost += p.cost; q.gmv += p.gmv; q.estHours += p.estHours;
+      by.set(p.mc, q);
+    }
+  }
+  const months = list.map((m) => m.month).sort();
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  return {
+    month: months.length ? `${months[0]}..${months[months.length - 1]}` : "",
+    open: list.some((m) => m.open),
+    people: [...by.values()].map((p) => ({ ...p, hours: r2(p.hours), cost: r2(p.cost), gmv: Math.round(p.gmv), estHours: r2(p.estHours) })),
+    salaried: list.reduce((a, m) => a + m.salaried, 0),
+    unknown: { slots: list.reduce((a, m) => a + m.unknown.slots, 0), cost: list.reduce((a, m) => a + m.unknown.cost, 0) },
+  };
+}
+/** ราย Mc ชุดนี้เป็นสรุปหลายเดือน (จาก mergePeople) */
+export const isSpanPeople = (p: Pick<TiktokMcPeople, "month">) => p.month.includes("..");
+
 /** ราย Mc เรียงตาม ROI (ไม่มีค่าจ้าง = ท้ายสุด) */
 export const peopleByRoi = (people: TiktokMcPerson[]) =>
   [...people].sort((a, b) => (roiOf(b.gmv, b.cost) ?? -1) - (roiOf(a.gmv, a.cost) ?? -1) || b.gmv - a.gmv);
