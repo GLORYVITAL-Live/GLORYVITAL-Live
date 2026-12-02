@@ -5,6 +5,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { STATUS_TEXT, commitYear, diffText, hoursText, isOpenMonth, type CommitCell, type CommitMonth, type CommitYear } from "@/lib/commit-hours";
 import { fmtMonthShort, monthKey, monthLabel } from "@/lib/format";
 import { bkkStamp } from "@/lib/live-export";
+import { PLATFORM_SOFT_VAR, PLATFORM_VAR, platformOfLabel } from "@/lib/platform-colors";
 import { cn } from "@/lib/utils";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
 import { BarChart, Legend, TableView } from "@/components/LiveCharts";
@@ -21,7 +22,6 @@ const pctText = (v: number | null) => (v === null ? "-" : `${(v * 100).toFixed(1
 const TONE: Record<CommitMonth["status"], string> = {
   met: "text-success", short: "text-destructive", plan: "text-muted-foreground", changed: "text-muted-foreground", awaiting: "text-muted-foreground",
 };
-const TARGET_COLOR = "var(--viz-prev)", HOURS_COLOR = "var(--viz-cur)";
 
 /**
  * Commit ชั่วโมงของปี สำหรับใส่สไลด์ (โหลดตอนกดสไลด์)
@@ -96,6 +96,9 @@ export function CommitHoursView() {
 }
 
 function GroupSection({ g }: { g: CommitYear }) {
+  // สีตามแพลตฟอร์ม: Shopee ส้ม / TikTok (รวม Admin TikTok) ดำ · Target = สีจางของแพลตฟอร์มเดียวกัน
+  const plat = platformOfLabel(g.group);
+  const HOURS_COLOR = PLATFORM_VAR[plat], TARGET_COLOR = PLATFORM_SOFT_VAR[plat];
   const ms = g.months;
   const categories = ms.map((m) => `${shortMonth(m.month)}${isOpenMonth(m) ? "*" : ""}`);
   const titles = ms.map((m) => `${monthLabel(m.month)} · ${STATUS_TEXT[m.status]}`);

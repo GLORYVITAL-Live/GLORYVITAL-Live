@@ -5,6 +5,7 @@
 import type PptxGenJS from "pptxgenjs";
 import { STATUS_TEXT, diffText, hoursText, isOpenMonth, type CommitMonth, type CommitYear } from "@/lib/commit-hours";
 import type { ExportBook } from "@/lib/export";
+import { PLATFORM_HEX, PLATFORM_SOFT_HEX, platformOfLabel } from "@/lib/platform-colors";
 import { SLIDE_C as C, SLIDE_FONT as FONT, SLIDE_H as H, SLIDE_M as M, SLIDE_W as W, finish, newDeck, shapeBars } from "@/lib/live-slides";
 
 const pctOf = (v: number | null) => (v === null ? "-" : `${(v * 100).toFixed(1)}%`);
@@ -44,15 +45,18 @@ export function commitMonthSlide(ctx: Ctx, load: CommitLoad, selected: string) {
   const s = ctx.pres.addSlide({ masterName: "CONTENT" });
   s.addText(`Commit ชั่วโมง ${ctx.monthLabel(month)}${month !== selected ? ` (${ctx.monthLabel(selected)} ยังไม่มีข้อมูลในชีต)` : ""}`, { placeholder: "title" });
   const withTarget = list.filter((m) => m.target !== null);
-  if (withTarget.length) {
+  // กราฟกลุ่มละช่อง สีตามแพลตฟอร์ม (Shopee ส้ม / TikTok ดำ) · Target = สีจางของแพลตฟอร์มเดียวกัน
+  const gap = 0.4, cw = (W - 2 * M - gap * (withTarget.length - 1)) / Math.max(1, withTarget.length);
+  withTarget.forEach((m, i) => {
+    const plat = platformOfLabel(m.group);
     shapeBars(ctx.pres, s, {
-      labels: withTarget.map((m) => m.group), box: { x: M, y: 1.3, w: W - 2 * M, h: 2.7 }, showValue: true, change: false, format: (v) => `${hrs1(v)} ชม.`,
+      labels: [m.group], box: { x: M + i * (cw + gap), y: 1.3, w: cw, h: 2.7 }, showValue: true, change: false, format: (v) => `${hrs1(v)} ชม.`,
       series: [
-        { name: "Target", color: C.muted, values: withTarget.map((m) => m.target ?? 0) },
-        { name: list.some((m) => m.status === "plan") ? "ชั่วโมงจริง / แผน" : "ชั่วโมงจริง", color: C.pink, values: withTarget.map((m) => m.hours ?? 0) },
+        { name: "Target", color: PLATFORM_SOFT_HEX[plat], values: [m.target ?? 0] },
+        { name: m.status === "plan" ? "ชั่วโมงจริง / แผน" : "ชั่วโมงจริง", color: PLATFORM_HEX[plat], values: [m.hours ?? 0] },
       ],
     });
-  }
+  });
   s.addTable([
     [head("กลุ่ม", "left"), head("Target"), head("Actual"), head("Forecast"), head("ส่วนต่าง"), head("% commit"), head("สถานะ", "left")],
     ...list.map((m): PptxGenJS.TableRow => [
@@ -112,8 +116,8 @@ export function commitYearSlides(ctx: Ctx, load: CommitLoad, year: string) {
         labels: ms.map((m) => `${ctx.shortMonth(m.month)}${isOpenMonth(m) ? "*" : ""}`), box: { x: M, y: 1.7, w: W - 2 * M, h: 2.85 }, showValue: true, change: false,
         hatched: ms.map(isOpenMonth), format: hrs1,
         series: [
-          { name: "Target (ชม.)", color: C.muted, values: ms.map((m) => m.target ?? 0) },
-          { name: "ชั่วโมงจริง / แผน", color: C.pink, values: ms.map((m) => m.hours ?? 0) },
+          { name: "Target (ชม.)", color: PLATFORM_SOFT_HEX[platformOfLabel(g.group)], values: ms.map((m) => m.target ?? 0) },
+          { name: "ชั่วโมงจริง / แผน", color: PLATFORM_HEX[platformOfLabel(g.group)], values: ms.map((m) => m.hours ?? 0) },
         ],
       });
     }

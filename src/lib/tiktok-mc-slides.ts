@@ -6,12 +6,15 @@
 import type PptxGenJS from "pptxgenjs";
 import type { ExportBook } from "@/lib/export";
 import { fmtMonthLong, fmtMonthShort } from "@/lib/format";
+import { PLATFORM_HEX } from "@/lib/platform-colors";
 import { SLIDE_C as C, SLIDE_FONT as FONT, SLIDE_H as H, SLIDE_M as M, SLIDE_W as W, finish, newDeck, shapeBars } from "@/lib/live-slides";
 import {
   ROI_NOTE, SOURCE_TEXT, achieveOf, baht, costPerHour, gmvPerHour, hrsText, isSpanPeople, paidHours, peopleByRoi, pctText, roiOf, roiText, sumMonths,
   type TiktokMcMonth, type TiktokMcPeople,
 } from "@/lib/tiktok-mc-calc";
 
+/** ทั้งชุดเป็นข้อมูล TikTok: แท่งกราฟสีของ TikTok (ดำ · ผู้ใช้ขอ 2026-12-02) */
+const TIKTOK = PLATFORM_HEX.TikTok;
 const monText = (m: string) => fmtMonthLong.format(new Date(`${m}-01T12:00:00Z`));
 const monShort = (m: string) => `${fmtMonthShort.format(new Date(`${m}-01T12:00:00Z`))} ${m.slice(2, 4)}`;
 const SALARIED_NOTE = "เดือนที่ใช้ตัวเลขระบบ: ค่าจ้าง Mc ประจำ (เงินเดือน) ยังไม่อยู่ในยอด จนกว่าทีมจะกรอกยอดจริงในชีต Sum 2 · ต้นทุนต่อชั่วโมงจึงหารเฉพาะชั่วโมงที่มีค่าจ้าง";
@@ -89,7 +92,7 @@ export async function buildTiktokMcDeck(o: TiktokMcDeckInput): Promise<Blob> {
   {
     const s = pres.addSlide({ masterName: "CONTENT" });
     s.addText(`ค่าจ้าง Mc ทีมเรา รายเดือน ปี ${o.year}`, { placeholder: "title" });
-    shapeBars(pres, s, { labels, box: { x: M, y: 1.3, w: W - 2 * M, h: 4.4 }, showValue: true, hatched, legend: false, series: [{ name: "ค่าจ้าง Mc", color: C.pink, values: ms.map((m) => m.cost) }] });
+    shapeBars(pres, s, { labels, box: { x: M, y: 1.3, w: W - 2 * M, h: 4.4 }, showValue: true, hatched, legend: false, series: [{ name: "ค่าจ้าง Mc", color: TIKTOK, values: ms.map((m) => m.cost) }] });
     const closed = ms.filter((m) => !m.open);
     text(s, [
       { text: "รวมทั้งปี  ", options: { color: C.muted } }, { text: baht(ytd.cost), options: { bold: true } },
@@ -104,11 +107,11 @@ export async function buildTiktokMcDeck(o: TiktokMcDeckInput): Promise<Blob> {
     const s = pres.addSlide({ masterName: "CONTENT" });
     s.addText("GMV ของเรา และ ROI รายเดือน", { placeholder: "title" });
     text(s, "GMV ของเรา (ไม่รวมช่วงไลฟ์ของ Agency)", { x: M, y: 1.2, w: 8, h: 0.32, fontSize: 14, bold: true, color: C.text });
-    shapeBars(pres, s, { labels, box: { x: M, y: 1.2, w: W - 2 * M, h: 2.75 }, showValue: true, hatched, legend: false, series: [{ name: "GMV", color: C.pink, values: ms.map((m) => m.gmv ?? 0) }] });
+    shapeBars(pres, s, { labels, box: { x: M, y: 1.2, w: W - 2 * M, h: 2.75 }, showValue: true, hatched, legend: false, series: [{ name: "GMV", color: TIKTOK, values: ms.map((m) => m.gmv ?? 0) }] });
     text(s, "ROI (GMV ÷ ค่าจ้าง Mc)", { x: M, y: 4.05, w: 8, h: 0.32, fontSize: 14, bold: true, color: C.text });
     shapeBars(pres, s, {
       labels, box: { x: M, y: 4.05, w: W - 2 * M, h: 2.4 }, showValue: true, hatched, legend: false, format: (v) => (v ? `${v.toFixed(v >= 10 ? 0 : 1)} เท่า` : "0"),
-      series: [{ name: "ROI", color: C.blue, values: ms.map((m) => roiOf(m.gmv, m.cost) ?? 0) }],
+      series: [{ name: "ROI", color: TIKTOK, values: ms.map((m) => roiOf(m.gmv, m.cost) ?? 0) }],
     });
     note(s, `${ROI_NOTE} · ทั้งปี ${roiText(roiOf(ytd.gmv, ytd.cost))}`);
   }
@@ -120,12 +123,12 @@ export async function buildTiktokMcDeck(o: TiktokMcDeckInput): Promise<Blob> {
     text(s, "ชั่วโมงไลฟ์ Mc ทีมเรา", { x: M, y: 1.2, w: 8, h: 0.32, fontSize: 14, bold: true, color: C.text });
     shapeBars(pres, s, {
       labels, box: { x: M, y: 1.2, w: W - 2 * M, h: 2.75 }, showValue: true, hatched, legend: false, format: (v) => `${Math.round(v)} ชม.`,
-      series: [{ name: "ชั่วโมง", color: C.blue, values: ms.map((m) => m.hours) }],
+      series: [{ name: "ชั่วโมง", color: TIKTOK, values: ms.map((m) => m.hours) }],
     });
     text(s, "ต้นทุนต่อชั่วโมง (ค่าจ้าง Mc ÷ ชั่วโมงที่มีค่าจ้าง)", { x: M, y: 4.05, w: 8, h: 0.32, fontSize: 14, bold: true, color: C.text });
     shapeBars(pres, s, {
       labels, box: { x: M, y: 4.05, w: W - 2 * M, h: 2.4 }, showValue: true, hatched, legend: false,
-      series: [{ name: "บาท/ชม.", color: C.pink, values: ms.map((m) => costPerHour(m) ?? 0) }],
+      series: [{ name: "บาท/ชม.", color: TIKTOK, values: ms.map((m) => costPerHour(m) ?? 0) }],
     });
     note(s, `ทั้งปี ${hrsText(Math.round(ytd.hours))} · ${baht(costPerHour(ytd))}/ชม. · GMV ${baht(gmvPerHour(ytd))}/ชม.${systemMonths.length ? ` · ${SALARIED_NOTE}` : ""}`);
   }
@@ -136,7 +139,7 @@ export async function buildTiktokMcDeck(o: TiktokMcDeckInput): Promise<Blob> {
     s.addText("% เป้า GMV ช่อง TikTok", { placeholder: "title" });
     shapeBars(pres, s, {
       labels, box: { x: M, y: 1.3, w: W - 2 * M, h: 3.6 }, showValue: true, hatched, legend: false, format: (v) => `${Math.round(v * 100)}%`,
-      avg: { value: 1, label: "เป้า 100%" }, series: [{ name: "% เป้า", color: C.pink, values: ms.map((m) => achieveOf(m) ?? 0) }],
+      avg: { value: 1, label: "เป้า 100%" }, series: [{ name: "% เป้า", color: TIKTOK, values: ms.map((m) => achieveOf(m) ?? 0) }],
     });
     const head = (t: string) => ({ text: t, options: { bold: true, color: C.white, fill: { color: C.dark }, align: "right" as const } });
     const withT = ms.filter((m) => m.target);
@@ -160,9 +163,9 @@ export async function buildTiktokMcDeck(o: TiktokMcDeckInput): Promise<Blob> {
     s.addText(`ค่าจ้าง vs GMV ราย Mc · ${peopleSpanText(py)}`, { placeholder: "title" });
     const names = top.map((p) => p.mc);
     text(s, `GMV ทั้งปี (${top.length === py.people.length ? "ทุกคน" : `${top.length} อันดับแรกจาก ${py.people.length} คน`})`, { x: M, y: 1.2, w: 9, h: 0.32, fontSize: 14, bold: true, color: C.text });
-    shapeBars(pres, s, { labels: names, box: { x: M, y: 1.2, w: W - 2 * M, h: 2.6 }, showValue: true, legend: false, series: [{ name: "GMV", color: C.pink, values: top.map((p) => p.gmv) }] });
+    shapeBars(pres, s, { labels: names, box: { x: M, y: 1.2, w: W - 2 * M, h: 2.6 }, showValue: true, legend: false, series: [{ name: "GMV", color: TIKTOK, values: top.map((p) => p.gmv) }] });
     text(s, "ค่าจ้าง Mc ทั้งปี (Mc ชุดเดียวกัน)", { x: M, y: 3.95, w: 9, h: 0.32, fontSize: 14, bold: true, color: C.text });
-    shapeBars(pres, s, { labels: names, box: { x: M, y: 3.95, w: W - 2 * M, h: 2.5 }, showValue: true, legend: false, series: [{ name: "ค่าจ้าง", color: C.blue, values: top.map((p) => p.cost) }] });
+    shapeBars(pres, s, { labels: names, box: { x: M, y: 3.95, w: W - 2 * M, h: 2.5 }, showValue: true, legend: false, series: [{ name: "ค่าจ้าง", color: TIKTOK, values: top.map((p) => p.cost) }] });
     note(s, `รวม ${py.people.length} คน: ค่าจ้าง ${baht(total.cost)} · GMV ${baht(total.gmv)} · ROI ${roiText(roiOf(total.gmv, total.cost))} · ${PEOPLE_NOTE} · ตัวเลขรวมอาจต่างจากหน้าแรกที่ใช้ยอดจริงจากชีต`);
     peopleTable(py);
   }
