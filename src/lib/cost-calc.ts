@@ -17,8 +17,20 @@ import { isShopeePlatform } from "@/lib/platform";
 import type { OwnerDetail } from "@/lib/types";
 
 export type CostApp = "TikTok" | "Shopee";
-/** ส่วนที่บัญชีนี้ดูได้: ค่าจ้าง Mc / ค่าจ้าง Admin + ค่ารถ / งบกลุ่มภายนอก / GMV */
-export type CostSee = { mc: boolean; admin: boolean; agency: boolean; gmv: boolean };
+/**
+ * ส่วนที่บัญชีนี้ดูได้: ค่าจ้าง Mc / ค่าจ้าง Admin + ค่ารถ / งบกลุ่มภายนอก / GMV
+ *   gmvApp = ดู Data analytics ได้เฉพาะช่องทางนี้: GMV เฉพาะแถวของช่องทางนั้น · GMV รวมไม่แสดง (ค่าใช้จ่ายรวมมีทุกช่องทาง ROI รวมจะผิด)
+ *   hideOwners = กลุ่มที่บัญชีนี้ไม่เห็นเลย (ตัดแถวออกที่เซิร์ฟเวอร์ ยอดรวมไม่นับ) — HIDDEN_FOR_LIMITED
+ */
+export type CostSee = { mc: boolean; admin: boolean; agency: boolean; gmv: boolean; gmvApp?: CostApp | null; hideOwners?: string[] };
+/**
+ * กลุ่มที่บัญชีดูได้จำกัด (Data analytics แบบดูอย่างเดียว / เฉพาะช่องทาง เช่น สิง) ไม่เห็นในหน้า Cost / ROI
+ *   ผู้ใช้ขอ 2026-12-01: MCN ให้เจ้าของเห็นคนเดียว ไม่ให้สิงเห็น
+ */
+export const HIDDEN_FOR_LIMITED = ["MCN"];
+/** ตัดแถว / กลุ่มที่บัญชีนี้ไม่เห็น */
+export const visibleRows = <T extends { owner: string | null }>(rows: T[], see: Pick<CostSee, "hideOwners">) =>
+  see.hideOwners?.length ? rows.filter((r) => !r.owner || !see.hideOwners!.includes(r.owner)) : rows;
 export type CostPlanSlot = { agency: string; platform: string; date: string; start: string; end: string };
 
 /**

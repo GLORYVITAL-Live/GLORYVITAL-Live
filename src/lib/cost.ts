@@ -1,7 +1,7 @@
 import "server-only";
 import { hasBudget } from "@/lib/agency-budget";
 import { monthRange } from "@/lib/api";
-import { costCut, costRows, costTotals, type CostPlanSlot, type CostPoint, type CostReport, type CostSee } from "@/lib/cost-calc";
+import { costCut, costRows, costTotals, visibleRows, type CostPlanSlot, type CostPoint, type CostReport, type CostRow, type CostSee } from "@/lib/cost-calc";
 import { withLockedForecasts } from "@/lib/cost-forecast";
 import { lockedForecasts } from "@/lib/cost-forecast-sync";
 import { parseCostSheet, sheetCoversPay, type CostSheetEntry } from "@/lib/cost-sheet";
@@ -15,6 +15,7 @@ import { applyPeriods } from "@/lib/periods";
 import { ownerText, spanLen } from "@/lib/plan-clash";
 import { sheetsApi } from "@/lib/sheet";
 import { createAdminClient } from "@/lib/supabase/server";
+import type { TiktokMcMonth } from "@/lib/tiktok-mc-calc";
 
 /** อ่านชีตของทีมจำไว้กี่นาที (ทีมกรอกเพิ่ม = หน้า Cost อัปเดตภายในเวลานี้) */
 const SHEET_TTL = 5 * 60_000;
@@ -82,9 +83,10 @@ async function monthData(month: string | null, see: CostSee, skipPay = false) {
         return data ?? [];
       })
       : [],
-    // อ่านไฟล์ Export ไม่ได้ = ไม่แสดง GMV (ค่าใช้จ่ายยังแสดง)
+    // อ่านไฟล์ Export ไม่ได้ = ไม่แสดง GMV (ค่าใช้จ่ายยังแสดง) · ดูได้เฉพาะช่องทางเดียว = เฉพาะไลฟ์ของช่องทางนั้น (แถวอีกช่องทางไม่มี GMV)
     see.gmv
-      ? loadSessions(new Date(Date.parse(`${first}T00:00:00+07:00`)).toISOString(), new Date(Date.parse(`${addDays(last, 1)}T00:00:00+07:00`)).toISOString()).catch(() => null)
+      ? loadSessions(new Date(Date.parse(`${first}T00:00:00+07:00`)).toISOString(), new Date(Date.parse(`${addDays(last, 1)}T00:00:00+07:00`)).toISOString())
+        .then((list) => (see.gmvApp ? list.filter((s) => s.platform === see.gmvApp) : list)).catch(() => null)
       : null,
   ]);
   const plan: CostPlanSlot[] = planRows.filter((x) => x.live_date >= first).map((x) => (
@@ -93,6 +95,12 @@ async function monthData(month: string | null, see: CostSee, skipPay = false) {
   return { range, summary, plan, rates: new Map(rateRows.map((x) => [x.agency as string, Number(x.rate)])), sessions, spans: planRows.map(ownerSpanOf) };
 }
 
+/** ยอดรวม · ดู GMV ได้เฉพาะช่องทางเดียว = ไม่มี GMV รวม (ค่าใช้จ่ายรวมทุกช่องทาง หารกันแล้ว ROI ผิด) */
+const scopedTotals = (rows: CostRow[], see: CostSee) => {
+  const t = costTotals(rows);
+  return see.gmvApp ? { ...t, gmv: null } : t;
+};
+
 /** รายงานของเดือน (ไม่ส่ง = เดือนนี้) เทียบเดือนก่อน · เดือนที่ยังไม่จบ: เดือนก่อนนับถึงเวลาเดียวกัน */
 export async function costReport(month: string | null, see: CostSee): Promise<CostReport> {
   const [cur, sheet] = await Promise.all([monthData(month, see), costSheet()]);
@@ -100,22 +108,65 @@ export async function costReport(month: string | null, see: CostSee): Promise<Co
   const prev = await monthData(prevKey, see);
   const cut = costCut(Date.now(), cur.range.last, cur.sessions);
   const prevCut = cut === Infinity ? Infinity : sameTimePrevMonth(cut, prev.range.last)[0];
-  const { rows, salaried, unrated } = costRows({ ...cur, cut, see, sheet: sheet.months.get(cur.range.key) });
+  const { rows: allRows, salaried, unrated } = costRows({ ...cur, cut, see, sheet: sheet.months.get(cur.range.key) });
+  const rows = visibleRows(allRows, see);
   // เดือนก่อนนับถึงเวลาเดียวกัน: ยอดในชีตเป็นยอดทั้งเดือน เทียบกันไม่ได้ ใช้ตัวเลขระบบ
-  const prevRows = costRows({ ...prev, cut: prevCut, see, sheet: prevCut === Infinity ? sheet.months.get(prevKey) : null }).rows;
+  const prevRows = visibleRows(costRows({ ...prev, cut: prevCut, see, sheet: prevCut === Infinity ? sheet.months.get(prevKey) : null }).rows, see);
   // ช่องใส่เรท: กลุ่มในแพลนของเดือนนี้ + กลุ่มที่เคยตั้งเรทไว้ (ชั่วโมงตามแพลน ไม่ใช่ชั่วโมงในชีต)
   const hours = new Map<string, number>();
   for (const s of cur.plan) if (hasBudget(s.agency)) hours.set(s.agency, (hours.get(s.agency) ?? 0) + spanLen(s) / 60);
-  const names = new Set([...hours.keys(), ...cur.rates.keys()]);
+  const names = new Set([...hours.keys(), ...cur.rates.keys()].filter((a) => !see.hideOwners?.includes(a)));
   return {
     month: cur.range.key, prevMonth: prevKey, upTo: cut === Infinity ? null : cut, see,
-    rows, totals: costTotals(rows), prev: costTotals(prevRows), prevRows,
+    rows, totals: scopedTotals(rows, see), prev: scopedTotals(prevRows, see), prevRows,
     salaried, unrated,
     agencies: see.agency
       ? [...names].sort().map((agency) => ({ agency, label: ownerText(agency), rate: cur.rates.get(agency) ?? null, hours: hours.get(agency) ?? 0 }))
       : [],
     sheet: { ready: sheet.ready, error: sheet.error },
   };
+}
+
+/**
+ * สรุป Mc TikTok ทีมเรา รายเดือนของทั้งปี (src/lib/tiktok-mc-calc.ts) · โหลดทีละเดือนเหมือน costTrend
+ *   ค่าจ้าง Mc + GMV ของเรา = แถว "TikTok ของเรา" ของหน้า Cost (ต้องคิดแถว Agency ด้วย GMV ของเราจึงถูก แต่ไม่ส่งตัวเลข Agency ออกไป)
+ *   ชั่วโมง = คิว Mc แท็บ Deal Mc ที่เริ่มแล้ว (ถึงจุดตัดเดียวกับค่าจ้าง) · เป้า = live_targets ของช่อง TikTok (ยังไม่ได้รัน SQL = ไม่มีเป้า)
+ */
+export async function tiktokMcTrend(year: string): Promise<TiktokMcMonth[]> {
+  const see: CostSee = { mc: true, admin: false, agency: true, gmv: true };
+  const sheet = await costSheet();
+  const now = monthKey();
+  const last = year < now.slice(0, 4) ? 12 : year === now.slice(0, 4) ? Number(now.slice(5)) : 0;
+  const db = createAdminClient();
+  type SlotRow = { live_date: string; starts_at: string; ends_at: string; mc: { is_salaried: boolean | null } | null };
+  const [targetRes, slots] = await Promise.all([
+    db.from("live_targets").select("account_id, month, monthly").eq("platform", "TikTok").gte("month", `${year}-01`).lte("month", `${year}-12`),
+    fetchAll<SlotRow>((a, b) => db.from("mc_slots").select("live_date, starts_at, ends_at, mc:staff!mc_id(is_salaried)")
+      .eq("sheet_tab", "mc").eq("is_cancelled", false).not("mc_id", "is", null).or("confirmed.is.null,confirmed.eq.true")
+      .gte("live_date", `${year}-01-01`).lte("live_date", `${year}-12-31`).order("id").range(a, b) as never),
+  ]);
+  const targets = targetRes.error ? [] : targetRes.data ?? [];
+  const out: TiktokMcMonth[] = [];
+  for (let i = 0; i < last; i++) {
+    const key = monthKey(i, `${year}-01`), entries = sheet.months.get(key);
+    const m = await monthData(key, see, sheetCoversPay(entries));
+    const cut = costCut(Date.now(), m.range.last, m.sessions);
+    const ours = costRows({ ...m, cut, see, sheet: entries }).rows.find((r) => r.app === "TikTok" && !r.owner);
+    const monthTargets = targets.filter((t) => t.month === key && Number(t.monthly) > 0);
+    const accounts = new Set(monthTargets.map((t) => String(t.account_id)));
+    const lived = slots.filter((s) => s.live_date.startsWith(key) && Date.parse(s.starts_at) <= Math.min(cut, Date.now()));
+    const hoursOf = (list: SlotRow[]) => Math.round(list.reduce((a, s) => a + (Date.parse(s.ends_at) - Date.parse(s.starts_at)) / 3600_000, 0) * 100) / 100;
+    out.push({
+      month: m.range.key, open: cut !== Infinity,
+      cost: ours?.mc ?? 0, source: ours?.sources.mc ?? "system", gmv: ours?.gmv ?? null,
+      hours: hoursOf(lived), salariedHours: hoursOf(lived.filter((s) => s.mc?.is_salaried)), slots: lived.length,
+      target: monthTargets.length ? monthTargets.reduce((a, t) => a + Number(t.monthly), 0) : null,
+      targetGmv: monthTargets.length && m.sessions
+        ? m.sessions.filter((s) => s.platform === "TikTok" && accounts.has(s.accountId)).reduce((a, s) => a + s.gmv, 0)
+        : null,
+    });
+  }
+  return out;
 }
 
 /**
@@ -131,8 +182,8 @@ export async function costTrend(year: string, see: CostSee): Promise<CostPoint[]
     const key = monthKey(i, `${year}-01`), entries = sheet.months.get(key);
     const m = await monthData(key, see, sheetCoversPay(entries));
     const cut = costCut(Date.now(), m.range.last, m.sessions);
-    const { rows } = costRows({ ...m, cut, see, sheet: entries });
-    out.push({ ...costTotals(rows), month: m.range.key, open: cut !== Infinity, rows });
+    const rows = visibleRows(costRows({ ...m, cut, see, sheet: entries }).rows, see);
+    out.push({ ...scopedTotals(rows, see), month: m.range.key, open: cut !== Infinity, rows });
   }
   return out;
 }

@@ -1,4 +1,4 @@
-import { fail, ok, requireAnalytics } from "@/lib/api";
+import { analyticsOnly, fail, ok, requireAnalytics } from "@/lib/api";
 import { liveCrew } from "@/lib/live-crew";
 
 // ใครไลฟ์ / แคมเปญอะไร ของแต่ละไลฟ์ในช่วง [from, to) (จับคู่กับ slot) ใช้ตอนส่งออกรายการไลฟ์
@@ -15,7 +15,10 @@ export async function GET(request: Request) {
   if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return fail("ช่วงเวลาไม่ถูกต้อง");
   if (to - from > MAX_DAYS * 86400_000) return fail(`เลือกช่วงได้ไม่เกิน ${MAX_DAYS} วัน`);
   try {
-    return ok({ crew: await liveCrew(from, to) });
+    const crew = await liveCrew(from, to);
+    // ดูได้เฉพาะช่องทางเดียว = เฉพาะไลฟ์ของช่องทางนั้น (key ขึ้นต้นด้วยแพลตฟอร์ม)
+    const only = analyticsOnly(r.me);
+    return ok({ crew: only ? Object.fromEntries(Object.entries(crew).filter(([k]) => k.startsWith(`${only}|`))) : crew });
   } catch (err) {
     return fail((err as Error).message, 500);
   }

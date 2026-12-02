@@ -1,4 +1,4 @@
-import { fail, ok, requireAnalytics } from "@/lib/api";
+import { analyticsOnly, ANALYTICS_ONLY, fail, inAnalytics, ok, requireAnalytics } from "@/lib/api";
 import { PLATFORMS } from "@/lib/live-stats";
 import { cleanTarget, type LiveTarget } from "@/lib/live-targets";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -17,7 +17,8 @@ export async function GET(request: Request) {
   if (!/^\d{4}-\d{2}$/.test(month)) return fail("เดือนไม่ถูกต้อง");
   const { data, error } = await createAdminClient().from("live_targets").select("platform, account_id, month, monthly, days").eq("month", month);
   if (error) return noSql(error.message) ? ok({ ready: false, targets: [] }) : fail(error.message, 500);
-  const targets: LiveTarget[] = (data ?? []).map((t) => ({
+  const only = analyticsOnly(r.me);
+  const targets: LiveTarget[] = (data ?? []).filter((t) => inAnalytics(only, String(t.platform))).map((t) => ({
     platform: String(t.platform), accountId: String(t.account_id), month: String(t.month), monthly: Number(t.monthly),
     days: Object.fromEntries(Object.entries((t.days ?? {}) as Record<string, unknown>).map(([d, v]) => [d, Number(v)])),
   }));
@@ -43,6 +44,8 @@ export async function PUT(request: Request) {
     const accountId = typeof x.accountId === "string" ? x.accountId.trim().slice(0, 200) : "";
     const name = String(x.name ?? accountId).slice(0, 100);
     if (!platform || !accountId) return fail("ข้อมูลช่องไลฟ์ไม่ถูกต้อง");
+    const only = analyticsOnly(r.me);
+    if (!inAnalytics(only, platform)) return fail(`${ANALYTICS_ONLY(only!)} ตั้งเป้าช่องทางอื่นไม่ได้`, 403);
     const c = cleanTarget(body?.month, name, x.monthly, x.days);
     if ("error" in c) return fail(c.error);
     month = c.month;

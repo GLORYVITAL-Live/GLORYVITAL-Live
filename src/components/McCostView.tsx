@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { fmtMonthShort, money, num } from "@/lib/format";
 import { useLocal, writeLocal } from "@/lib/hooks";
 import { MC_COST_APPS, MC_COST_DIMS, mcCostRows as groupBy, type CostReport, type McCostApp, type McCostDim as Dim } from "@/lib/mc-cost-calc";
 import { cn } from "@/lib/utils";
 import { ChangeText } from "@/components/LiveCharts";
 import { CountUp } from "@/components/motion";
+import { OnlyPlatform } from "@/components/only-platform";
 import { LoadError, LoadingBlock, StateBox, api } from "@/components/shared";
 import { SortHead, sortRows, STICKY_CELL, STICKY_HEAD, type SortState } from "@/components/SortHead";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -32,7 +33,10 @@ const ratio = (a: number, b: number) => (b ? a / b : null);
 export function McCostView({ month }: { month: string }) {
   const saved = useLocal(DIM_KEY);
   const dim: Dim = DIMS.some(([k]) => k === saved) ? (saved as Dim) : "band";
-  const app: McCostApp = useLocal(APP_KEY) === "Shopee" ? "Shopee" : "TikTok";
+  // ดู Data analytics ได้เฉพาะช่องทางเดียว = ล็อกไว้ที่ช่องทางนั้น (เซิร์ฟเวอร์ส่งเฉพาะคิวของช่องทางนั้นอยู่แล้ว)
+  const only = useContext(OnlyPlatform);
+  const savedApp: McCostApp = useLocal(APP_KEY) === "Shopee" ? "Shopee" : "TikTok";
+  const app: McCostApp = only ?? savedApp;
   const [sort, setSort] = useState<SortState>(null);
   const [state, setState] = useState<{ month: string; report?: CostReport; error?: string }>({ month: "" });
   const [attempt, setAttempt] = useState(0);
@@ -87,7 +91,7 @@ export function McCostView({ month }: { month: string }) {
         onValueChange={(v) => { if (v) { writeLocal(APP_KEY, v); setSort(null); } }}
         className="mt-1 w-fit rounded-full border bg-card p-1"
       >
-        {MC_COST_APPS.map((a) => (
+        {MC_COST_APPS.filter((a) => !only || a === only).map((a) => (
           <ToggleGroupItem key={a} value={a} className="rounded-full! px-3 text-[13px] font-semibold text-muted-foreground data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!">
             {a}
           </ToggleGroupItem>

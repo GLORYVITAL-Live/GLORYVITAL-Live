@@ -5,7 +5,7 @@ import { withSyncLock } from "@/lib/lock";
 import { notify, notifyMany } from "@/lib/notifications";
 import { docsCan, type DocsScope } from "@/lib/pay-docs-db";
 import { earlyReceiptMonths, receiptState } from "@/lib/receipts";
-import { myReceipts, receiptGaps, receiptView } from "@/lib/receipts-db";
+import { listIn, myReceipts, receiptGaps, receiptView } from "@/lib/receipts-db";
 import { slipRoundLabel } from "@/lib/slips";
 import { createAdminClient } from "@/lib/supabase/server";
 import {
@@ -20,6 +20,7 @@ import type { HomeTawi, MyTawi, OwnerTawi, TawiOwnerDoc } from "@/lib/types";
  *   โฟลเดอร์หลักใน Drive (settings.tawi_drive_folder) > โฟลเดอร์รายเดือน > PDF รายคน (ชื่อจริงอยู่ในชื่อไฟล์) — ประวัติ ก.พ.–ก.ย. 2026
  *   + โฟลเดอร์ของทีมบัญชี (settings.tawi_team_folder "Form_ใบหัก (50 ทวิ)") > เดือน "10.2026" > โฟลเดอร์ทีม "WHT_LIVE 10.2026" > PDF
  *     (ผู้ใช้สั่ง 2026-11-10: อ่านจากโฟลเดอร์ทีม Live · เดือนใหม่หาจากคำค้น WHT_LIVE) — SQL 20261129000000_tawi_team_folder
+ *     ในโฟลเดอร์ทีมมีโฟลเดอร์ย่อยได้ (ผู้ใช้ขอ 2026-11-30: ทีมบัญชีแยก รอบเบิก "04.12.2026" > Mc / Admin > คน) — อ่านทุกชั้น (filesUnder)
  *   จับคู่ไฟล์กับคน: คีย์ชื่อจริงที่รู้ของแต่ละคน = staff.legal_name / ชื่อในเอกสารทำเบิก (pay_docs.full_name)
  *     / ไฟล์ที่ Owner เคยจับคู่ — ตรงคนเดียวเท่านั้น (ชื่อซ้ำ = ไม่เดา ให้ Owner เลือก)
  *   "คน" = อีเมล (เป็นทั้ง Mc และ Admin = คนเดียวกัน) · ไม่มีอีเมล = รายชื่อนั้น
@@ -273,6 +274,23 @@ async function children(drive: Drive, parent: string, folders: boolean) {
   return out;
 }
 
+/** โฟลเดอร์ย่อยในโฟลเดอร์ทีมลึกได้กี่ชั้น (รอบเบิก > Mc / Admin > คน = 3 · เผื่อ 1) */
+const TEAM_SUB_DEPTH = 4;
+/**
+ * ไฟล์ทั้งหมดในโฟลเดอร์ทีม รวมโฟลเดอร์ย่อย — ย้ายไฟล์เข้าโฟลเดอร์ย่อย id ไฟล์เดิม = ใบเดิม การจับคู่ไม่หาย
+ *   ถามทีละชั้น (หลายโฟลเดอร์ในคำขอเดียว — listIn)
+ */
+async function filesUnder(drive: Drive, root: string) {
+  const files: { id: string; name: string }[] = [];
+  let level = [root];
+  for (let depth = 0; depth <= TEAM_SUB_DEPTH && level.length; depth++) {
+    const items = await listIn(drive, level, "all");
+    for (const x of items) if (x.mime !== FOLDER) files.push({ id: x.id, name: x.name });
+    level = items.filter((x) => x.mime === FOLDER).map((x) => x.id);
+  }
+  return files;
+}
+
 export type TawiScan = {
   configured: boolean; months: number; files: number; added: number; removed: number; renamed: number;
   matched: number; unmatched: number; notified: number; skipped: number;
@@ -290,7 +308,7 @@ export async function scanTawi(): Promise<TawiScan> {
     if (!folderSet(roots)) return { configured: false, ...empty };
 
     // 1. อ่านรายการไฟล์ทั้งหมดก่อน (พลาดกลางทาง = throw ไม่ลบแถวใดๆ)
-    //   โฟลเดอร์เดิม: เดือน > PDF · โฟลเดอร์ทีมบัญชี: เดือน > โฟลเดอร์ทีมที่ชื่อมีคำค้น (WHT_LIVE) > PDF — เลือกไฟล์ด้วย pickTawiFiles
+    //   โฟลเดอร์เดิม: เดือน > PDF · โฟลเดอร์ทีมบัญชี: เดือน > โฟลเดอร์ทีมที่ชื่อมีคำค้น (WHT_LIVE) > [โฟลเดอร์ย่อย] > PDF — เลือกไฟล์ด้วย pickTawiFiles
     const drive = driveClient();
     let seen: Map<string, TawiPicked>, months: number, skipped: number;
     try {
@@ -302,7 +320,7 @@ export async function scanTawi(): Promise<TawiScan> {
       const team: TawiFolderFiles[] = [];
       for (const m of roots.team ? (await children(drive, roots.team, true)).sort(byName) : []) {
         const mine = (await children(drive, m.id, true)).filter((t) => isTeamTawiFolder(t.name, roots.keyword)).sort(byName);
-        for (const t of mine) team.push({ ...t, files: await children(drive, t.id, false) });
+        for (const t of mine) team.push({ ...t, files: await filesUnder(drive, t.id) });
       }
       ({ seen, months, skipped } = pickTawiFiles(legacy, team));
     } catch (err) {

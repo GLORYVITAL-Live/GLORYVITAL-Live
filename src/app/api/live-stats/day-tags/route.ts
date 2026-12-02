@@ -1,4 +1,4 @@
-import { fail, monthRange, ok, requireAnalytics } from "@/lib/api";
+import { analyticsOnly, fail, inAnalytics, monthRange, ok, requireAnalytics } from "@/lib/api";
 import { fetchAll } from "@/lib/data";
 import type { DayTag } from "@/lib/live-days";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -16,7 +16,8 @@ export async function GET(request: Request) {
   try {
     const rows = await fetchAll<{ platform: string; day: string; kind: string; label: string }>((a, b) =>
       db.from("live_day_tags").select("platform, day, kind, label").gte("day", first).lte("day", last).order("day").range(a, b) as never);
-    return ok({ ready: true, tags: rows as DayTag[] });
+    const only = analyticsOnly(r.me);
+    return ok({ ready: true, tags: (rows as DayTag[]).filter((t) => inAnalytics(only, t.platform)) });
   } catch (err) {
     const msg = (err as { message?: string }).message ?? "โหลดป้ายวันไม่สำเร็จ";
     return /live_day_tags|schema cache|does not exist/i.test(msg) ? ok({ ready: false, tags: [] }) : fail(msg, 500);

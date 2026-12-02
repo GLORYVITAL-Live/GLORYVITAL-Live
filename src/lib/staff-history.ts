@@ -10,9 +10,9 @@ const LABEL: Record<string, string> = {
   can_view_analytics: "Data analytics", analytics_readonly: "Data analytics ดูอย่างเดียว", can_plan_slots: "Plan Slot Live",
   can_view_mc: "ดู Mc", can_view_admin: "ดู Admin", can_view_proofs: "ดูหลักฐานไลฟ์", can_view_plan: "ดู Plan Slot Live",
   notify_cancel_mc: "รับเมลยกเลิก Mc", notify_cancel_admin: "รับเมลยกเลิก Admin", live_platform: "ทีมไลฟ์",
-  can_view_pay_docs: "ดูเอกสารของ Mc", can_view_pay_docs_admin: "ดูเอกสารของ Admin", can_manage_quota: "กำหนดสิทธิ์จอง Mc",
+  can_view_pay_docs: "ดูเอกสารของ Mc", can_view_pay_docs_admin: "ดูเอกสารของ Admin", can_manage_quota: "กำหนดสิทธิ์จอง Mc", can_view_tiktok_mc: "ดูสรุป Mc TikTok",
   team_name: "ทีม / แผนก", can_manage_briefs: "บรีฟการแต่งตัว", shopee_rate: "ค่าจ้าง Shopee", pay_to_id: "จ่ายค่าตัวผ่าน",
-  travel_allowance: "ค่ารถ",
+  travel_allowance: "ค่ารถ", analytics_platform: "ช่องทาง Data analytics",
 };
 
 function show(key: string, v: unknown) {
@@ -22,6 +22,7 @@ function show(key: string, v: unknown) {
   if (key === "travel_allowance") return !Number(v) ? "ไม่ได้" : `${Number(v).toLocaleString("th-TH")} บาท/วัน`;
   // จ่ายค่าตัวผ่าน: ส่งชื่อมา (ว่าง = จ่ายให้ตัวเอง)
   if (key === "pay_to_id") return String(v ?? "").trim() || "ตัวเอง";
+  if (key === "analytics_platform") return v === "TikTok" || v === "Shopee" ? `เฉพาะ ${v}` : "ทุกช่องทาง";
   if (key === "commit_tiers") return (Array.isArray(v) && v.length ? tiersLabel(0, v as CommitTier[]) : "") || "ไม่มี";
   if (typeof v === "boolean" || v === null || v === undefined) {
     if (key in LABEL && !["name", "email", "phone"].includes(key)) return v ? "เปิด" : "ปิด";

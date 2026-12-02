@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   AlertTriangleIcon, BanknoteIcon, CalendarClockIcon, ChartColumnIcon, CheckCircle2Icon, ChevronRightIcon, CircleIcon, ClockIcon, DatabaseBackupIcon,
-  FileTextIcon, RadioIcon, ReceiptTextIcon, RefreshCwIcon, UserXIcon, WalletIcon, type LucideIcon,
+  FileTextIcon, RadioIcon, ReceiptTextIcon, RefreshCwIcon, UserPlusIcon, UserXIcon, WalletIcon, type LucideIcon,
 } from "lucide-react";
 import { windowText } from "@/lib/campaign";
 import { changeOf } from "@/lib/live-stats";
@@ -57,7 +57,6 @@ export function HomeView({ go }: { go: Go }) {
   }
 
   const { scope } = data;
-  const liveNow = data.live.filter((s) => s.status === "live");
   const nextCamp = data.campaigns.find((c) => c.status === "upcoming");
   const liveCamp = data.campaigns.find((c) => c.status === "live");
   const gmvOver = data.issues.gmvOver ?? [];
@@ -70,9 +69,12 @@ export function HomeView({ go }: { go: Go }) {
   const tawi = data.tawi ?? null;
   const tawiCount = tawi ? tawi.unmatched.length + tawi.noEmail.length + (tawi.missingMonth ? 1 : 0) : 0;
   const monthsText = (months: string[]) => months.map(tawiMonthLabel).join(", ");
+  const newMc = data.newMc ?? [];
 
   const stats: { label: string; value: string; tone: "ok" | "warn" | "info"; target: string; show: boolean }[] = [
     { label: "ไลฟ์วันนี้", value: `${data.live.length} slot`, tone: "info", target: "home-live", show: scope.mc || scope.proofs },
+    // Mc ใหม่มีคิวไลฟ์ = เตือนให้เข้าไปดูไลฟ์เช็ก performance (ผู้ใช้ขอ 2026-11-23)
+    { label: "Mc ใหม่มีคิวไลฟ์ TikTok", value: newMc.length ? `${newMc.length} คน` : "–", tone: newMc.length ? "warn" : "info", target: "home-newmc", show: scope.mc },
     { label: "ยังไม่มี Mc (7 วัน)", value: String(data.noMc.length), tone: data.noMc.length ? "warn" : "ok", target: "home-nomc", show: scope.mc },
     { label: "ยังไม่มี Admin (7 วัน)", value: String(data.noAdmin.length), tone: data.noAdmin.length ? "warn" : "ok", target: "home-noadmin", show: scope.admin },
     { label: "หลักฐานค้าง (7 วัน)", value: String(data.missingProof.length), tone: data.missingProof.length ? "warn" : "ok", target: "home-pending", show: scope.mc || scope.proofs },
@@ -94,7 +96,8 @@ export function HomeView({ go }: { go: Go }) {
     <MotionProvider>
     <div className="pb-10">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <span className="text-sm text-muted-foreground">วันนี้ {dayText(data.today)}{liveNow.length ? ` · กำลังไลฟ์ ${liveNow.length} ช่อง` : ""}</span>
+        {/* จำนวนที่กำลังไลฟ์อยู่ที่ป้ายบนหัวเว็บ (App LivePill นับใหม่ทุก 30 วินาที) · ข้อความที่นี่เป็นค่าตอนโหลดหน้า ค้างแล้วตัวเลขไม่ตรงกับป้าย จึงไม่ใส่ */}
+        <span className="text-sm text-muted-foreground">วันนี้ {dayText(data.today)}</span>
         <Button variant="outline" size="sm" className="rounded-full" disabled={busy} onClick={refresh}>
           <RefreshCwIcon className={cn(busy && "animate-spin")} />รีเฟรช
         </Button>
@@ -171,6 +174,49 @@ export function HomeView({ go }: { go: Go }) {
               ))}
             </ul>
           ) : <Empty>วันนี้ไม่มี slot ไลฟ์</Empty>}
+        </Section>
+      ) : null}
+
+      {/* Mc ใหม่ที่มีคิวไลฟ์: เข้าไปดูไลฟ์เช็ก performance (ไลฟ์ครั้งแรก ๆ) */}
+      {scope.mc && newMc.length ? (
+        <Section
+          id="home-newmc" title="Mc ใหม่ · เข้าไปดูไลฟ์เช็ก performance" icon={<UserPlusIcon />} count={newMc.length}
+          action={<GoButton onClick={() => go("owner", "performance")}>ผลงาน Mc</GoButton>}
+        >
+          <ul className="divide-y">
+            {newMc.map((m) => (
+              <li key={m.name} className="py-2 text-sm">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="font-semibold">{m.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {m.added ? `เพิ่มชื่อ ${fmtDayMonth.format(parseKey(m.added))} · ` : ""}
+                    {m.past ? `ไลฟ์ไปแล้ว ${m.past} ครั้ง (${num(m.pastHours)} ชม.)${m.pastGmv !== null ? ` · GMV รวม ${money(m.pastGmv)}` : " · ยังไม่มี GMV"}` : "ยังไม่เคยไลฟ์"}
+                  </span>
+                </div>
+                <ul className="mt-1 flex flex-wrap gap-1.5">
+                  {/* คิวถัดไปไม่เกิน 4 คิว (กำลังไลฟ์ / ใกล้สุดก่อน) ที่เหลือบอกจำนวน */}
+                  {m.lives.slice(0, 4).map((s) => (
+                    <li
+                      key={s.id}
+                      className={cn("rounded-lg border px-2 py-1 text-xs tabular-nums", s.status === "live" ? "border-success bg-success/10 font-semibold text-success" : "bg-card")}
+                    >
+                      {s.status === "live" ? "กำลังไลฟ์ · " : `${s.date === data.today ? "วันนี้" : dayText(s.date)} `}
+                      {s.start}–{s.end} {s.platform}
+                      <span className={cn("ml-1", s.nth === 1 ? "font-semibold text-warning-foreground" : "text-muted-foreground")}>
+                        {s.nth === 1 ? "· ไลฟ์ครั้งแรก" : `· ครั้งที่ ${s.nth}`}
+                      </span>
+                    </li>
+                  ))}
+                  {m.lives.length > 4 ? (
+                    <li className="px-1 py-1 text-xs text-muted-foreground">+ อีก {m.lives.length - 4} คิว (ถึง {dayText(m.lives[m.lives.length - 1].date)})</li>
+                  ) : null}
+                </ul>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-muted-foreground">
+            เฉพาะคิว TikTok · Mc ใหม่ = เริ่มไลฟ์ TikTok ตั้งแต่ต้นเดือนที่แล้ว / ยังไม่เคยไลฟ์ · ไม่รวมคนที่กด &quot;ให้ผ่าน&quot; เทรนนิ่งไว้
+          </p>
         </Section>
       ) : null}
 
@@ -509,12 +555,12 @@ function DashboardBody({ d, go }: { d: DashboardData; go: Go }) {
   const hoursSpark = d.daily.slice(0, todayIndex >= 0 ? todayIndex + 1 : d.daily.length).map((x) => (x.planned ? null : x.hours));
   const kpis: {
     label: string; icon: LucideIcon; value: number | null; format: (n: number) => string; unit?: string;
-    change: KpiChange | null; vs: string; note?: string; spark?: (number | null)[];
+    change: KpiChange | null; vs: string; note?: string; spark?: (number | null)[]; roll?: boolean;
   }[] = [
     { label: "ชั่วโมงไลฟ์", icon: ClockIcon, value: d.hours.cur, format: (n) => num(Math.round(n * 100) / 100), unit: "ชม.", change: { cur: d.hours.cur, prev: d.hours.prev }, vs, spark: hoursSpark },
     { label: "คิวที่ไลฟ์", icon: RadioIcon, value: d.slots.cur, format: (n) => Math.round(n).toLocaleString("th-TH"), unit: "คิว", change: { cur: d.slots.cur, prev: d.slots.prev }, vs },
     ...(d.gmv ? [{
-      label: "GMV (ไฟล์ Export)", icon: BanknoteIcon, value: d.gmv.cur, format: baht,
+      label: "GMV (ไฟล์ Export)", icon: BanknoteIcon, value: d.gmv.cur, format: baht, roll: true,
       note: d.gmv.upTo ? (d.gmv.upTo < d.upTo ? `ข้อมูลถึง ${fmtDayMonth.format(parseKey(d.gmv.upTo))}` : undefined) : "ยังไม่มีไฟล์ของเดือนนี้",
       change: d.gmv.cur === null ? null : { cur: d.gmv.cur, prev: d.gmv.prev }, vs: d.gmv.cur === null ? "" : gmvVs,
     }] : []),
@@ -537,7 +583,8 @@ function DashboardBody({ d, go }: { d: DashboardData; go: Go }) {
         {kpis.map((k, i) => (
           <KpiCard
             key={k.label} index={i} icon={k.icon} label={k.label} value={k.value} format={k.format} unit={k.unit} empty="—"
-            change={k.change} spark={k.spark} className={cn(kpis.length === 3 && i === 2 && "max-sm:col-span-2")}
+            // ชั่วโมงไลฟ์รายวัน = ยอดรวมแยกวัน จึงเป็นแท่งเล็ก · GMV ตัวเลขหมุนทีละหลัก
+            change={k.change} spark={k.spark} sparkKind="bars" roll={k.roll} className={cn(kpis.length === 3 && i === 2 && "max-sm:col-span-2")}
           >
             {/* ป้าย % อยู่มุมขวาบน · บรรทัดนี้บอกว่าเทียบกับอะไร (ไม่มีฐานเทียบ = ข้อความแจ้ง) */}
             {k.change ? (changeOf(k.change.cur, k.change.prev) === null

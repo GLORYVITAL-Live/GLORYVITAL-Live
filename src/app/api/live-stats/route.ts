@@ -1,4 +1,4 @@
-import { fail, ok, requireAnalytics } from "@/lib/api";
+import { analyticsOnly, ANALYTICS_ONLY, fail, inAnalytics, ok, requireAnalytics } from "@/lib/api";
 import { cleanSession, monthWindow, PLATFORMS, type LiveSession } from "@/lib/live-stats";
 import { loadSessions } from "@/lib/live-stats-db";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -20,7 +20,8 @@ const toRow = (s: LiveSession, fileName: string, by: string) => ({
   duration_sec: s.durationSec,
   gmv: s.gmv,
   orders: s.orders,
-  items_sold: s.itemsSold,
+  // ไม่รู้จำนวนชิ้น (ไฟล์ไม่มีคอลัมน์) = ไม่ส่งคอลัมน์นี้: ไลฟ์เดิมคงค่าเดิมไว้ (ไม่ทับยอดจากไฟล์ที่ครบ) · ไลฟ์ใหม่ = ค่าเริ่มต้นของตาราง
+  ...(s.itemsSold === null ? {} : { items_sold: s.itemsSold }),
   customers: s.customers,
   viewers: s.viewers,
   views: s.views,
@@ -44,11 +45,16 @@ export async function GET(request: Request) {
   if ("res" in r) return r.res;
   const sp = new URL(request.url).searchParams;
   const db = createAdminClient();
+  // ดูได้เฉพาะช่องทางเดียว = ส่งเฉพาะข้อมูลของช่องทางนั้น
+  const only = analyticsOnly(r.me);
 
   if (sp.get("months")) {
     const { data, error } = await db.from("live_session_months").select("month, platform, lives, gmv").order("month", { ascending: false });
     if (error) return fail(error.message, 500);
-    return ok({ months: (data ?? []).map((m) => ({ month: String(m.month), platform: String(m.platform), lives: Number(m.lives), gmv: Number(m.gmv) })) });
+    return ok({
+      months: (data ?? []).filter((m) => inAnalytics(only, String(m.platform)))
+        .map((m) => ({ month: String(m.month), platform: String(m.platform), lives: Number(m.lives), gmv: Number(m.gmv) })),
+    });
   }
 
   const from = Date.parse(sp.get("from") ?? ""), to = Date.parse(sp.get("to") ?? "");
@@ -56,7 +62,8 @@ export async function GET(request: Request) {
   if (to - from > MAX_DAYS * 86400_000) return fail(`เลือกช่วงได้ไม่เกิน ${MAX_DAYS} วัน`);
 
   try {
-    return ok({ sessions: await loadSessions(new Date(from).toISOString(), new Date(to).toISOString()) });
+    const sessions = await loadSessions(new Date(from).toISOString(), new Date(to).toISOString());
+    return ok({ sessions: only ? sessions.filter((s) => s.platform === only) : sessions });
   } catch (err) {
     return fail((err as Error).message, 500);
   }
@@ -73,6 +80,8 @@ export async function POST(request: Request) {
   const sessions = list.map(cleanSession);
   const bad = sessions.findIndex((s: LiveSession | null) => !s);
   if (bad >= 0) return fail(`ข้อมูลไลฟ์ลำดับที่ ${bad + 1} ไม่ครบ (แพลตฟอร์ม / บัญชี / เวลาเริ่ม / GMV)`);
+  const only = analyticsOnly(r.me);
+  if (only && (sessions as LiveSession[]).some((s) => s.platform !== only)) return fail(`${ANALYTICS_ONLY(only)} อัปโหลดไฟล์ของช่องทางอื่นไม่ได้`, 403);
   // ไลฟ์ซ้ำในชุดเดียวกัน (บัญชี + เวลาเริ่ม) ใช้อันหลังสุด ไม่งั้น upsert ล้ม
   const clean = [...new Map((sessions as LiveSession[]).map((s) => [`${s.platform}|${s.accountId}|${s.startedAt}`, s])).values()];
 
@@ -91,10 +100,13 @@ export async function POST(request: Request) {
   const updated = clean.filter((s) => existing.has(`${s.platform}|${s.accountId}|${s.startedAt}`)).length;
 
   const by = r.me.owner?.name || r.me.email;
-  for (let i = 0; i < clean.length; i += 500) {
-    const { error } = await db.from("live_sessions")
-      .upsert(clean.slice(i, i + 500).map((s) => toRow(s, fileName, by)), { onConflict: "platform,account_id,started_at" });
-    if (error) return fail(error.message, 500);
+  // แยกส่งตามว่ารู้จำนวนชิ้นไหม: ส่งรวมกัน = คอลัมน์ที่บางแถวไม่มีถูกตั้งเป็น null ทั้งแถว (ทับยอดเดิม)
+  for (const part of [clean.filter((s) => s.itemsSold !== null), clean.filter((s) => s.itemsSold === null)]) {
+    for (let i = 0; i < part.length; i += 500) {
+      const { error } = await db.from("live_sessions")
+        .upsert(part.slice(i, i + 500).map((s) => toRow(s, fileName, by)), { onConflict: "platform,account_id,started_at" });
+      if (error) return fail(error.message, 500);
+    }
   }
   const platforms = [...new Set(clean.map((s) => s.platform))].join(", ");
   await db.from("booking_logs").insert({
@@ -112,6 +124,8 @@ export async function DELETE(request: Request) {
   const platform = PLATFORMS.find((p) => p === body?.platform);
   const month = String(body?.month ?? "");
   if (!platform || !/^\d{4}-\d{2}$/.test(month)) return fail("ระบุแพลตฟอร์มและเดือนให้ถูกต้อง");
+  const only = analyticsOnly(r.me);
+  if (!inAnalytics(only, platform)) return fail(`${ANALYTICS_ONLY(only!)} ลบข้อมูลของช่องทางอื่นไม่ได้`, 403);
   // accountId (ไม่บังคับ) = ลบเฉพาะบัญชีนั้น / ไม่ส่ง = ทุกบัญชีของแพลตฟอร์ม
   const accountId = typeof body?.accountId === "string" ? body.accountId.trim().slice(0, 200) : "";
   const accountName = typeof body?.accountName === "string" ? body.accountName.slice(0, 200) : "";

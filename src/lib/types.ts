@@ -18,6 +18,8 @@ export type Me = {
   owner: {
     id: number; name: string; mc: boolean; admin: boolean; proofs: boolean; analytics: boolean; plan: boolean;
     see: { mc: boolean; admin: boolean; proofs: boolean; analytics: boolean; plan: boolean };
+    /** Data analytics เฉพาะช่องทางนี้ (SQL 20261206000000_analytics_platform) · null / ไม่มี = ทุกช่องทาง */
+    analyticsPlatform?: "TikTok" | "Shopee" | null;
   } | null;
   /** Marketing = เห็นแค่หน้า CEO Live (ดูอย่างเดียว) */
   marketing: { id: number; name: string } | null;
@@ -122,6 +124,15 @@ export type HomeData = {
   missingGmv: HomeSlot[];
   /** แคมเปญที่กำลังดำเนินอยู่ + ภายใน 30 วันข้างหน้า */
   campaigns: { key: string; label: string; start: string; end: string; status: "live" | "upcoming"; daysUntil: number; slots: number; noMc: number }[];
+  /**
+   * Mc ใหม่ที่มีคิวไลฟ์ TikTok ถึงสิ้นเดือนหน้า (ผู้ใช้ขอ 2026-11-23: เตือนให้เข้าไปดูไลฟ์เช็ก performance · Shopee ช่วงนี้ไม่ต้อง)
+   *   ใหม่ = ไลฟ์ TikTok ครั้งแรกตั้งแต่ต้นเดือนที่แล้ว / ยังไม่เคยไลฟ์ และ Owner ไม่ได้กด "ให้ผ่าน" เทรนนิ่ง
+   *   past = ไลฟ์ที่จบแล้วกี่ครั้ง · pastGmv = GMV รวมของไลฟ์ที่จบแล้ว (เฉพาะที่กรอก · ไม่มี = null) · lives.nth = ไลฟ์ครั้งที่เท่าไรของคนนี้
+   */
+  newMc?: {
+    name: string; added: string | null; past: number; pastGmv: number | null; pastHours: number;
+    lives: (HomeSlot & { nth: number; status: "live" | "next" })[];
+  }[];
   issues: {
     /** มีคิวข้างหน้าแต่ไม่มีอีเมล (login ไม่ได้ คิวไม่ลงปฏิทิน) */
     noEmail: { role: "mc" | "admin"; name: string; upcoming: number }[];
@@ -437,8 +448,9 @@ export type MyResponse = {
    * โปรไฟล์ของตัวเอง rate = ค่าจ้างต่อชั่วโมงปกติ (0 = ยังไม่ได้ตั้ง)
    * commitTiers = เทียร์ Commit (ว่าง = ไม่มี) จองถึงเทียร์ไหน ทุกชั่วโมงของเดือนคิดราคาเทียร์นั้น
    * shopeeRate = ค่าจ้างคิว Shopee ที่ตั้งแยก (null = เท่ากับ TikTok) — src/lib/pay.ts platformRates
+   * ownGmv = Mc ประจำ ดูยอดขาย (GMV) ของตัวเองได้ (src/lib/my-gmv-db.ts)
    */
-  profile: { name: string; email: string; phone: string; rate: number; commitTiers: CommitTier[]; shopeeRate?: number | null };
+  profile: { name: string; email: string; phone: string; rate: number; commitTiers: CommitTier[]; shopeeRate?: number | null; ownGmv?: boolean };
   /** การโอนค่าจ้างของเดือนนี้ (ยังไม่มี / ยังไม่ได้รัน SQL = ว่าง) */
   payments?: { amount: number; paidOn: string }[];
   /** Mc ในเครือที่จ่ายค่าตัวผ่านคนนี้: ยอดของเดือนนี้ (รวมอยู่ในยอดที่ต้องได้ / การโอน) */

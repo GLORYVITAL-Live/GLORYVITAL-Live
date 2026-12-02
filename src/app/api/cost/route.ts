@@ -1,6 +1,7 @@
 import { cleanAgency, validRate } from "@/lib/agency-budget";
-import { fail, ok, requireMe, requirePlanner } from "@/lib/api";
+import { analyticsOnly, fail, ok, requireMe, requirePlanner } from "@/lib/api";
 import { costReport, costTrend } from "@/lib/cost";
+import { HIDDEN_FOR_LIMITED } from "@/lib/cost-calc";
 import { createAdminClient } from "@/lib/supabase/server";
 
 // หน้า Cost: ค่าใช้จ่ายของทีมไลฟ์
@@ -16,7 +17,11 @@ export async function GET(request: Request) {
   const r = await requireMe();
   if ("res" in r) return r.res;
   const o = r.me.owner;
-  const see = { mc: !!o?.mc, admin: !!o?.admin, agency: !!o?.plan, gmv: !!o?.see.analytics };
+  // gmvApp = ดู Data analytics ได้เฉพาะช่องทางเดียว (GMV เฉพาะแถวของช่องทางนั้น)
+  const gmvApp = analyticsOnly(r.me);
+  // ดู Data analytics แบบดูอย่างเดียว / เฉพาะช่องทาง (เช่น สิง) = ไม่เห็นกลุ่ม MCN (ผู้ใช้ขอ 2026-12-01)
+  const limited = !!o?.see.analytics && (!o.analytics || !!gmvApp);
+  const see = { mc: !!o?.mc, admin: !!o?.admin, agency: !!o?.plan, gmv: !!o?.see.analytics, gmvApp, hideOwners: limited ? HIDDEN_FOR_LIMITED : [] };
   if (!see.mc && !see.admin && !see.agency) return fail("บัญชีนี้ไม่มีสิทธิ์ดูหน้า Cost", 403);
   const params = new URL(request.url).searchParams;
   try {

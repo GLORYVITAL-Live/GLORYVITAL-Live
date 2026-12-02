@@ -72,9 +72,49 @@ export function receiptRole(roles: ("mc" | "admin")[], tawiRoles: ("mc" | "admin
   return roles.includes("mc") || !roles.includes("admin") ? "mc" : "admin";
 }
 
-/** "2026-10" -> โฟลเดอร์ปี "2026" + เดือน "10 October" (ตามโครงโฟลเดอร์ที่ทีมบัญชีใช้อยู่) */
-export function receiptFolders(month: string) {
-  return { year: month.slice(0, 4), month: `${month.slice(5)} ${EN_MONTHS[Number(month.slice(5)) - 1]}` };
+/**
+ * โฟลเดอร์รอบเบิก (ผู้ใช้ขอ 2026-11-30): เอกสารที่ส่งผ่านเว็บตั้งแต่เดือนนี้ลง ปี > เดือน > "รอบเบิก 04.12.2026" > Mc / Admin > คน
+ *   เดือนก่อนหน้าคงโครงเดิม (ปี > เดือน > Mc / Admin > คน) — ผู้ใช้เลือกไม่ย้ายของเก่า
+ */
+export const RECEIPT_ROUND_FROM = "2026-12";
+/** ไม่มีสลิปโอนเงินของเดือนนั้นเลย (ยังไม่รู้วันที่รอบเบิก) */
+export const RECEIPT_NO_ROUND = "ยังไม่ระบุรอบเบิก";
+
+/** วันที่รอบเบิก "2026-12-04" -> "04.12.2026" (แบบเดียวกับโฟลเดอร์รอบของทีมบัญชี) · ไม่ใช่วันที่ = null */
+export function roundDateText(date: string | null | undefined) {
+  const m = date?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : null;
+}
+
+/** ชื่อโฟลเดอร์รอบเบิก: "รอบเบิก 04.12.2026" · ไม่รู้วันที่ = "ยังไม่ระบุรอบเบิก" */
+export function receiptRoundFolder(date: string | null | undefined) {
+  const d = roundDateText(date);
+  return d ? `รอบเบิก ${d}` : RECEIPT_NO_ROUND;
+}
+
+/**
+ * วันที่รอบเบิกของเอกสารเดือนนี้ (จากวันที่รอบของสลิปโอนเงิน)
+ *   own = รอบสลิปของคนนี้ -> รอบล่าสุดในเดือนนั้น (โอน 2 รอบในเดือนเดียว = รอบหลัง เพราะเอกสาร 1 ชุดต่อเดือน)
+ *   ไม่มีสลิปของคนนี้ (สลิปยังไม่จับคู่) = รอบหลักของเดือน (สลิปมากสุด · เท่ากัน = รอบหลัง) · ไม่มีสลิปเลย = null
+ */
+export function pickReceiptRound(month: string, own: (string | null | undefined)[], all: (string | null | undefined)[]) {
+  const inMonth = (d: string | null | undefined): d is string => !!roundDateText(d) && d!.startsWith(`${month}-`);
+  const mine = own.filter(inMonth).sort();
+  if (mine.length) return mine[mine.length - 1];
+  const count = new Map<string, number>();
+  for (const d of all.filter(inMonth)) count.set(d, (count.get(d) ?? 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]))[0]?.[0] ?? null;
+}
+
+/**
+ * "2026-10" -> โฟลเดอร์ปี "2026" + เดือน "10 October" (ตามโครงโฟลเดอร์ที่ทีมบัญชีใช้อยู่)
+ *   + round = โฟลเดอร์รอบเบิก (ตั้งแต่ RECEIPT_ROUND_FROM · เดือนก่อนหน้า = null ไม่มีชั้นนี้)
+ */
+export function receiptFolders(month: string, roundDate: string | null = null) {
+  return {
+    year: month.slice(0, 4), month: `${month.slice(5)} ${EN_MONTHS[Number(month.slice(5)) - 1]}`,
+    round: month >= RECEIPT_ROUND_FROM ? receiptRoundFolder(roundDate) : null,
+  };
 }
 
 export const receiptExt = (mime: string) =>
