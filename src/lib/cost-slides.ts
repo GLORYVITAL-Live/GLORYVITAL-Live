@@ -1,11 +1,13 @@
 // สไลด์หน้า Analytics > Cost / ROI: ตัวเลขเดียวกับหน้าเว็บ (src/components/CostPage.tsx) -> PowerPoint / Google Slides
 //   ปก / ตัวเลขหลัก (+ เส้นแนวโน้มในการ์ด) / แยกตามแพลตฟอร์มและกลุ่ม / เรท Agency / เทียบ MoM (Cost · GMV · ROI · Cost ต่อ GMV + ตาราง)
-//   / Cost รายเดือน (แท่งซ้อนตามประเภท) / ROI รายเดือน / ตารางรายเดือน / แยกกลุ่มทั้งปี / ความคุ้มค่า Mc
+//   / Commit ชั่วโมงของเดือน / Cost รายเดือน (แท่งซ้อนตามประเภท) / ROI รายเดือน / ตารางรายเดือน / แยกกลุ่มทั้งปี / Commit ชั่วโมงทั้งปี / ความคุ้มค่า Mc
 //   แสดงเฉพาะส่วนที่บัญชีนี้ดูได้ (see) เหมือนหน้าเว็บ
 
 import type PptxGenJS from "pptxgenjs";
 import { costMoM, costRatio, costTotals, roiOf, rowCost, rowSource, yearRows, type CostApp, type CostPoint, type CostReport, type CostRow } from "@/lib/cost-calc";
 import { hasBudget } from "@/lib/agency-budget";
+import type { CommitYear } from "@/lib/commit-hours";
+import { commitMonthSlide, commitYearSlides } from "@/lib/commit-slides";
 import { MC_COST_DIMS, mcCostRows, type CostReport as McCostReport } from "@/lib/mc-cost-calc";
 import {
   finish, lineChart, newDeck, pctColor, pctText, shapeBars, shapeLegend, sparkline,
@@ -24,6 +26,8 @@ export type CostDeckInput = {
   shortMonth: (key: string) => string;
   monthLabel: (key: string) => string;
   exportedAt: string;
+  /** Commit ชั่วโมงของปีนี้ (src/lib/commit-hours.ts commitYear) · null / ไม่ส่ง = ไม่มีสไลด์ Commit */
+  commit?: CommitYear[] | null;
 };
 
 const baht = (v: number | null) => (v === null ? "-" : `฿${Math.round(v).toLocaleString("th-TH")}`);
@@ -189,6 +193,9 @@ export async function buildCostDeck(o: CostDeckInput, target: "pptx" | "gslides"
     });
     note(s, "ตั้งเรทแยกแต่ละเดือนในหน้าเว็บ · งบเปลี่ยนตามชั่วโมงที่ติ๊กในหน้าแพลน · เป็นงบประมาณ ไม่ใช่ยอดที่จ่ายจริง");
   }
+
+  // 3.3) Commit ชั่วโมงของเดือนนี้ (ชั่วโมงไลฟ์เทียบ Target ในชีต Sum 2)
+  if (o.commit?.length) commitMonthSlide({ pres, shortMonth: o.shortMonth, monthLabel: o.monthLabel }, o.commit, report.month);
 
   // 3.5) เทียบ MoM รายกลุ่ม (เหมือนเว็บ: ดรอปดาวน์ 4 ตัวชี้วัด → กราฟครบทุกตัว) + ตารางครบทุกค่า
   if (report.prevRows && (report.rows.length || report.prevRows.length)) {
@@ -386,6 +393,9 @@ export async function buildCostDeck(o: CostDeckInput, target: "pptx" | "gslides"
       note(s, `TT = TikTok · SP = Shopee · ${legend}`);
     }
   }
+
+  // 7.5) Commit ชั่วโมง ภาพรวมทั้งปี
+  if (o.commit?.length) commitYearSlides({ pres, shortMonth: o.shortMonth, monthLabel: o.monthLabel }, o.commit, report.month.slice(0, 4));
 
   // 8) ความคุ้มค่า Mc: ทุกมุมเหมือนแท็บบนเว็บ (ช่วงเวลา / ช่อง / Mc / แคมเปญ / แพลตฟอร์ม)
   const mc = o.mc;

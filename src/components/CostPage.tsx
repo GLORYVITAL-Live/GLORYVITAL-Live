@@ -20,7 +20,7 @@ import { CostForecast } from "@/components/CostForecast";
 import { McCostView } from "@/components/McCostView";
 import { MonthPicker } from "@/components/MonthPicker";
 import { OnlyPlatform } from "@/components/only-platform";
-import { CommitHoursView } from "@/components/CommitHoursView";
+import { CommitHoursView, loadCommit } from "@/components/CommitHoursView";
 import { ShopeeCostYear } from "@/components/ShopeeCostYear";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { KpiCard, type KpiChange } from "@/components/kpi";
@@ -208,7 +208,7 @@ function CostMonth() {
         <div className="flex flex-wrap gap-2">
           <ExportMenu size="sm" label="ส่งออก" build={async () => costBook(report, trend, await loadMcCost(see.mc && see.gmv ? month : null))} />
           <SlidesMenu label="สไลด์" title={`GLORY Cost ROI ${monthLabel(report.month)}`} build={async (target) => buildCostDeck({
-            report, trend, mc: await loadMcCost(see.mc && see.gmv ? month : null),
+            report, trend, mc: await loadMcCost(see.mc && see.gmv ? month : null), commit: await loadCommit(report.month.slice(0, 4)),
             monthName: monthLabel(report.month), prevName, shortMonth, monthLabel,
             cutText: report.upTo !== null ? `นับถึง ${cutText(report.upTo)} · ${prevName} นับถึงเวลาเดียวกัน` : `ทั้งเดือน ${monthLabel(report.month)} · เทียบ ${monthLabel(report.prevMonth)}`,
             exportedAt: bkkStamp(new Date().toISOString()),
