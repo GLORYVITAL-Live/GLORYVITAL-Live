@@ -82,3 +82,22 @@ describe("คิด commit", () => {
     expect(tiktok.awaiting).toEqual([]);
   });
 });
+
+describe("สไลด์ / ไฟล์ตัวเลขของหน้า Commit ชั่วโมง", () => {
+  test("สไลด์: ปก + เดือนล่าสุดที่จบ + ภาพรวมทั้งปี + กลุ่มละหน้า · Excel: สรุป + แผ่นละกลุ่ม", async () => {
+    const { strFromU8, unzipSync } = await import("fflate");
+    const { buildCommitDeck, commitBook } = await import("@/lib/commit-slides");
+    const groups = commitYear(parseCommitHours(rows), "2026-12");
+    const blob = await buildCommitDeck({ year: "2026", groups, month: "2026-11", shortMonth: (k) => k, monthLabel: (k) => k, exportedAt: "2026-12-02 13:00" });
+    const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+    const slides = Object.keys(files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).map((n) => strFromU8(files[n]));
+    const has = (t: string) => slides.some((x) => x.includes(t));
+    expect(has("Commit ชั่วโมงไลฟ์")).toBe(true);
+    expect(has("Commit ชั่วโมง 2026-11<")).toBe(true);
+    expect(has("Commit ชั่วโมง ปี 2026<")).toBe(true);
+    expect(has("Commit ชั่วโมง Shopee ปี 2026")).toBe(true);
+    expect(has("+18 ชม.")).toBe(true);
+    const book = commitBook({ year: "2026", groups, monthLabel: (k) => k });
+    expect(book.sheets.map((x) => x.name)).toEqual(["สรุปทั้งปี", "Shopee", "TikTok", "Admin TikTok"]);
+  });
+});

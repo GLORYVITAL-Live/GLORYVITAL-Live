@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { STATUS_TEXT, commitYear, diffText, hoursText, isOpenMonth, type CommitCell, type CommitMonth, type CommitYear } from "@/lib/commit-hours";
 import { fmtMonthShort, monthKey, monthLabel } from "@/lib/format";
+import { bkkStamp } from "@/lib/live-export";
 import { cn } from "@/lib/utils";
+import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
 import { BarChart, Legend, TableView } from "@/components/LiveCharts";
 import { IconButton, LoadError, LoadingBlock, Notice, StateBox, api } from "@/components/shared";
 
@@ -72,9 +74,18 @@ export function CommitHoursView() {
   const groups = commitYear(cells, thisMonth);
   if (!groups.length) return <>{nav}<StateBox title={`ยังไม่มีชั่วโมงของปี ${year}`}>อ่านจากตาราง HR (แถว Total / Target) ในแท็บ Sum 2</StateBox></>;
 
+  // หน้ารายเดือนในสไลด์ = เดือนล่าสุดที่จบแล้ว (เดือนนี้ยังมีแค่ Forecast) · ปีก่อน = ธ.ค.
+  const prev = monthKey(-1);
+  const slideMonth = year !== thisYear ? `${year}-12` : prev.startsWith(year) ? prev : thisMonth;
   return (
     <div className="space-y-3">
       {nav}
+      <div className="flex flex-wrap justify-end gap-2">
+        <ExportMenu size="sm" label="ส่งออก" build={async () => (await import("@/lib/commit-slides")).commitBook({ year, groups, monthLabel })} />
+        <SlidesMenu label="สไลด์" title={`GLORY Commit ชั่วโมง ${year}`} build={async () => (await import("@/lib/commit-slides")).buildCommitDeck({
+          year, groups, month: slideMonth, shortMonth, monthLabel, exportedAt: bkkStamp(new Date().toISOString()),
+        })} />
+      </div>
       <p className="text-xs text-muted-foreground">
         ชั่วโมงไลฟ์รวมของแต่ละกลุ่ม (แถว Total ในตาราง HR ของแท็บ Sum 2) เทียบ Target ที่ commit · ยอดทั้งปีนับเฉพาะเดือนที่จบแล้ว มี Target และกรอก Actual แล้ว
         · เดือนที่ไม่ได้ใส่ Target = เปลี่ยนวิธี commit ไม่นับ

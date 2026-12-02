@@ -4,7 +4,8 @@
 
 import type PptxGenJS from "pptxgenjs";
 import { STATUS_TEXT, diffText, hoursText, isOpenMonth, type CommitMonth, type CommitYear } from "@/lib/commit-hours";
-import { SLIDE_C as C, SLIDE_FONT as FONT, SLIDE_M as M, SLIDE_W as W, shapeBars } from "@/lib/live-slides";
+import type { ExportBook } from "@/lib/export";
+import { SLIDE_C as C, SLIDE_FONT as FONT, SLIDE_H as H, SLIDE_M as M, SLIDE_W as W, finish, newDeck, shapeBars } from "@/lib/live-slides";
 
 const pctOf = (v: number | null) => (v === null ? "-" : `${(v * 100).toFixed(1)}%`);
 /** ชั่วโมงบนแท่ง: ทศนิยม 1 ตำแหน่ง (612.5 กับ 613 ปัดแล้วเท่ากัน อ่านผิดว่าตาม commit) */
@@ -132,4 +133,75 @@ export function commitYearSlides(ctx: Ctx, load: CommitLoad, year: string) {
     });
     note(s, `${NOTE} · * ยังไม่จบเดือน / ยังไม่กรอก Actual = แผน ไม่นับในยอดทั้งปี`);
   }
+}
+
+// ---------- ชุดสไลด์ / ไฟล์ตัวเลขของมุมมอง "Commit ชั่วโมง" (ผู้ใช้ขอ 2026-12-02: หน้านี้ไม่มีปุ่มสไลด์) ----------
+
+export type CommitDeckInput = {
+  year: string;
+  groups: CommitYear[];
+  /** เดือนของหน้ารายเดือน (ไม่มีข้อมูล = ใช้เดือนล่าสุดก่อนหน้าที่มี) */
+  month: string;
+  shortMonth: (key: string) => string;
+  monthLabel: (key: string) => string;
+  exportedAt: string;
+};
+
+/** ปก · Commit ของเดือน · ภาพรวมทั้งปี (สรุปทุกกลุ่ม + กลุ่มละหน้า) */
+export async function buildCommitDeck(o: CommitDeckInput): Promise<Blob> {
+  const pres = await newDeck(`Commit ชั่วโมง ปี ${o.year}`, `GLORY VITAL · Commit ชั่วโมง ปี ${o.year}`);
+  const ctx: Ctx = { pres, shortMonth: o.shortMonth, monthLabel: o.monthLabel };
+  // ปก: ทั้งปีของแต่ละกลุ่ม
+  {
+    const s = pres.addSlide();
+    s.background = { color: C.dark };
+    text(s, "GLORY VITAL  ·  Commit ชั่วโมงไลฟ์", { x: M, y: 0.6, w: 8, h: 0.4, fontSize: 14, bold: true, color: C.pinkOnDark, charSpacing: 3 });
+    text(s, `ปี ${o.year}`, { x: M, y: 1.7, w: 7.6, h: 1.2, fontSize: 48, bold: true, color: C.white });
+    text(s, "ชั่วโมงไลฟ์รวมเทียบ Target ที่ commit (ชีต Sum 2)", { x: M, y: 2.95, w: 7.6, h: 0.6, fontSize: 20, color: C.mutedOnDark });
+    text(s, `ส่งออกเมื่อ ${o.exportedAt}`, { x: M, y: H - 0.9, w: 8, h: 0.35, fontSize: 11, color: C.mutedOnDark });
+    s.addShape(pres.ShapeType.roundRect, { x: 8.55, y: 1.3, w: 4.2, h: 4.7, fill: { color: "4A2236" }, line: { color: "4A2236" }, rectRadius: 0.15 });
+    text(s, o.groups.flatMap((g, i) => [
+      { text: `${g.group}\n`, options: { color: C.mutedOnDark, fontSize: 12 } },
+      {
+        text: g.counted ? `${diffText(g.diff)} (${pctOf(g.pct)})` : "ไม่มี Target ให้เทียบ",
+        options: { color: g.counted ? C.white : C.mutedOnDark, bold: true, fontSize: g.counted ? 20 : 14, breakLine: i < o.groups.length - 1 },
+      },
+    ]), { x: 8.85, y: 1.5, w: 3.6, h: 4.3, valign: "top", paraSpaceAfter: 8, fit: "shrink" });
+  }
+  commitMonthSlide(ctx, { groups: o.groups, error: null }, o.month);
+  commitYearSlides(ctx, { groups: o.groups, error: null }, o.year);
+  return finish(pres);
+}
+
+/** ไฟล์ Excel / Google Sheet: แผ่นสรุปทั้งปี + แผ่นรายเดือนของแต่ละกลุ่ม */
+export function commitBook(o: Pick<CommitDeckInput, "year" | "groups" | "monthLabel">): ExportBook {
+  const dec = (v: number | null) => ({ v: v === null ? null : Math.round(v * 10) / 10, f: "dec" as const });
+  const pct = (v: number | null) => ({ v: v === null ? null : Math.round(v * 10000) / 10000, f: "pct" as const });
+  return {
+    title: `Commit ชั่วโมง ปี ${o.year}`,
+    sheets: [
+      {
+        name: "สรุปทั้งปี",
+        rows: [
+          ["กลุ่ม", "Target ทั้งปี (ชม.)", "ชั่วโมงจริง", "เกิน / ขาด (ชม.)", "% commit", "ตาม commit (เดือน)", "เดือนที่นับ", "เปลี่ยนวิธี commit", "ยังไม่ได้ใส่ Target"],
+          ...o.groups.map((g) => [
+            g.group, dec(g.counted ? g.target : null), dec(g.counted ? g.actual : null), dec(g.counted ? g.diff : null), pct(g.pct),
+            g.metCount, g.counted, g.changed.map(o.monthLabel).join(", "), g.awaiting.map(o.monthLabel).join(", "),
+          ]),
+          [],
+          [NOTE],
+          ["ยอดทั้งปีนับเฉพาะเดือนที่จบแล้ว มี Target และกรอก Actual แล้ว"],
+        ],
+      },
+      ...o.groups.map((g) => ({
+        name: g.group,
+        rows: [
+          ["เดือน", "Target (ชม.)", "Actual", "Forecast", "ชั่วโมงที่ใช้เทียบ", "ส่วนต่าง (ชม.)", "% commit", "สถานะ"],
+          ...g.months.map((m) => [
+            o.monthLabel(m.month), dec(m.target), dec(m.actual), dec(m.forecast), dec(m.hours), dec(m.diff), pct(m.pct), STATUS_TEXT[m.status],
+          ]),
+        ],
+      })),
+    ],
+  };
 }
