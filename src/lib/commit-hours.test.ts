@@ -68,4 +68,36 @@ describe("คิด commit", () => {
     expect(diffText(-0.5)).toBe("−0.5 ชม.");
     expect(diffText(null)).toBe("-");
   });
+  test("เดือนนี้ยังไม่ใส่ Target แต่เดือนก่อนมี = ยังไม่ได้ใส่ Target (ไม่ใช่เปลี่ยนวิธี commit) · ต่อเนื่องจากเดือนที่ไม่มี Target = เปลี่ยนวิธี", () => {
+    const [shopee, tiktok] = commitYear([
+      { month: "2026-11", group: "Shopee", actual: 640, forecast: 604, target: 625 },
+      { month: "2026-12", group: "Shopee", actual: null, forecast: 620, target: null },
+      { month: "2026-11", group: "TikTok", actual: 800, forecast: 742, target: null },
+      { month: "2026-12", group: "TikTok", actual: null, forecast: 750, target: null },
+    ], "2026-12");
+    expect(shopee.months[1].status).toBe("awaiting");
+    expect(shopee.awaiting).toEqual(["2026-12"]);
+    expect(shopee.changed).toEqual([]);
+    expect(tiktok.changed).toEqual(["2026-11", "2026-12"]);
+    expect(tiktok.awaiting).toEqual([]);
+  });
+});
+
+describe("สไลด์ / ไฟล์ตัวเลขของหน้า Commit ชั่วโมง", () => {
+  test("สไลด์: ปก + เดือนล่าสุดที่จบ + ภาพรวมทั้งปี + กลุ่มละหน้า · Excel: สรุป + แผ่นละกลุ่ม", async () => {
+    const { strFromU8, unzipSync } = await import("fflate");
+    const { buildCommitDeck, commitBook } = await import("@/lib/commit-slides");
+    const groups = commitYear(parseCommitHours(rows), "2026-12");
+    const blob = await buildCommitDeck({ year: "2026", groups, month: "2026-11", shortMonth: (k) => k, monthLabel: (k) => k, exportedAt: "2026-12-02 13:00" });
+    const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+    const slides = Object.keys(files).filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n)).map((n) => strFromU8(files[n]));
+    const has = (t: string) => slides.some((x) => x.includes(t));
+    expect(has("Commit ชั่วโมงไลฟ์")).toBe(true);
+    expect(has("Commit ชั่วโมง 2026-11<")).toBe(true);
+    expect(has("Commit ชั่วโมง ปี 2026<")).toBe(true);
+    expect(has("Commit ชั่วโมง Shopee ปี 2026")).toBe(true);
+    expect(has("+18 ชม.")).toBe(true);
+    const book = commitBook({ year: "2026", groups, monthLabel: (k) => k });
+    expect(book.sheets.map((x) => x.name)).toEqual(["สรุปทั้งปี", "Shopee", "TikTok", "Admin TikTok"]);
+  });
 });

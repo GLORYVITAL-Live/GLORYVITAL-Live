@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { STATUS_TEXT, commitYear, diffText, hoursText, type CommitCell, type CommitMonth, type CommitYear } from "@/lib/commit-hours";
+import { STATUS_TEXT, commitYear, diffText, hoursText, isOpenMonth, type CommitCell, type CommitMonth, type CommitYear } from "@/lib/commit-hours";
 import { fmtMonthShort, monthKey, monthLabel } from "@/lib/format";
+import { bkkStamp } from "@/lib/live-export";
 import { cn } from "@/lib/utils";
-import { BarChart, TableView } from "@/components/LiveCharts";
+import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
+import { BarChart, Legend, TableView } from "@/components/LiveCharts";
 import { IconButton, LoadError, LoadingBlock, Notice, StateBox, api } from "@/components/shared";
 
 /**
@@ -17,8 +19,9 @@ import { IconButton, LoadError, LoadingBlock, Notice, StateBox, api } from "@/co
 const shortMonth = (key: string) => fmtMonthShort.format(new Date(`${key}-01T12:00:00Z`));
 const pctText = (v: number | null) => (v === null ? "-" : `${(v * 100).toFixed(1)}%`);
 const TONE: Record<CommitMonth["status"], string> = {
-  met: "text-success", short: "text-destructive", plan: "text-muted-foreground", changed: "text-muted-foreground",
+  met: "text-success", short: "text-destructive", plan: "text-muted-foreground", changed: "text-muted-foreground", awaiting: "text-muted-foreground",
 };
+const TARGET_COLOR = "var(--viz-prev)", HOURS_COLOR = "var(--viz-cur)";
 
 /**
  * Commit ชั่วโมงของปี สำหรับใส่สไลด์ (โหลดตอนกดสไลด์)
@@ -71,9 +74,18 @@ export function CommitHoursView() {
   const groups = commitYear(cells, thisMonth);
   if (!groups.length) return <>{nav}<StateBox title={`ยังไม่มีชั่วโมงของปี ${year}`}>อ่านจากตาราง HR (แถว Total / Target) ในแท็บ Sum 2</StateBox></>;
 
+  // หน้ารายเดือนในสไลด์ = เดือนล่าสุดที่จบแล้ว (เดือนนี้ยังมีแค่ Forecast) · ปีก่อน = ธ.ค.
+  const prev = monthKey(-1);
+  const slideMonth = year !== thisYear ? `${year}-12` : prev.startsWith(year) ? prev : thisMonth;
   return (
     <div className="space-y-3">
       {nav}
+      <div className="flex flex-wrap justify-end gap-2">
+        <ExportMenu size="sm" label="ส่งออก" build={async () => (await import("@/lib/commit-slides")).commitBook({ year, groups, monthLabel })} />
+        <SlidesMenu label="สไลด์" title={`GLORY Commit ชั่วโมง ${year}`} build={async () => (await import("@/lib/commit-slides")).buildCommitDeck({
+          year, groups, month: slideMonth, shortMonth, monthLabel, exportedAt: bkkStamp(new Date().toISOString()),
+        })} />
+      </div>
       <p className="text-xs text-muted-foreground">
         ชั่วโมงไลฟ์รวมของแต่ละกลุ่ม (แถว Total ในตาราง HR ของแท็บ Sum 2) เทียบ Target ที่ commit · ยอดทั้งปีนับเฉพาะเดือนที่จบแล้ว มี Target และกรอก Actual แล้ว
         · เดือนที่ไม่ได้ใส่ Target = เปลี่ยนวิธี commit ไม่นับ
@@ -85,9 +97,9 @@ export function CommitHoursView() {
 
 function GroupSection({ g }: { g: CommitYear }) {
   const ms = g.months;
-  const categories = ms.map((m) => `${shortMonth(m.month)}${m.status === "plan" ? "*" : ""}`);
+  const categories = ms.map((m) => `${shortMonth(m.month)}${isOpenMonth(m) ? "*" : ""}`);
   const titles = ms.map((m) => `${monthLabel(m.month)} · ${STATUS_TEXT[m.status]}`);
-  const hatched = ms.map((m) => m.status === "plan");
+  const hatched = ms.map(isOpenMonth);
   const hasTarget = ms.some((m) => m.target !== null);
   return (
     <section className="space-y-3 rounded-xl border bg-card p-3 sm:p-4">
@@ -113,14 +125,18 @@ function GroupSection({ g }: { g: CommitYear }) {
           ไม่ได้ใส่ Target (เปลี่ยนวิธี commit): {g.changed.map(shortMonth).join(", ")} · ไม่นับในยอดทั้งปี
         </p>
       ) : null}
+      {g.awaiting.length ? (
+        <p className="text-xs text-muted-foreground">ยังไม่ได้ใส่ Target ในชีต: {g.awaiting.map(shortMonth).join(", ")} (ยังไม่จบเดือน)</p>
+      ) : null}
 
+      {hasTarget ? <Legend series={[{ name: "Target (ชม.)", color: TARGET_COLOR }, { name: "ชั่วโมงจริง / แผน", color: HOURS_COLOR }]} hatch={hatched.some(Boolean) ? "ยังไม่จบเดือน (แผน)" : undefined} /> : null}
       {hasTarget ? (
         <BarChart
           label={`ชั่วโมงเทียบ Target ${g.group}`} categories={categories} tooltipTitles={titles} hatched={hatched} compare={false} height={190}
           format={(v) => hoursText(v)} formatAxis={(v) => `${Math.round(v)}`}
           series={[
-            { name: "Target", color: "var(--viz-prev)", values: ms.map((m) => m.target) },
-            { name: "ชั่วโมงจริง / แผน", color: "var(--viz-cur)", values: ms.map((m) => m.hours) },
+            { name: "Target", color: TARGET_COLOR, values: ms.map((m) => m.target) },
+            { name: "ชั่วโมงจริง / แผน", color: HOURS_COLOR, values: ms.map((m) => m.hours) },
           ]}
           extra={(i) => <span className={TONE[ms[i].status]}>{ms[i].diff === null ? STATUS_TEXT[ms[i].status] : `${diffText(ms[i].diff)} (${pctText(ms[i].pct)})`}</span>}
         />
