@@ -20,6 +20,7 @@ import { CostForecast } from "@/components/CostForecast";
 import { McCostView } from "@/components/McCostView";
 import { MonthPicker } from "@/components/MonthPicker";
 import { OnlyPlatform } from "@/components/only-platform";
+import { CommitHoursView } from "@/components/CommitHoursView";
 import { ShopeeCostYear } from "@/components/ShopeeCostYear";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { KpiCard, type KpiChange } from "@/components/kpi";
@@ -76,30 +77,31 @@ function RowDetail({ r }: { r: CostRow }) {
 }
 
 /**
- * แท็บ Cost / ROI: รายเดือน (ทุกช่องทาง) / Shopee รายปี (ผู้ใช้ขอ 2026-11-30 · จำที่เลือกไว้)
+ * แท็บ Cost / ROI: รายเดือน (ทุกช่องทาง) / Shopee รายปี (ผู้ใช้ขอ 2026-11-30 · จำที่เลือกไว้) / Commit ชั่วโมง (2026-12-02)
  *   ยังไม่เคยเลือก + ดู Data analytics ได้เฉพาะ Shopee = เปิดที่ Shopee รายปี · ดูได้เฉพาะ TikTok = ไม่มีมุมมอง Shopee
  */
 export function CostPage() {
   const only = useContext(OnlyPlatform);
   const saved = useLocal(VIEW_KEY);
   const canShopee = only !== "TikTok";
-  const view = canShopee && (saved === "shopee" || (saved === null && only === "Shopee")) ? "shopee" : "month";
+  const view = saved === "commit" ? "commit" : canShopee && (saved === "shopee" || (saved === null && only === "Shopee")) ? "shopee" : "month";
+  const views = [["month", "รายเดือน"], ...(canShopee ? [["shopee", "Shopee รายปี"]] : []), ["commit", "Commit ชั่วโมง"]] as const;
   return (
     <>
-      {canShopee ? (
+      {views.length > 1 ? (
         <ToggleGroup
           type="single" spacing={1} value={view} aria-label="มุมมองหน้า Cost"
           onValueChange={(v) => { if (v) writeLocal(VIEW_KEY, v); }}
           className="mt-1 w-fit rounded-full border bg-card p-1"
         >
-          {([["month", "รายเดือน"], ["shopee", "Shopee รายปี"]] as const).map(([id, text]) => (
+          {views.map(([id, text]) => (
             <ToggleGroupItem key={id} value={id} className="rounded-full! px-3 text-[13px] font-semibold text-muted-foreground data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!">
               {text}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
       ) : null}
-      {view === "shopee" ? <ShopeeCostYear /> : <CostMonth />}
+      {view === "commit" ? <CommitHoursView /> : view === "shopee" ? <ShopeeCostYear /> : <CostMonth />}
     </>
   );
 }
