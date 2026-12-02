@@ -9,6 +9,7 @@ import { fmtMonthShort, money, monthKey, monthLabel } from "@/lib/format";
 import { useLocal, writeLocal } from "@/lib/hooks";
 import { bkkStamp } from "@/lib/live-export";
 import { cn } from "@/lib/utils";
+import { loadCommit } from "@/components/CommitHoursView";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
 import { BarChart, ChangeText, Legend, LineChart, TableView, TipRow } from "@/components/LiveCharts";
 import { KpiCard } from "@/components/kpi";
@@ -145,8 +146,9 @@ export function ShopeeCostYear() {
         </div>
         <div className="ml-auto flex flex-wrap gap-2">
           <ExportMenu size="sm" label="ส่งออก" build={() => shopeeCostBook(year, y, monthLabel)} />
-          <SlidesMenu label="สไลด์" title={`GLORY Shopee Cost ROI ${year}`} build={(target) => buildShopeeCostDeck({
+          <SlidesMenu label="สไลด์" title={`GLORY Shopee Cost ROI ${year}`} build={async (target) => buildShopeeCostDeck({
             year, data: y, shortMonth, monthLabel, exportedAt: bkkStamp(new Date().toISOString()),
+            commit: (await loadCommit(year))?.find((g) => g.group === "Shopee") ?? null,
           }, target)} />
         </div>
       </div>

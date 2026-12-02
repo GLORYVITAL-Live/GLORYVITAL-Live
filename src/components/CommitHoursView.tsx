@@ -20,6 +20,18 @@ const TONE: Record<CommitMonth["status"], string> = {
   met: "text-success", short: "text-destructive", plan: "text-muted-foreground", changed: "text-muted-foreground",
 };
 
+/** Commit ชั่วโมงของปี สำหรับใส่สไลด์ (โหลดตอนกดสไลด์ · อ่านชีตไม่ได้ / ยังไม่ตั้งลิงก์ = null ไม่มีสไลด์ Commit) */
+export async function loadCommit(year: string): Promise<CommitYear[] | null> {
+  try {
+    const res = await api<{ commit: { cells: CommitCell[]; ready: boolean; error: string | null } }>(`/api/cost?commit=${year}`);
+    if (!res.ok || !res.commit.ready || res.commit.error) return null;
+    const groups = commitYear(res.commit.cells, monthKey());
+    return groups.length ? groups : null;
+  } catch {
+    return null;
+  }
+}
+
 export function CommitHoursView() {
   const thisMonth = monthKey();
   const thisYear = thisMonth.slice(0, 4);
