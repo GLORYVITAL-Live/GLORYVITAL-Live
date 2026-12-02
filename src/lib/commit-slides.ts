@@ -13,18 +13,35 @@ const statusColor = (m: Pick<CommitMonth, "status">) => (m.status === "met" ? C.
 const NOTE = "ชั่วโมงไลฟ์รวมของกลุ่ม (แถว Total ในตาราง HR แท็บ Sum 2) เทียบ Target ที่ commit · ไม่ได้ใส่ Target = เปลี่ยนวิธี commit ไม่นับ";
 
 type Ctx = { pres: PptxGenJS; shortMonth: (key: string) => string; monthLabel: (key: string) => string };
+/** ข้อมูลที่โหลดตอนกดสไลด์: error = โหลดไม่ได้ (ขึ้นหน้าบอกสาเหตุแทน ไม่หายเงียบ ๆ) */
+export type CommitLoad = { groups: CommitYear[]; error: string | null };
+
+/** หน้าบอกว่าไม่มีข้อมูล / โหลดไม่ได้ */
+function infoSlide(ctx: Ctx, title: string, msg: string) {
+  const s = ctx.pres.addSlide({ masterName: "CONTENT" });
+  s.addText(title, { placeholder: "title" });
+  text(s, msg, { x: M, y: 1.6, w: W - 2 * M, h: 1.2, fontSize: 18, color: C.text, valign: "top", fit: "shrink" });
+  note(s, NOTE);
+}
 
 const text = (s: PptxGenJS.Slide, t: string | PptxGenJS.TextProps[], opts: PptxGenJS.TextPropsOptions) =>
   s.addText(t, { fontFace: FONT, margin: 0, isTextBox: true, ...opts });
 const note = (s: PptxGenJS.Slide, t: string) => text(s, t, { x: M, y: 6.55, w: W - 2 * M, h: 0.35, fontSize: 11, italic: true, color: C.muted, fit: "shrink" });
 const head = (t: string, align: "left" | "right" = "right") => ({ text: t, options: { bold: true, color: C.white, fill: { color: C.pink }, align } });
 
-/** สไลด์รายเดือน: ทุกกลุ่มของเดือนนี้ (ไม่มีข้อมูลของเดือนนี้เลย = ไม่เพิ่มสไลด์) */
-export function commitMonthSlide(ctx: Ctx, groups: CommitYear[], month: string) {
+/**
+ * สไลด์รายเดือน: ทุกกลุ่มของเดือนนี้
+ *   เดือนนี้ยังไม่มีชั่วโมงในชีต (เช่น ต้นเดือน) = ใช้เดือนล่าสุดก่อนหน้าที่มีข้อมูล และบอกในหัวข้อ · ไม่มีเลย / โหลดไม่ได้ = หน้าบอกสาเหตุ
+ */
+export function commitMonthSlide(ctx: Ctx, load: CommitLoad, selected: string) {
+  if (load.error) return infoSlide(ctx, `Commit ชั่วโมง ${ctx.monthLabel(selected)}`, `โหลดข้อมูล Commit ชั่วโมงไม่สำเร็จ: ${load.error}`);
+  const groups = load.groups;
+  const has = [...new Set(groups.flatMap((g) => g.months.map((m) => m.month)))].filter((m) => m <= selected).sort();
+  const month = has.includes(selected) ? selected : has[has.length - 1];
+  if (!month) return infoSlide(ctx, `Commit ชั่วโมง ${ctx.monthLabel(selected)}`, `ยังไม่มีชั่วโมงของปีนี้ในตาราง HR แท็บ Sum 2 (แถว Total / Target)`);
   const list = groups.flatMap((g) => g.months.filter((m) => m.month === month));
-  if (!list.length) return;
   const s = ctx.pres.addSlide({ masterName: "CONTENT" });
-  s.addText(`Commit ชั่วโมง ${ctx.monthLabel(month)}`, { placeholder: "title" });
+  s.addText(`Commit ชั่วโมง ${ctx.monthLabel(month)}${month !== selected ? ` (${ctx.monthLabel(selected)} ยังไม่มีข้อมูลในชีต)` : ""}`, { placeholder: "title" });
   const withTarget = list.filter((m) => m.target !== null);
   if (withTarget.length) {
     shapeBars(ctx.pres, s, {
@@ -52,9 +69,11 @@ export function commitMonthSlide(ctx: Ctx, groups: CommitYear[], month: string) 
   note(s, `${NOTE} · ยังไม่จบเดือน / ยังไม่กรอก Actual = เทียบตามแผน (Forecast)`);
 }
 
-/** สไลด์ภาพรวมรายปี: สรุปทุกกลุ่ม 1 หน้า + กลุ่มละ 1 หน้า (กราฟ Target เทียบชั่วโมงรายเดือน + ตาราง) */
-export function commitYearSlides(ctx: Ctx, groups: CommitYear[], year: string) {
-  if (!groups.length) return;
+/** สไลด์ภาพรวมรายปี: สรุปทุกกลุ่ม 1 หน้า + กลุ่มละ 1 หน้า (กราฟ Target เทียบชั่วโมงรายเดือน + ตาราง) · โหลดไม่ได้ / ไม่มีข้อมูล = หน้าบอกสาเหตุ */
+export function commitYearSlides(ctx: Ctx, load: CommitLoad, year: string) {
+  if (load.error) return infoSlide(ctx, `Commit ชั่วโมง ปี ${year}`, `โหลดข้อมูล Commit ชั่วโมงไม่สำเร็จ: ${load.error}`);
+  const groups = load.groups;
+  if (!groups.length) return infoSlide(ctx, `Commit ชั่วโมง ปี ${year}`, `ยังไม่มีชั่วโมงของปี ${year} ในตาราง HR แท็บ Sum 2 (แถว Total / Target)`);
   // สรุปทุกกลุ่ม (มีกลุ่มเดียว เช่น Shopee รายปี = ข้ามหน้านี้ ใช้หน้าของกลุ่มเลย)
   if (groups.length > 1) {
     const s = ctx.pres.addSlide({ masterName: "CONTENT" });
