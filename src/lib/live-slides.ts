@@ -17,6 +17,7 @@ import { FUNNEL_STEPS, funnelCause, funnelCauseText } from "@/lib/live-funnel";
 import { AGENCY_OURS, mergePlatforms, type AgencyTrend, type ChannelSplit, type OwnerSpan } from "@/lib/live-owners";
 import { accountLabel, accountsOf, changeOf, fmtMetric, METRICS, metricOf, totalsOf, type LiveSession, type MetricKey, type Platform, type Totals } from "@/lib/live-stats";
 import type { targetReport } from "@/lib/live-targets";
+import { PLATFORM_HEX } from "@/lib/platform-colors";
 
 export type CompareDeckInput = {
   report: string; // เช่น "Campaign on Campaign" / "เทียบเดือน (MoM)"
@@ -102,8 +103,9 @@ const COMPACT = '[>=1000000]"฿"#,##0.0,,"M";[>=1000]"฿"#,##0,"K";"฿"#,##0'
  *   HATCH ต่อท้ายป้ายแกน (มองไม่เห็น) = แท่งลายทแยง (ตัวเลขยังไม่จบ): PowerPoint → finish() แปลงเป็นลายของกราฟจริง (c:dPt pattFill) แล้วลบตัวนี้ออก
  *     Google Slides / กราฟรูปทรง → shapeBars วาดเส้นทแยงสีขาวทับแท่ง
  *   NO_HATCH ต่อท้ายชื่อชุด = ชุดนั้นไม่ใส่ลาย (เช่น แท่งปีก่อนที่ครบเดือนแล้ว) · ลบออกตอน finish() เช่นกัน
+ *   DASH ต่อท้ายชื่อชุดของกราฟเส้น = เส้นประ (เส้น "รวม" ไม่ชนสีกลุ่ม · ผู้ใช้ขอ 2026-12-02 กราฟหน้า Cost โทนส้มดำ) · ลบออกตอน finish()
  */
-const HATCH = "​", NO_HATCH = "‌";
+const HATCH = "​", NO_HATCH = "‌", DASH = "⁠";
 type Avg = { value: number; label: string };
 /** ค่าเฉลี่ยของกลุ่มที่มีค่า (> 0) ไม่นับกลุ่มที่ skip (เช่น เดือนที่ยังไม่จบ) · ไม่ถึง 2 กลุ่ม = ไม่มีเส้น */
 function avgOf(values: (number | null)[], word: string, skip?: (i: number) => boolean, format: (v: number) => string = compact): Avg | null {
@@ -305,10 +307,11 @@ function shapeBars(pres: PptxGenJS, s: PptxGenJS.Slide, o: {
 
 type ChartTarget = "pptx" | "gslides";
 type ChartBox = { x: number; y: number; w: number; h: number };
-type LineSeries = { name: string; color: string; values: (number | null)[] };
+/** dash = เส้นประ (เช่น เส้นรวมคู่กับเส้นแต่ละกลุ่ม) */
+type LineSeries = { name: string; color: string; values: (number | null)[]; dash?: boolean };
 
-/** สีตามแพลตฟอร์ม (เหมือนเว็บ) */
-const PLATFORM_COLOR: Record<string, string> = { TikTok: C.pink, Shopee: C.blue };
+/** สีตามแพลตฟอร์ม (เหมือนเว็บ · TikTok ดำ / Shopee ส้ม src/lib/platform-colors.ts) */
+const PLATFORM_COLOR: Record<string, string> = PLATFORM_HEX;
 /** GMV / ค่าต่างๆ ของแต่ละกลุ่มแยกแพลตฟอร์ม พร้อมสี */
 const platformLines = (groups: LiveSession[][], metric: MetricKey): LineSeries[] =>
   platformSeries(groups, metric).map((x) => ({ name: x.platform, color: PLATFORM_COLOR[x.platform], values: x.values }));
@@ -319,7 +322,8 @@ const platformLines = (groups: LiveSession[][], metric: MetricKey): LineSeries[]
 function platformTrend(groups: LiveSession[][], metric: MetricKey, withTotal: boolean): LineSeries[] {
   const lines = platformLines(groups, metric);
   const total = totalSeries(groups, metric);
-  return withTotal && lines.length > 1 && total.some((v) => v !== null) ? [...lines, { name: "รวม", color: C.text, values: total }] : lines;
+  // เส้นรวม = เทา (สีตัวอักษรเข้มเกือบดำ แยกจากเส้น TikTok สีดำไม่ออก)
+  return withTotal && lines.length > 1 && total.some((v) => v !== null) ? [...lines, { name: "รวม", color: C.muted, values: total }] : lines;
 }
 
 /**
@@ -337,7 +341,7 @@ function lineChart(pres: PptxGenJS, s: PptxGenJS.Slide, target: ChartTarget, o: 
   const code = o.format?.code ?? COMPACT;
   const compact = o.format?.fn ?? compactBaht;
   if (target === "pptx") {
-    s.addChart(pres.ChartType.line, o.series.map((sr) => ({ name: sr.name, labels: o.labels, values: sr.values as number[] })), {
+    s.addChart(pres.ChartType.line, o.series.map((sr) => ({ name: sr.dash ? `${sr.name}${DASH}` : sr.name, labels: o.labels, values: sr.values as number[] })), {
       ...o.box, chartColors: o.series.map((sr) => sr.color), lineSize: 2.25, lineDataSymbol: "circle", lineDataSymbolSize: 7, displayBlanksAs: "span",
       showLegend: o.series.length > 1, legendPos: "t", legendFontSize: 12, legendFontFace: FONT, legendColor: C.text, showTitle: false, altText: o.title,
       showValue, dataLabelPosition: "t", dataLabelFormatCode: code, dataLabelFontSize: 11, dataLabelFontFace: FONT, dataLabelColor: C.text,
@@ -368,7 +372,10 @@ function lineChart(pres: PptxGenJS, s: PptxGenJS.Slide, target: ChartTarget, o: 
     const pts = sr.values.flatMap((v, i) => (v === null ? [] : [{ i, v }]));
     pts.slice(1).forEach((b, k) => {
       const a = pts[k], y1 = yOf(a.v), y2 = yOf(b.v);
-      s.addShape(pres.ShapeType.line, { x: xOf(a.i), y: Math.min(y1, y2), w: xOf(b.i) - xOf(a.i), h: Math.abs(y2 - y1), flipV: y2 < y1, line: { color: sr.color, width: 2.25 } });
+      s.addShape(pres.ShapeType.line, {
+        x: xOf(a.i), y: Math.min(y1, y2), w: xOf(b.i) - xOf(a.i), h: Math.abs(y2 - y1), flipV: y2 < y1,
+        line: { color: sr.color, width: 2.25, ...(sr.dash ? { dashType: "dash" as const } : {}) },
+      });
     });
     for (const p of pts) {
       s.addShape(pres.ShapeType.ellipse, { x: xOf(p.i) - 0.05, y: yOf(p.v) - 0.05, w: 0.1, h: 0.1, fill: { color: sr.color }, line: { color: C.white, width: 0.75 } });
@@ -473,7 +480,7 @@ async function finish(pres: PptxGenJS) {
  *   แทรก c:dPt ก่อน c:dLbls / c:cat (ลำดับตาม schema ของ c:ser) แล้วลบตัวทำเครื่องหมายออกจากกราฟ
  */
 export function hatchChartXml(xml: string) {
-  if (!xml.includes(HATCH) && !xml.includes(NO_HATCH)) return xml;
+  if (!xml.includes(HATCH) && !xml.includes(NO_HATCH) && !xml.includes(DASH)) return xml;
   const out = xml.replace(/<c:barChart>[\s\S]*?<\/c:barChart>/g, (bar) => bar.replace(/<c:ser>[\s\S]*?<\/c:ser>/g, (ser) => {
     if ((/<c:tx>[\s\S]*?<\/c:tx>/.exec(ser)?.[0] ?? "").includes(NO_HATCH)) return ser;
     const idx = [...ser.matchAll(/<c:pt idx="(\d+)">\s*<c:v>([^<]*)<\/c:v>/g)].filter((m) => m[2].endsWith(HATCH)).map((m) => m[1]);
@@ -484,7 +491,11 @@ export function hatchChartXml(xml: string) {
       + `<a:fgClr><a:srgbClr val="${C.white}"/></a:fgClr><a:bgClr><a:srgbClr val="${color}"/></a:bgClr></a:pattFill></c:spPr></c:dPt>`).join("");
     return ser.slice(0, at) + dpt + ser.slice(at);
   }));
-  return out.replace(/[​‌]/g, "");
+  // กราฟเส้น: ชุดที่ชื่อมี DASH = เส้นประ
+  const dashed = out.replace(/<c:lineChart>[\s\S]*?<\/c:lineChart>/g, (line) => line.replace(/<c:ser>[\s\S]*?<\/c:ser>/g, (ser) => (
+    (/<c:tx>[\s\S]*?<\/c:tx>/.exec(ser)?.[0] ?? "").includes(DASH) ? ser.replace(/<a:prstDash val="solid"\/>/g, '<a:prstDash val="dash"/>') : ser
+  )));
+  return dashed.replace(/[​‌⁠]/g, "");
 }
 
 /** หน้าวิเคราะห์: ลดลง / ทำได้ดี (ซ้าย) + ข้อเสนอแนะ (ขวา) */

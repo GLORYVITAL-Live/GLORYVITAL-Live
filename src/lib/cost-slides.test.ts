@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { strFromU8, unzipSync } from "fflate";
 import { costTotals, type CostPoint, type CostReport, type CostRow } from "@/lib/cost-calc";
+import { commitYear } from "@/lib/commit-hours";
 import { buildCostDeck, type CostDeckInput } from "@/lib/cost-slides";
 
 async function slidesOf(blob: Blob) {
@@ -81,5 +82,36 @@ describe("สไลด์ Cost / ROI", () => {
     expect(titled(slides, "เทียบ MoM แยกกลุ่ม: Cost<")).toBe(true);
     expect(titled(slides, ">ROI (GMV ÷ Cost)<")).toBe(false);
     expect(titled(slides, "เรท Agency")).toBe(false);
+  });
+});
+
+describe("สไลด์ Cost / ROI: Commit ชั่วโมง (ผู้ใช้ขอ 2026-12-02)", () => {
+  const commit = commitYear([
+    { month: "2026-10", group: "Shopee", actual: 612.5, forecast: 626, target: 613 },
+    { month: "2026-11", group: "Shopee", actual: 640, forecast: 604, target: 625 },
+    { month: "2026-10", group: "TikTok", actual: 785.5, forecast: 765, target: null },
+    { month: "2026-11", group: "TikTok", actual: 800, forecast: 742, target: null },
+  ], "2026-12");
+  test("ส่ง commit มา = หน้ารายเดือน + ภาพรวมทั้งปี (สรุปทุกกลุ่ม + กลุ่มละหน้า)", async () => {
+    const slides = await slidesOf(await buildCostDeck({ ...input(), commit: { groups: commit, error: null } }));
+    expect(titled(slides, "Commit ชั่วโมง 2026-11<")).toBe(true);
+    expect(titled(slides, "Commit ชั่วโมง ปี 2026<")).toBe(true);
+    expect(titled(slides, "Commit ชั่วโมง Shopee ปี 2026")).toBe(true);
+    expect(titled(slides, "Commit ชั่วโมง TikTok ปี 2026")).toBe(true);
+    expect(titled(slides, "เปลี่ยนวิธี commit")).toBe(true);
+    expect(titled(slides, "+15 ชม.")).toBe(true); // พ.ย. Shopee 640 - 625
+  });
+  test("เดือนที่เลือกยังไม่มีข้อมูลในชีต = ใช้เดือนล่าสุดที่มีข้อมูล และบอกในหัวข้อ", async () => {
+    const dec = { ...input(), report: { ...input().report, month: "2026-12" } };
+    const slides = await slidesOf(await buildCostDeck({ ...dec, commit: { groups: commit, error: null } }));
+    expect(titled(slides, "Commit ชั่วโมง 2026-11 (2026-12 ยังไม่มีข้อมูลในชีต)")).toBe(true);
+  });
+  test("โหลดไม่ได้ = มีหน้าบอกสาเหตุ (ไม่หายเงียบ ๆ)", async () => {
+    const slides = await slidesOf(await buildCostDeck({ ...input(), commit: { groups: [], error: "บัญชีระบบเปิดชีตค่าใช้จ่ายไม่ได้" } }));
+    expect(titled(slides, "โหลดข้อมูล Commit ชั่วโมงไม่สำเร็จ: บัญชีระบบเปิดชีตค่าใช้จ่ายไม่ได้")).toBe(true);
+  });
+  test("ไม่ส่ง commit = ไม่มีหน้า Commit", async () => {
+    const slides = await slidesOf(await buildCostDeck(input()));
+    expect(titled(slides, "Commit ชั่วโมง")).toBe(false);
   });
 });

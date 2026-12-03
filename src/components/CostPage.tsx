@@ -6,7 +6,8 @@ import {
 } from "lucide-react";
 import { changeOf } from "@/lib/live-stats";
 import { hasBudget, parseRate } from "@/lib/agency-budget";
-import { costBook, costMoM, costRatio, costTotals, roiOf, rowCost, rowSource, yearRows, type CostApp, type CostPoint, type CostReport, type CostRow } from "@/lib/cost-calc";
+import { costBook, costMoM, costRatio, costTotals, roiOf, rowCost, rowSource, type CostApp, type CostPoint, type CostReport, type CostRow } from "@/lib/cost-calc";
+import { COST_VAR, PERIOD_TONE } from "@/lib/cost-colors";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { buildCostDeck } from "@/lib/cost-slides";
 import { bkkStamp } from "@/lib/live-export";
@@ -15,11 +16,14 @@ import { fmtDayMonth, fmtMonthShort, money, monthKey, monthLabel, num, parseKey 
 import { useLocal, writeLocal } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
-import { BarChart, ChangeText, Legend, LineChart, TableView, TipRow } from "@/components/LiveCharts";
+import { BarChart, ChangeText, Legend } from "@/components/LiveCharts";
+import { TrendSection } from "@/components/CostTrend";
+import { CostYear } from "@/components/CostYear";
 import { CostForecast } from "@/components/CostForecast";
 import { McCostView } from "@/components/McCostView";
 import { MonthPicker } from "@/components/MonthPicker";
 import { OnlyPlatform } from "@/components/only-platform";
+import { CommitHoursView, loadCommit } from "@/components/CommitHoursView";
 import { ShopeeCostYear } from "@/components/ShopeeCostYear";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { KpiCard, type KpiChange } from "@/components/kpi";
@@ -76,30 +80,34 @@ function RowDetail({ r }: { r: CostRow }) {
 }
 
 /**
- * แท็บ Cost / ROI: รายเดือน (ทุกช่องทาง) / Shopee รายปี (ผู้ใช้ขอ 2026-11-30 · จำที่เลือกไว้)
+ * แท็บ Cost / ROI: รายเดือน (ทุกช่องทาง) / รายปี (ทุกช่องทาง · ผู้ใช้ขอ 2026-12-02) / Shopee รายปี (ผู้ใช้ขอ 2026-11-30 · จำที่เลือกไว้) / Commit ชั่วโมง (2026-12-02)
  *   ยังไม่เคยเลือก + ดู Data analytics ได้เฉพาะ Shopee = เปิดที่ Shopee รายปี · ดูได้เฉพาะ TikTok = ไม่มีมุมมอง Shopee
  */
 export function CostPage() {
   const only = useContext(OnlyPlatform);
   const saved = useLocal(VIEW_KEY);
   const canShopee = only !== "TikTok";
-  const view = canShopee && (saved === "shopee" || (saved === null && only === "Shopee")) ? "shopee" : "month";
+  const view = saved === "commit" || saved === "year" ? saved : canShopee && (saved === "shopee" || (saved === null && only === "Shopee")) ? "shopee" : "month";
+  // [id, ชื่อเต็ม, ชื่อสั้นบนมือถือ (4 ปุ่มชื่อเต็มล้นจอ 375px เป็น 2 บรรทัด)]
+  const views = [
+    ["month", "รายเดือน", "รายเดือน"], ["year", "รายปี", "รายปี"], ...(canShopee ? [["shopee", "Shopee รายปี", "Shopee ปี"]] : []), ["commit", "Commit ชั่วโมง", "Commit"],
+  ] as const;
   return (
     <>
-      {canShopee ? (
+      {views.length > 1 ? (
         <ToggleGroup
           type="single" spacing={1} value={view} aria-label="มุมมองหน้า Cost"
           onValueChange={(v) => { if (v) writeLocal(VIEW_KEY, v); }}
-          className="mt-1 w-fit rounded-full border bg-card p-1"
+          className="mt-1 w-fit max-w-full rounded-full border bg-card p-1"
         >
-          {([["month", "รายเดือน"], ["shopee", "Shopee รายปี"]] as const).map(([id, text]) => (
+          {views.map(([id, text, short]) => (
             <ToggleGroupItem key={id} value={id} className="rounded-full! px-3 text-[13px] font-semibold text-muted-foreground data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!">
-              {text}
+              <span className="sm:hidden">{short}</span><span className="max-sm:hidden">{text}</span>
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
       ) : null}
-      {view === "shopee" ? <ShopeeCostYear /> : <CostMonth />}
+      {view === "commit" ? <CommitHoursView /> : view === "shopee" ? <ShopeeCostYear /> : view === "year" ? <CostYear /> : <CostMonth />}
     </>
   );
 }
@@ -206,7 +214,7 @@ function CostMonth() {
         <div className="flex flex-wrap gap-2">
           <ExportMenu size="sm" label="ส่งออก" build={async () => costBook(report, trend, await loadMcCost(see.mc && see.gmv ? month : null))} />
           <SlidesMenu label="สไลด์" title={`GLORY Cost ROI ${monthLabel(report.month)}`} build={async (target) => buildCostDeck({
-            report, trend, mc: await loadMcCost(see.mc && see.gmv ? month : null),
+            report, trend, mc: await loadMcCost(see.mc && see.gmv ? month : null), commit: await loadCommit(report.month.slice(0, 4)),
             monthName: monthLabel(report.month), prevName, shortMonth, monthLabel,
             cutText: report.upTo !== null ? `นับถึง ${cutText(report.upTo)} · ${prevName} นับถึงเวลาเดียวกัน` : `ทั้งเดือน ${monthLabel(report.month)} · เทียบ ${monthLabel(report.prevMonth)}`,
             exportedAt: bkkStamp(new Date().toISOString()),
@@ -229,7 +237,7 @@ function CostMonth() {
           // ช่องว่างท้ายแถว: มือถือจำนวนคี่ = Cost รวมเต็มแถว · จอกว้าง 5 การ์ด = Cost รวมกว้าง 2 ช่อง (3 + 2 → 2 แถวเต็ม)
           <KpiCard
             key={k.label} index={i} icon={k.icon} label={k.label} value={k.value} format={k.format} empty="-" change={k.change} spark={k.spark}
-            sparkKind={k.kind} roll={k.roll}
+            sparkKind={k.kind} sparkColor={COST_VAR.orange} roll={k.roll}
             className={cn(i === 0 && kpis.length % 2 === 1 && "max-sm:col-span-2", i === 0 && kpis.length === 5 && "sm:col-span-2")}
           >
             {/* ป้าย % มุมขวาบน · บรรทัดนี้บอกว่าเทียบกับอะไร (ไม่มีฐานเทียบ = ข้อความแจ้ง) */}
@@ -301,7 +309,7 @@ function CostMonth() {
 
       {report.prevRows && (report.rows.length || report.prevRows.length) ? <MomSection report={report} prevName={prevName} /> : null}
 
-      <TrendSection key={attempt} trend={trend} report={report} month={month} year={year} />
+      <TrendSection key={attempt} trend={trend} see={see} month={month} year={year} />
 
       {see.agency && report.agencies.length ? (
         <AgencyRates key={`${month}|${attempt}`} report={report} onSaved={() => setAttempt((n) => n + 1)} />
@@ -337,7 +345,7 @@ const momValue = (x: { cost: number; gmv: number | null }, k: MomMetric) =>
 const momFormat = (k: MomMetric, v: number | null) => (k === "roi" ? roiText(v) : k === "ratio" ? pct(v) : baht(v));
 
 /**
- * เทียบ MoM รายแพลตฟอร์ม + กลุ่ม (ผู้ใช้ขอ 2026-11-10): กราฟแท่งคู่ เดือนนี้ (ชมพู) vs เดือนก่อน (ฟ้า) เลือกตัวชี้วัดจากดรอปดาวน์ + ตารางครบทุกค่า
+ * เทียบ MoM รายแพลตฟอร์ม + กลุ่ม (ผู้ใช้ขอ 2026-11-10): กราฟแท่งคู่ เดือนนี้ (ส้ม) vs เดือนก่อน (ส้มจาง) เลือกตัวชี้วัดจากดรอปดาวน์ + ตารางครบทุกค่า
  *   เดือนที่ยังไม่จบ: เดือนก่อนนับถึงเวลาเดียวกัน (ตัวเลขระบบ ไม่ใช้ยอดทั้งเดือนในชีต) · Cost เพิ่ม = ไม่ระบายเขียว/แดง · Cost/GMV ลด = ดี
  */
 function MomSection({ report, prevName }: { report: CostReport; prevName: string }) {
@@ -364,7 +372,7 @@ function MomSection({ report, prevName }: { report: CostReport; prevName: string
         </Select>
       </div>
       <p className="mb-2 text-xs text-muted-foreground">
-        แท่งชมพู = {curName} · แท่งฟ้า = {prevShort} · ชี้ / แตะแท่งดูตัวเลขและ % ที่เปลี่ยน
+        แท่งส้ม = {curName} · แท่งส้มจาง = {prevShort} · ชี้ / แตะแท่งดูตัวเลขและ % ที่เปลี่ยน
         {report.upTo !== null ? " · เดือนก่อนนับถึงเวลาเดียวกัน ใช้ตัวเลขที่ระบบคำนวณ (ยอดในชีตเป็นยอดทั้งเดือน)" : ""}
       </p>
       {groups.length ? (
@@ -372,15 +380,15 @@ function MomSection({ report, prevName }: { report: CostReport; prevName: string
           key={`${active}|${report.month}`} label={`${def.label} แยกกลุ่ม ${curName} เทียบ ${prevShort}`} height={220}
           categories={groups.map((r) => r.label.replace(/^Agency /, ""))} tooltipTitles={groups.map((r) => `${r.app} · ${r.label}`)}
           series={[
-            { name: curName, color: "var(--viz-cur)", values: groups.map((r) => momValue(r.cur, active)) },
-            { name: prevShort, color: "var(--viz-prev)", values: groups.map((r) => momValue(r.prev, active)) },
+            { name: curName, color: COST_VAR[PERIOD_TONE.cur], values: groups.map((r) => momValue(r.cur, active)) },
+            { name: prevShort, color: COST_VAR[PERIOD_TONE.prev], values: groups.map((r) => momValue(r.prev, active)) },
           ]}
           format={(v) => momFormat(active, v)}
           formatAxis={(v) => (active === "roi" ? `×${v.toLocaleString("th-TH", { maximumFractionDigits: 1 })}` : active === "ratio" ? `${(v * 100).toFixed(0)}%`
             : v >= 1_000_000 ? `฿${(v / 1_000_000).toLocaleString("th-TH", { maximumFractionDigits: 1 })}M` : v >= 1000 ? `฿${Math.round(v / 1000)}K` : `฿${v}`)}
         />
       ) : null}
-      <div className="mt-1"><Legend series={[{ name: curName, color: "var(--viz-cur)" }, { name: prevShort, color: "var(--viz-prev)" }]} /></div>
+      <div className="mt-1"><Legend series={[{ name: curName, color: COST_VAR[PERIOD_TONE.cur] }, { name: prevShort, color: COST_VAR[PERIOD_TONE.prev] }]} /></div>
       <div className="mt-3 overflow-x-auto rounded-xl border">
         <Table>
           <TableHeader>
@@ -420,152 +428,6 @@ function MomSection({ report, prevName }: { report: CostReport; prevName: string
       {report.totals.agency && !report.prev.agency ? (
         <p className="mt-1 text-xs font-semibold text-warning-foreground">{prevName} ยังไม่มีงบ Agency ในยอด Cost ที่เทียบกันจึงดูเพิ่มขึ้นมากกว่าจริง</p>
       ) : null}
-    </section>
-  );
-}
-
-/** Cost ทั้งปี: แท่งซ้อนรายเดือนตามประเภทค่าใช้จ่าย (ความสูง = Cost รวมจริง) + ตารางรายเดือน + ตารางแยกกลุ่ม */
-function TrendSection({ trend, report, month, year }: { trend: CostPoint[] | null; report: CostReport; month: string; year: string }) {
-  if (!trend) return <LoadingBlock />;
-  if (!trend.length) return null;
-  const { see } = report;
-  const sum = (f: (p: CostPoint) => number) => trend.reduce((a, p) => a + f(p), 0);
-  const yearCost = sum((p) => p.cost), yearForecast = sum((p) => p.forecast);
-  const hasGmv = trend.some((p) => p.gmv !== null), yearGmv = hasGmv ? sum((p) => p.gmv ?? 0) : null;
-  const byGroup = yearRows(trend);
-  const series = [
-    ...(see.mc ? [{ name: "Mc", color: "var(--cost-mc)", values: trend.map((p) => p.mc) }] : []),
-    ...(see.admin ? [{ name: "Admin + ค่ารถ", color: "var(--cost-admin)", values: trend.map((p) => p.admin + p.travel) }] : []),
-    ...(see.agency ? [{ name: "Agency", color: "var(--cost-agency)", values: trend.map((p) => p.agency) }] : []),
-  ];
-  const at = trend.findIndex((p) => p.month === month);
-  const roi = trend.map((p) => roiOf(p.gmv, p.cost));
-  // เฉลี่ยเฉพาะเดือนที่จบแล้วและไม่มีตัวเลขประมาณการ (ไม่ถึง 2 เดือน = ไม่มีเส้น)
-  //   ใช้ผลรวมของส่วนที่บัญชีนี้เห็น (ความสูงแท่งจริง) ไม่ใช่ Cost รวม
-  const shownCost = (i: number) => series.reduce((a, s) => a + (s.values[i] ?? 0), 0);
-  const actual = trend.flatMap((p, i) => (!p.open && !p.forecast && shownCost(i) > 0 ? [shownCost(i)] : []));
-  const actualAvg = actual.length > 1 ? actual.reduce((a, v) => a + v, 0) / actual.length : null;
-  const axisBaht = (v: number) => (v >= 1_000_000 ? `฿${(v / 1_000_000).toLocaleString("th-TH", { maximumFractionDigits: 2 })}M` : v >= 1000 ? `฿${(v / 1000).toLocaleString("th-TH", { maximumFractionDigits: 0 })}K` : `฿${Math.round(v)}`);
-  return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
-      <h2 className="font-bold">Cost ปี {year}</h2>
-      <p className="text-sm">
-        รวม <b className="tabular-nums">{baht(yearCost)}</b>
-        {see.gmv && yearGmv !== null ? <> · GMV <span className="tabular-nums">{baht(yearGmv)}</span> · Cost/GMV <b className="tabular-nums">{pct(costRatio(yearCost, yearGmv))}</b> · ROI <b className="tabular-nums">{roiText(roiOf(yearGmv, yearCost))}</b></> : null}
-      </p>
-      <p className="mb-2 text-xs text-muted-foreground">
-        * = ยังไม่จบเดือน · ~ = มีตัวเลขประมาณการ (Forecast){yearForecast ? ` รวม ${baht(yearForecast)}` : ""}{at >= 0 ? " · ชื่อตัวหนา = เดือนที่เลือก" : ""}
-      </p>
-      <BarChart
-        label={`Cost รายเดือน ปี ${year}`}
-        categories={trend.map((p) => `${shortMonth(p.month)}${p.open ? "*" : p.forecast ? "~" : ""}`)}
-        tooltipTitles={trend.map((p) => `${monthLabel(p.month)}${p.open ? " (ยังไม่จบเดือน)" : p.forecast ? ` (ประมาณการ ${baht(p.forecast)})` : ""}`)}
-        series={series}
-        format={baht}
-        formatAxis={(v) => (v >= 1_000_000 ? `฿${(v / 1_000_000).toLocaleString("th-TH", { maximumFractionDigits: 1 })}M` : v >= 1000 ? `฿${(v / 1000).toLocaleString("th-TH", { maximumFractionDigits: 0 })}K` : `฿${v}`)}
-        highlight={at >= 0 ? at : undefined}
-        stacked
-        compare={false}
-        // ลายทแยง = ตัวเลขยังไม่จบ (เดือนที่ยังไม่จบ / มี Forecast) · เส้นประ = เฉลี่ยของเดือนที่เป็นตัวเลขจริงทั้งเดือน
-        hatched={trend.map((p) => p.open || p.forecast > 0)}
-        avg={actualAvg === null ? null : { value: actualAvg, label: `เฉลี่ย ${axisBaht(actualAvg)}` }}
-        extra={(i) => {
-          const p = trend[i];
-          return (
-            <>
-              {see.gmv && p.gmv !== null ? <TipRow label="GMV">{baht(p.gmv)}</TipRow> : null}
-              {see.gmv && roi[i] !== null ? <TipRow label="ROI">{roiText(roi[i])}</TipRow> : null}
-              {p.forecast ? <TipRow label="ในนี้เป็น Forecast">{baht(p.forecast)}</TipRow> : null}
-            </>
-          );
-        }}
-      />
-      <div className="mt-1">
-        <Legend
-          series={series.length > 1 ? series : []}
-          hatch={trend.some((p) => p.open || p.forecast > 0) ? "ยังไม่จบเดือน / มี Forecast" : undefined}
-          avg={actualAvg === null ? undefined : "เฉลี่ยต่อเดือน (เดือนที่จบแล้ว ไม่มี Forecast)"}
-        />
-      </div>
-      {see.gmv && roi.some((v) => v !== null) ? (
-        <>
-          <h3 className="mt-4 text-sm font-semibold">ROI รายเดือน (GMV ÷ Cost)</h3>
-          <p className="text-xs text-muted-foreground">จ่ายค่าทีมไลฟ์ ฿1 ได้ยอดขายกี่บาท · สูงขึ้น = คุ้มขึ้น{at > 0 && roi[at] !== null && roi[at - 1] !== null ? <> · {monthLabel(month)} เทียบเดือนก่อน <ChangeText cur={roi[at]} prev={roi[at - 1]} /></> : null}</p>
-          <LineChart
-            label={`ROI รายเดือน ปี ${year}`} height={200}
-            categories={trend.map((p) => `${shortMonth(p.month)}${p.open ? "*" : p.forecast ? "~" : ""}`)}
-            tooltipTitles={trend.map((p) => monthLabel(p.month))}
-            series={[{ name: "ROI", color: "var(--viz-cur)", values: roi }]}
-            format={roiText} formatAxis={(v) => `×${v.toLocaleString("th-TH", { maximumFractionDigits: 1 })}`}
-          />
-        </>
-      ) : null}
-      <TableView title="ดูรายเดือนเป็นตาราง">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>เดือน</TableHead>
-              {series.map((s) => <TableHead key={s.name} className="text-right">{s.name}</TableHead>)}
-              <TableHead className="text-right">Cost รวม</TableHead>
-              {see.gmv ? <><TableHead className="text-right">GMV</TableHead><TableHead className="text-right">Cost/GMV</TableHead><TableHead className="text-right">ROI</TableHead><TableHead className="text-right">ROI MoM</TableHead></> : null}
-              <TableHead className="text-right">ในนี้เป็นประมาณการ</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {trend.map((p, i) => (
-              <TableRow key={p.month}>
-                <TableCell className={cn(i === at && "font-semibold")}>{monthLabel(p.month)}{p.open ? <span className="text-xs text-muted-foreground"> (ยังไม่จบ)</span> : null}</TableCell>
-                {series.map((s) => <TableCell key={s.name} className="text-right tabular-nums">{baht(s.values[i])}</TableCell>)}
-                <TableCell className="text-right font-semibold tabular-nums">{baht(p.cost)}</TableCell>
-                {see.gmv ? (
-                  <>
-                    <TableCell className="text-right tabular-nums">{baht(p.gmv)}</TableCell><TableCell className="text-right tabular-nums">{pct(costRatio(p.cost, p.gmv))}</TableCell>
-                    <TableCell className="text-right font-semibold tabular-nums">{roiText(roi[i])}</TableCell>
-                    <TableCell className="text-right">{i > 0 ? <ChangeText cur={roi[i]} prev={roi[i - 1]} /> : null}</TableCell>
-                  </>
-                ) : null}
-                <TableCell className={cn("text-right tabular-nums", p.forecast ? "font-semibold text-warning-foreground" : "text-muted-foreground")}>{p.forecast ? baht(p.forecast) : "-"}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-          <TableFooter>
-            <TableRow>
-              <TableHead className="font-semibold text-foreground">รวม</TableHead>
-              {series.map((s) => <TableCell key={s.name} className="text-right font-semibold tabular-nums">{baht(s.values.reduce<number>((a, v) => a + (v ?? 0), 0))}</TableCell>)}
-              <TableCell className="text-right font-semibold tabular-nums">{baht(yearCost)}</TableCell>
-              {see.gmv ? (
-                <>
-                  <TableCell className="text-right font-semibold tabular-nums">{baht(yearGmv)}</TableCell><TableCell className="text-right font-semibold tabular-nums">{pct(costRatio(yearCost, yearGmv))}</TableCell>
-                  <TableCell className="text-right font-semibold tabular-nums">{roiText(roiOf(yearGmv, yearCost))}</TableCell><TableCell />
-                </>
-              ) : null}
-              <TableCell className="text-right font-semibold tabular-nums">{yearForecast ? baht(yearForecast) : "-"}</TableCell>
-            </TableRow>
-          </TableFooter>
-        </Table>
-      </TableView>
-      <TableView title="ดูแยกกลุ่มทั้งปีเป็นตาราง">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>กลุ่ม</TableHead>
-              <TableHead className="text-right">Cost</TableHead>
-              <TableHead className="text-right">สัดส่วน</TableHead>
-              <TableHead className="text-right">ในนี้เป็นประมาณการ</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {byGroup.filter((r) => rowCost(r)).map((r) => (
-              <TableRow key={`${r.app}|${r.owner ?? ""}`}>
-                <TableCell>{r.app} · {r.label}</TableCell>
-                <TableCell className="text-right font-semibold tabular-nums">{baht(rowCost(r))}</TableCell>
-                <TableCell className="text-right tabular-nums">{pct(costRatio(rowCost(r), yearCost))}</TableCell>
-                <TableCell className={cn("text-right tabular-nums", r.forecast ? "font-semibold text-warning-foreground" : "text-muted-foreground")}>{r.forecast ? baht(r.forecast) : "-"}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </TableView>
     </section>
   );
 }

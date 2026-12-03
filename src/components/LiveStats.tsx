@@ -51,6 +51,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { PLATFORM_VAR } from "@/lib/platform-colors";
 
 // หน้าสถิติไลฟ์ (Owner): ภาพรวม / เทียบช่วง (รายเดือน ทั้งปี วัน ช่วงวัน เดือน ไตรมาส หลายเดือน) | เทียบแคมเปญ | CEO Live | อัปโหลดไฟล์ Export
 
@@ -1234,8 +1235,8 @@ function TrendSection({ title, label, rowHead, categories, titles, series, metri
   );
 }
 
-/** สีของแพลตฟอร์มในกราฟ (ผูกกับแพลตฟอร์ม กรองแล้วสีไม่เปลี่ยน) */
-const PLATFORM_COLOR: Record<string, string> = { TikTok: CUR, Shopee: PREV };
+/** สีของแพลตฟอร์มในกราฟ (ผูกกับแพลตฟอร์ม กรองแล้วสีไม่เปลี่ยน · TikTok ดำ / Shopee ส้ม src/lib/platform-colors.ts) */
+const PLATFORM_COLOR: Record<string, string> = PLATFORM_VAR;
 /** ค่าของแต่ละกลุ่มแยกแพลตฟอร์ม พร้อมชื่อ + สีสำหรับกราฟและตาราง */
 const platformLines = (groups: LiveSession[][], metric: MetricKey) =>
   platformSeries(groups, metric).map((s) => ({ name: s.platform, color: PLATFORM_COLOR[s.platform], values: s.values }));
@@ -1246,7 +1247,8 @@ const platformLines = (groups: LiveSession[][], metric: MetricKey) =>
 const trendLines = (groups: LiveSession[][], metric: MetricKey) => {
   const lines: { name: string; color: string; values: (number | null)[] }[] = platformLines(groups, metric);
   const total = totalSeries(groups, metric);
-  return lines.length > 1 && total.some((v) => v !== null) ? [...lines, { name: "รวม", color: "var(--foreground)", values: total }] : lines;
+  // เส้นรวม = เทาเส้นประ (สีตัวอักษรเกือบดำ แยกจากเส้น TikTok สีดำไม่ออก)
+  return lines.length > 1 && total.some((v) => v !== null) ? [...lines, { name: "รวม", color: "var(--muted-foreground)", values: total, dash: true }] : lines;
 };
 
 /**

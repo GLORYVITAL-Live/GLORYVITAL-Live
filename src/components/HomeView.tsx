@@ -19,6 +19,7 @@ import { AdminLateDialog, type AdminLateTarget } from "@/components/AdminLateDia
 import { MotionProvider, Reveal } from "@/components/motion";
 import { KpiCard, type KpiChange } from "@/components/kpi";
 import { LoadError, LoadingBlock, api, useToast } from "@/components/shared";
+import { PLATFORM_VAR } from "@/lib/platform-colors";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -659,12 +660,13 @@ function PlatformSplit({ platforms }: { platforms: DashboardData["platforms"] })
     ...(tt.pay !== null && sp.pay !== null ? [["ค่าจ้าง", tt.pay, sp.pay, baht] as Row] : []),
     ...(tt.gmv !== null && sp.gmv !== null ? [["GMV (ไฟล์ Export)", tt.gmv, sp.gmv, baht] as Row] : []),
   ];
-  const SHOPEE = "var(--muted-foreground)";
+  // สีแพลตฟอร์ม: TikTok ดำ / Shopee ส้ม (src/lib/platform-colors.ts)
+  const TIKTOK = PLATFORM_VAR.TikTok, SHOPEE = PLATFORM_VAR.Shopee;
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h3 className="text-sm font-semibold">TikTok กับ Shopee</h3>
-        <Legend series={[{ name: "TikTok", color: CUR }, { name: "Shopee", color: SHOPEE }]} />
+        <Legend series={[{ name: "TikTok", color: TIKTOK }, { name: "Shopee", color: SHOPEE }]} />
       </div>
       <div className="mt-1 space-y-3">
         {rows.map(([label, a, b, fmt]) => (
@@ -678,7 +680,7 @@ function PlatformSplit({ platforms }: { platforms: DashboardData["platforms"] })
               </span>
             </div>
             <div className="mt-1 flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${label} TikTok ${fmt(a)} Shopee ${fmt(b)}`}>
-              {a > 0 ? <div className="bar-fill h-full" style={{ flex: `${a} 1 0`, background: CUR }} /> : null}
+              {a > 0 ? <div className="bar-fill h-full" style={{ flex: `${a} 1 0`, background: TIKTOK }} /> : null}
               {b > 0 ? <div className="bar-fill h-full" style={{ flex: `${b} 1 0`, background: SHOPEE }} /> : null}
             </div>
           </div>

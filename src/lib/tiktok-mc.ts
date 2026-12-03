@@ -2,7 +2,7 @@ import "server-only";
 import { tiktokMcTrend } from "@/lib/cost";
 import { mcCostReport } from "@/lib/mc-cost";
 import { createAdminClient } from "@/lib/supabase/server";
-import type { TiktokMcPeople, TiktokMcPerson } from "@/lib/tiktok-mc-calc";
+import { mergePeople, type TiktokMcPeople, type TiktokMcPerson } from "@/lib/tiktok-mc-calc";
 import type { Me } from "@/lib/types";
 
 /**
@@ -36,4 +36,16 @@ export async function tiktokMcPeople(month: string): Promise<TiktokMcPeople> {
     people: [...people.values()].map((p) => ({ ...p, hours: Math.round(p.hours * 100) / 100, gmv: Math.round(p.gmv) })),
     salaried: part?.salaried ?? 0, unknown: part?.unknown ?? { slots: 0, cost: 0 },
   };
+}
+
+/**
+ * ราย Mc รวมทั้งปี (ม.ค. ถึงเดือนนี้ · ข้ามเดือนที่ไม่มีคิว) — ตัวเลขชุดเดียวกับรายเดือน (ค่าจ้างจากระบบต่อคิว)
+ *   โหลดทีละ 3 เดือน ไม่ยิงฐานข้อมูลพร้อมกัน 12 เดือน
+ */
+export async function tiktokMcPeopleYear(year: string): Promise<TiktokMcPeople> {
+  const thisMonth = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7);
+  const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`).filter((m) => m <= thisMonth);
+  const out: TiktokMcPeople[] = [];
+  for (let i = 0; i < months.length; i += 3) out.push(...(await Promise.all(months.slice(i, i + 3).map(tiktokMcPeople))));
+  return mergePeople(out.filter((p) => p.people.length || p.salaried || p.unknown.slots));
 }

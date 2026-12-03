@@ -107,3 +107,46 @@ export function sheetCoversPay(entries: CostSheetEntry[] | undefined) {
   const has = (app: string, kind: CostSheetKind) => !!entries?.some((e) => e.app === app && e.kind === kind && e.actual);
   return has("TikTok", "mc") && has("TikTok", "admin") && has("Shopee", "mc");
 }
+
+// ---------- Commit ชั่วโมง (ตาราง HR: แถว Total เทียบแถว Target ของแต่ละกลุ่ม) ----------
+
+export type CommitGroup = "Shopee" | "TikTok" | "Admin TikTok";
+export const COMMIT_GROUPS: CommitGroup[] = ["Shopee", "TikTok", "Admin TikTok"];
+const COMMIT_GROUP: Record<string, CommitGroup> = { shopee: "Shopee", tiktok: "TikTok", admin: "Admin TikTok" };
+
+/** ชั่วโมงรวมของกลุ่มในเดือนหนึ่ง (แถว Total) + Target (ชั่วโมงที่ commit) · ว่าง / 0 = null */
+export type CommitCell = { month: string; group: CommitGroup; actual: number | null; forecast: number | null; target: number | null };
+
+/**
+ * ตาราง HR ของแท็บ Sum 2 -> ชั่วโมงรวม + Target ของแต่ละกลุ่มรายเดือน (ผู้ใช้ขอ 2026-12-02)
+ *   Target อยู่ทั้งช่อง Actual และ Forecast ของเดือนเดียวกัน (ค่าเดียวกัน) ใช้ช่องที่มีค่า
+ *   แถว "Total all" (รวมทุกกลุ่ม) / "Plan vs Target" ไม่ใช้ · ไม่มีตาราง HR = []
+ */
+export function parseCommitHours(rows: unknown[][]): CommitCell[] {
+  const headers = rows.flatMap((r, i) => (r.slice(1).some((c) => sheetMonth(c)) ? [i] : []));
+  const hr = headers.find((i) => text(rows[i][0]).toUpperCase() === "HR");
+  if (hr === undefined) return [];
+  const end = headers.find((h) => h > hr) ?? rows.length;
+  const columns = rows[hr].flatMap((c, col) => {
+    const month = sheetMonth(c), head = text(rows[hr - 1]?.[col]).toLowerCase();
+    return month && (head === "actual" || head === "forecast") ? [{ col, month, field: head as "actual" | "forecast" }] : [];
+  });
+  const cells = new Map<string, CommitCell>();
+  let group: string | null = null;
+  for (let r = hr + 1; r < end; r++) {
+    const label = text(rows[r]?.[0]).toLowerCase().replace(/\s+/g, " ");
+    group = groupOf(label) ?? group;
+    const kind = label === "total" ? "total" : label === "target" ? "target" : null;
+    if (!group || !kind || !COMMIT_GROUP[group]) continue;
+    for (const { col, month, field } of columns) {
+      const v = amount(rows[r]?.[col]);
+      if (v === null) continue;
+      const key = `${month}|${group}`;
+      const cell = cells.get(key) ?? { month, group: COMMIT_GROUP[group], actual: null, forecast: null, target: null };
+      if (kind === "total") cell[field] = v;
+      else cell.target ??= v;
+      cells.set(key, cell);
+    }
+  }
+  return [...cells.values()].sort((a, b) => a.month.localeCompare(b.month) || COMMIT_GROUPS.indexOf(a.group) - COMMIT_GROUPS.indexOf(b.group));
+}

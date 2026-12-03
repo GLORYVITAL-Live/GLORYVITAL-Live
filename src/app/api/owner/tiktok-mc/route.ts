@@ -1,10 +1,11 @@
 import { fail, ok, requireMe } from "@/lib/api";
-import { tiktokMcAccess, tiktokMcMonths, tiktokMcPeople } from "@/lib/tiktok-mc";
+import { tiktokMcAccess, tiktokMcMonths, tiktokMcPeople, tiktokMcPeopleYear } from "@/lib/tiktok-mc";
 
 // ผลงาน Mc > สรุป Mc TikTok (src/lib/tiktok-mc.ts)
 //   GET ?access=1           { allowed } ไว้ซ่อน / แสดงแท็บ
 //   GET ?year=YYYY          { months } รายเดือนของทั้งปี (ถึงเดือนนี้)
 //   GET ?month=YYYY-MM      { people } ราย Mc ของเดือนนั้น (แยกคำขอ เปลี่ยนเดือนไม่ต้องโหลดทั้งปีใหม่)
+//   GET ?peopleYear=YYYY    { people } ราย Mc รวมทั้งปี (ถึงเดือนนี้)
 export const maxDuration = 60;
 
 export async function GET(request: Request) {
@@ -20,6 +21,11 @@ export async function GET(request: Request) {
     if (month !== null) {
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > thisMonth) return fail("เดือนไม่ถูกต้อง");
       return ok({ people: await tiktokMcPeople(month) });
+    }
+    const peopleYear = sp.get("peopleYear");
+    if (peopleYear !== null) {
+      if (!/^\d{4}$/.test(peopleYear) || peopleYear > thisMonth.slice(0, 4)) return fail("ปีไม่ถูกต้อง");
+      return ok({ people: await tiktokMcPeopleYear(peopleYear) });
     }
     const year = sp.get("year") ?? thisMonth.slice(0, 4);
     if (!/^\d{4}$/.test(year) || year > thisMonth.slice(0, 4)) return fail("ปีไม่ถูกต้อง");
