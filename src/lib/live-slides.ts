@@ -385,7 +385,7 @@ function lineChart(pres: PptxGenJS, s: PptxGenJS.Slide, target: ChartTarget, o: 
 }
 
 /**
- * เส้นแนวโน้มเล็กในการ์ด (เหมือน Sparkline บนเว็บ · src/components/kpi.tsx): ลากเชื่อมจุดที่มีค่า + จุดท้าย
+ * เส้นแนวโน้มเล็กในการ์ดสไลด์: ลากเชื่อมจุดที่มีค่า + จุดท้าย
  *   วาดด้วยรูปทรงทั้ง PowerPoint และ Google Slides · มีค่าไม่ถึง 2 จุด = ไม่วาด
  */
 function sparkline(pres: PptxGenJS, s: PptxGenJS.Slide, box: ChartBox, values: (number | null)[], color: string) {

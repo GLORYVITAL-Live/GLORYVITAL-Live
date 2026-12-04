@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   STATUS_TEXT, commitTotal, commitYear, diffText, hoursText, isOpenMonth, monthRanges, type CommitCell, type CommitMonth, type CommitTotal, type CommitYear,
 } from "@/lib/commit-hours";
@@ -11,7 +10,9 @@ import { PLATFORM_SOFT_VAR, PLATFORM_VAR, platformOfLabel } from "@/lib/platform
 import { cn } from "@/lib/utils";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
 import { BarChart, Legend, TableView } from "@/components/LiveCharts";
-import { IconButton, LoadError, LoadingBlock, Notice, StateBox, api } from "@/components/shared";
+import { StatStrip } from "@/components/kpi";
+import { PeriodBar } from "@/components/period-bar";
+import { LoadError, LoadingBlock, Notice, StateBox, api } from "@/components/shared";
 
 /**
  * Analytics > Cost / ROI > "Commit ชั่วโมง" (ผู้ใช้ขอ 2026-12-02)
@@ -41,7 +42,7 @@ export async function loadCommit(year: string): Promise<{ groups: CommitYear[]; 
   }
 }
 
-export function CommitHoursView() {
+export function CommitHoursView({ modes }: { modes?: ReactNode }) {
   const thisMonth = monthKey();
   const thisYear = thisMonth.slice(0, 4);
   const [year, setYear] = useState(thisYear);
@@ -61,34 +62,34 @@ export function CommitHoursView() {
     return () => { alive = false; };
   }, [year, attempt]);
 
-  const nav = (
-    <div className="my-2 flex items-center justify-between gap-3">
-      <IconButton label="ปีก่อนหน้า" onClick={() => setYear(String(Number(year) - 1))}><ChevronLeftIcon /></IconButton>
-      <span className="font-bold tabular-nums">ปี {year}</span>
-      <IconButton label="ปีถัดไป" disabled={year >= thisYear} onClick={() => setYear(String(Number(year) + 1))}><ChevronRightIcon /></IconButton>
-    </div>
+  const bar = (actions?: ReactNode) => (
+    <PeriodBar
+      modes={modes} actions={actions}
+      picker={<span className="px-2 font-bold tabular-nums">ปี {year}</span>}
+      prev={{ label: "ปีก่อนหน้า", onClick: () => setYear(String(Number(year) - 1)) }}
+      next={{ label: "ปีถัดไป", disabled: year >= thisYear, onClick: () => setYear(String(Number(year) + 1)) }}
+    />
   );
   const cells = state.year === year ? state.cells : undefined;
   if (!cells) {
-    return <>{nav}{state.year === year && state.error ? <LoadError title="โหลด Commit ชั่วโมงไม่สำเร็จ" message={state.error} onRetry={() => setAttempt((n) => n + 1)} /> : <LoadingBlock />}</>;
+    return <>{bar()}{state.year === year && state.error ? <LoadError title="โหลด Commit ชั่วโมงไม่สำเร็จ" message={state.error} onRetry={() => setAttempt((n) => n + 1)} /> : <LoadingBlock />}</>;
   }
-  if (!state.ready) return <>{nav}<StateBox title="ยังไม่ได้ตั้งลิงก์ชีตค่าใช้จ่าย">Commit ชั่วโมงอ่านจากตาราง HR ในแท็บ Sum 2 ของชีตค่าใช้จ่าย</StateBox></>;
+  if (!state.ready) return <>{bar()}<StateBox title="ยังไม่ได้ตั้งลิงก์ชีตค่าใช้จ่าย">Commit ชั่วโมงอ่านจากตาราง HR ในแท็บ Sum 2 ของชีตค่าใช้จ่าย</StateBox></>;
   const groups = commitYear(cells, thisMonth);
-  if (!groups.length) return <>{nav}<StateBox title={`ยังไม่มีชั่วโมงของปี ${year}`}>อ่านจากตาราง HR (แถว Total / Target) ในแท็บ Sum 2</StateBox></>;
+  if (!groups.length) return <>{bar()}<StateBox title={`ยังไม่มีชั่วโมงของปี ${year}`}>อ่านจากตาราง HR (แถว Total / Target) ในแท็บ Sum 2</StateBox></>;
 
   // หน้ารายเดือนในสไลด์ = เดือนล่าสุดที่จบแล้ว (เดือนนี้ยังมีแค่ Forecast) · ปีก่อน = ธ.ค.
   const prev = monthKey(-1);
   const slideMonth = year !== thisYear ? `${year}-12` : prev.startsWith(year) ? prev : thisMonth;
   const total = commitTotal(groups);
   return (
-    <div className="space-y-3">
-      {nav}
-      <div className="flex flex-wrap justify-end gap-2">
+    <div className="space-y-3 pb-10">
+      {bar(<>
         <ExportMenu size="sm" label="ส่งออก" build={async () => (await import("@/lib/commit-slides")).commitBook({ year, groups, shortMonth, monthLabel })} />
         <SlidesMenu label="สไลด์" title={`GLORY Commit ชั่วโมง ${year}`} build={async () => (await import("@/lib/commit-slides")).buildCommitDeck({
           year, groups, month: slideMonth, shortMonth, monthLabel, exportedAt: bkkStamp(new Date().toISOString()),
         })} />
-      </div>
+      </>)}
       <p className="text-xs text-muted-foreground">
         ชั่วโมงไลฟ์รวมของแต่ละกลุ่ม (แถว Total ในตาราง HR ของแท็บ Sum 2) เทียบ Target ที่ commit · ยอดทั้งปีนับเฉพาะเดือนที่จบแล้ว มี Target และกรอก Actual แล้ว
         · เดือนที่ไม่ได้ใส่ Target = เปลี่ยนวิธี commit ไม่นับ
@@ -108,12 +109,13 @@ function TotalSection({ t }: { t: CommitTotal }) {
         <h3 className="text-base font-bold">รวมทุกแพลตฟอร์ม</h3>
         <span className="text-xs text-muted-foreground">{t.parts.map((p) => p.group).join(" + ")}</span>
       </div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label="Target ทั้งปี" value={hoursText(t.target)} sub="รวมเดือนที่นับของทุกกลุ่ม" />
-        <Stat label="ชั่วโมงจริง" value={hoursText(t.actual)} sub="Actual ในชีต" />
-        <Stat label={t.diff >= 0 ? "เกิน commit" : "ขาด commit"} value={diffText(t.diff)} sub="ชั่วโมงจริง - Target" tone={t.diff >= 0 ? "text-success" : "text-destructive"} />
-        <Stat label="% ของ commit" value={pctText(t.pct)} sub="รวมชั่วโมงจริง ÷ รวม Target" tone={tone(t.pct)} />
-      </div>
+      {/* % ของ commit = คำตอบของส่วนนี้ จึงเป็นตัวเลขนำ */}
+      <StatStrip cells={[
+        { label: "% ของ commit", value: pctText(t.pct), sub: "รวมชั่วโมงจริง ÷ รวม Target", tone: tone(t.pct) },
+        { label: "Target ทั้งปี", value: hoursText(t.target), sub: "รวมเดือนที่นับของทุกกลุ่ม" },
+        { label: "ชั่วโมงจริง", value: hoursText(t.actual), sub: "Actual ในชีต" },
+        { label: t.diff >= 0 ? "เกิน commit" : "ขาด commit", value: diffText(t.diff), sub: "ชั่วโมงจริง - Target", tone: t.diff >= 0 ? "text-success" : "text-destructive" },
+      ]} />
       <ul className="divide-y rounded-xl border bg-background text-xs">
         {t.parts.map((p) => (
           <li key={p.group} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-3 py-2">
@@ -167,12 +169,12 @@ function GroupSection({ g }: { g: CommitYear }) {
       </div>
 
       {g.counted ? (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Stat label="Target ทั้งปี" value={hoursText(g.target)} sub={`${g.counted} เดือนที่นับ`} />
-          <Stat label="ชั่วโมงจริง" value={hoursText(g.actual)} sub="Actual ในชีต" />
-          <Stat label={g.diff >= 0 ? "เกิน commit" : "ขาด commit"} value={diffText(g.diff)} sub="ชั่วโมงจริง - Target" tone={g.diff >= 0 ? "text-success" : "text-destructive"} />
-          <Stat label="% ของ commit" value={pctText(g.pct)} sub="ชั่วโมงจริง ÷ Target" tone={g.pct !== null && g.pct >= 1 ? "text-success" : "text-destructive"} />
-        </div>
+        <StatStrip cells={[
+          { label: "% ของ commit", value: pctText(g.pct), sub: "ชั่วโมงจริง ÷ Target", tone: g.pct !== null && g.pct >= 1 ? "text-success" : "text-destructive" },
+          { label: "Target ทั้งปี", value: hoursText(g.target), sub: `${g.counted} เดือนที่นับ` },
+          { label: "ชั่วโมงจริง", value: hoursText(g.actual), sub: "Actual ในชีต" },
+          { label: g.diff >= 0 ? "เกิน commit" : "ขาด commit", value: diffText(g.diff), sub: "ชั่วโมงจริง - Target", tone: g.diff >= 0 ? "text-success" : "text-destructive" },
+        ]} />
       ) : (
         <Notice>ยังไม่มีเดือนที่จบแล้วและมี Target ให้เทียบ{!hasTarget ? " · กลุ่มนี้ไม่ได้ใส่ Target ในปีนี้ (ใช้วิธี commit แบบอื่น)" : ""}</Notice>
       )}
@@ -230,15 +232,5 @@ function GroupSection({ g }: { g: CommitYear }) {
         <p className="mt-1 text-[11px] text-muted-foreground">* ยังไม่จบเดือน / ยังไม่กรอก Actual = เทียบตามแผน (Forecast) ไม่นับในยอดรวม</p>
       </TableView>
     </section>
-  );
-}
-
-function Stat({ label, value, sub, tone }: { label: string; value: string; sub: string; tone?: string }) {
-  return (
-    <div className="min-w-0 rounded-xl border bg-background px-3 py-2.5">
-      <span className="block truncate text-xs text-muted-foreground">{label}</span>
-      <span className={cn("block truncate text-lg font-bold tabular-nums", tone)}>{value}</span>
-      <span className="block truncate text-[11px] text-muted-foreground">{sub}</span>
-    </div>
   );
 }

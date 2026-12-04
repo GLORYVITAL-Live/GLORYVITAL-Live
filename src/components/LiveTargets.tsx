@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, PencilIcon, PlusIcon, TargetIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, PencilIcon, PlusIcon, TargetIcon, XIcon } from "lucide-react";
 import { accountLabel, accountsOf, filterSessions, fmtMetric, monthOf, type LiveSession, type Platform } from "@/lib/live-stats";
 import { cleanTarget, dailyOf, monthDays, scaleDays, targetKey, targetReport, targetsInScope, type LiveTarget } from "@/lib/live-targets";
 import { fmtDayMonth, monthKey, monthLabel, parseKey } from "@/lib/format";
@@ -61,7 +61,7 @@ function AchieveTile({ title, pct, gmv, target, mark, children }: {
       <div className="text-xs text-muted-foreground">{title}</div>
       <div className="mt-0.5 flex flex-wrap items-center gap-x-2">
         <span className="text-xl font-bold tabular-nums">{pct === null ? "-" : <CountUp value={pct} format={pctText} />}</span>
-        {pct !== null && pct >= 1 ? <Badge className="bg-success/15 font-semibold text-success">✓ ถึงเป้า</Badge> : null}
+        {pct !== null && pct >= 1 ? <Badge className="bg-success/15 font-semibold text-success"><CheckIcon aria-hidden />ถึงเป้า</Badge> : null}
       </div>
       <Meter pct={pct} mark={mark} />
       <div className="mt-1.5 text-xs text-muted-foreground tabular-nums">{baht(gmv)} / เป้า {baht(target)}</div>
@@ -81,7 +81,7 @@ function GaugeTile({ title, pct, gmv, target, pace, className }: {
   const ahead = pace ? pace.gap >= 0 : gmv >= target;
   const status = pace
     ? ahead ? `ล้ำหน้าแผน ${baht(pace.gap)}` : `ตามหลังแผน ${baht(-pace.gap)}`
-    : ahead ? "✓ ถึงเป้าเดือน" : `ขาดเป้า ${baht(target - gmv)}`;
+    : ahead ? "ถึงเป้าเดือน" : `ขาดเป้า ${baht(target - gmv)}`;
   return (
     <div className={cn("flex min-w-0 flex-col rounded-xl border bg-card px-3 py-2.5", className)}>
       <div className="text-xs text-muted-foreground">{title}</div>
@@ -157,7 +157,7 @@ export function TargetPanel({ month, sessions, platform, account, lastDay, readO
   }
 
   return (
-    <section className="my-3 rounded-2xl border bg-card p-3">
+    <section className="@container my-3 rounded-2xl border bg-card p-3 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 font-bold"><TargetIcon aria-hidden className="size-4 text-muted-foreground" />เป้าหมาย GMV {monthLabel(month)}</h2>
         {!readOnly && ready && targets ? (
@@ -181,8 +181,11 @@ export function TargetPanel({ month, sessions, platform, account, lastDay, readO
         </p>
       ) : (
         <>
-          {/* เกจ % เดือน (ซ้าย สูง 2 แถว) + ถึงวันนี้ / รายวัน (ขวา) · มือถือเรียงลงมา */}
-          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          {/*
+            เกจ % เดือน (ซ้าย สูง 2 แถว) + ถึงวันนี้ / รายวัน + คาดการณ์สิ้นเดือน · มือถือเรียงลงมา
+            กล่องกว้าง (≥ 56rem): 3 คอลัมน์ = เกจ | ถึงวันนี้ | รายวัน แถวล่างคาดการณ์กว้าง 2 ช่อง (แถบเดียวสูงเท่าเกจ ไม่ต้องเลื่อนลงไปดู)
+          */}
+          <div className={cn("mt-2 grid gap-2 sm:grid-cols-2", r.toDate && "@4xl:grid-cols-3")}>
             <GaugeTile
               title={`% Achieve เดือน${r.toDate ? " (เทียบเป้าทั้งเดือน)" : ""}`} pct={r.pct} gmv={r.gmv} target={r.monthly}
               pace={r.toDate && r.monthly ? { mark: r.toDate.target / r.monthly, gap: r.toDate.gap, day: lastDay } : null}
@@ -207,33 +210,35 @@ export function TargetPanel({ month, sessions, platform, account, lastDay, readO
               )}
               pct={future(day) ? null : dayRow.pct} gmv={dayRow.gmv} target={dayRow.target}
             />
-          </div>
-
-          {r.projection ? (
-            <div className="mt-2 rounded-xl border bg-card px-3 py-2">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                <span className="text-xs text-muted-foreground">คาดการณ์สิ้นเดือน (ถ้าทำได้ตามอัตราถึงวันที่ {lastDay})</span>
-                <span className={cn("text-xs font-semibold tabular-nums", r.projection.gap >= 0 ? "text-success" : "text-destructive")}>
-                  {r.projection.gap >= 0 ? `เกินเป้า ${baht(r.projection.gap)}` : `ขาดเป้า ${baht(-r.projection.gap)}`}
-                </span>
+            {r.projection ? (
+              <div className="min-w-0 rounded-xl border bg-card px-3 py-2.5 sm:col-span-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                  <span className="text-xs text-muted-foreground">คาดการณ์สิ้นเดือน (ถ้าทำได้ตามอัตราถึงวันที่ {lastDay})</span>
+                  <span className={cn("text-xs font-semibold tabular-nums", r.projection.gap >= 0 ? "text-success" : "text-destructive")}>
+                    {r.projection.gap >= 0 ? `เกินเป้า ${baht(r.projection.gap)}` : `ขาดเป้า ${baht(-r.projection.gap)}`}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-xl font-bold tabular-nums">
+                  {baht(r.projection.value)} <span className="text-sm font-semibold text-muted-foreground">= {pctText(r.projection.pct)} ของเป้า</span>
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground tabular-nums">
+                  {r.remaining > 0
+                    ? `ต้องทำอีก ${baht(r.remaining)}${r.daysLeft ? ` ใน ${r.daysLeft} วัน · เฉลี่ยวันละ ${baht(r.perDayLeft)}` : ""}`
+                    : "ถึงเป้าเดือนแล้ว"}
+                </p>
+                <p className="text-[11px] text-muted-foreground tabular-nums">
+                  คิดตามเป้ารายวันที่เหลือ (วันแคมเปญที่ยังไม่ถึงนับให้แล้ว) · ถ้าเฉลี่ยเท่ากันทุกวัน = {baht(r.projection.runRate)}
+                </p>
               </div>
-              <div className="text-lg font-bold tabular-nums">
-                {baht(r.projection.value)} <span className="text-sm font-semibold text-muted-foreground">= {pctText(r.projection.pct)} ของเป้า</span>
-              </div>
-              <p className="text-xs text-muted-foreground tabular-nums">
+            ) : r.toDate ? (
+              // ไม่มีคาดการณ์: ช่องเดียวกันบอกยอดที่ยังต้องทำ (แถวล่างไม่เหลือช่องว่าง)
+              <div className="min-w-0 rounded-xl border bg-card px-3 py-2.5 text-xs text-muted-foreground tabular-nums sm:col-span-2">
                 {r.remaining > 0
-                  ? `ต้องทำอีก ${baht(r.remaining)}${r.daysLeft ? ` ใน ${r.daysLeft} วัน · เฉลี่ยวันละ ${baht(r.perDayLeft)}` : ""}`
+                  ? `เหลืออีก ${baht(r.remaining)}${r.daysLeft ? ` ใน ${r.daysLeft} วัน · เฉลี่ยวันละ ${baht(r.perDayLeft)}` : ""}`
                   : "ถึงเป้าเดือนแล้ว"}
-                {" · "}คิดตามเป้ารายวันที่เหลือ (วันแคมเปญที่ยังไม่ถึงนับให้แล้ว) · ถ้าเฉลี่ยเท่ากันทุกวัน = {baht(r.projection.runRate)}
-              </p>
-            </div>
-          ) : r.toDate ? (
-            <p className="mt-2 text-xs text-muted-foreground tabular-nums">
-              {r.remaining > 0
-                ? `เหลืออีก ${baht(r.remaining)}${r.daysLeft ? ` ใน ${r.daysLeft} วัน · เฉลี่ยวันละ ${baht(r.perDayLeft)}` : ""}`
-                : "ถึงเป้าเดือนแล้ว"}
-            </p>
-          ) : null}
+              </div>
+            ) : null}
+          </div>
           {noTarget.length ? <p className="mt-1 text-xs text-muted-foreground">ยังไม่ตั้งเป้า (ไม่นับใน % นี้): {noTarget.join(", ")}</p> : null}
 
           {scope.length > 1 ? (

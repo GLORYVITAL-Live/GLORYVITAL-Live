@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Building2Icon, ChevronLeftIcon, ChevronRightIcon, MicIcon, PercentIcon, ShoppingBagIcon, TrendingUpIcon, WalletIcon, type LucideIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { costRatio, roiOf, type CostPoint } from "@/lib/cost-calc";
 import { COST_VAR, TOTAL_LINE, shopeeGroupVar } from "@/lib/cost-colors";
 import { SHOPEE_DEFAULT_OFF, costGroups, freeGroupText, shopeeCostBook, shopeeGroups, shopeeScopeText, shopeeYear, type ShopeeCell } from "@/lib/cost-shopee";
@@ -13,8 +12,9 @@ import { cn } from "@/lib/utils";
 import { loadCommit } from "@/components/CommitHoursView";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
 import { BarChart, ChangeText, Legend, LineChart, TableView, TipRow } from "@/components/LiveCharts";
-import { KpiCard } from "@/components/kpi";
-import { IconButton, LoadError, LoadingBlock, StateBox, api } from "@/components/shared";
+import { StatNumber, StatStrip } from "@/components/kpi";
+import { PeriodBar } from "@/components/period-bar";
+import { LoadError, LoadingBlock, StateBox, api } from "@/components/shared";
 import { STICKY_CELL, STICKY_HEAD } from "@/components/SortHead";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -47,7 +47,7 @@ function readOff(saved: string | null) {
   }
 }
 
-export function ShopeeCostYear() {
+export function ShopeeCostYear({ modes }: { modes?: ReactNode }) {
   const thisYear = monthKey().slice(0, 4);
   const [year, setYear] = useState(thisYear);
   const [state, setState] = useState<{ year: string; trend?: CostPoint[]; error?: string }>({ year: "" });
@@ -65,21 +65,22 @@ export function ShopeeCostYear() {
     return () => { alive = false; };
   }, [year, attempt]);
 
-  const nav = (
-    <div className="my-2 flex items-center justify-between gap-3">
-      <IconButton label="ปีก่อนหน้า" onClick={() => setYear(String(Number(year) - 1))}><ChevronLeftIcon /></IconButton>
-      <span className="font-bold tabular-nums">ปี {year}</span>
-      <IconButton label="ปีถัดไป" disabled={year >= thisYear} onClick={() => setYear(String(Number(year) + 1))}><ChevronRightIcon /></IconButton>
-    </div>
+  const bar = (actions?: ReactNode) => (
+    <PeriodBar
+      modes={modes} actions={actions}
+      picker={<span className="px-2 font-bold tabular-nums">ปี {year}</span>}
+      prev={{ label: "ปีก่อนหน้า", onClick: () => setYear(String(Number(year) - 1)) }}
+      next={{ label: "ปีถัดไป", disabled: year >= thisYear, onClick: () => setYear(String(Number(year) + 1)) }}
+    />
   );
   const trend = state.year === year ? state.trend : undefined;
   if (!trend) {
-    return <>{nav}{state.year === year && state.error ? <LoadError title="โหลด Cost Shopee ไม่สำเร็จ" message={state.error} onRetry={() => setAttempt((n) => n + 1)} /> : <LoadingBlock />}</>;
+    return <>{bar()}{state.year === year && state.error ? <LoadError title="โหลด Cost Shopee ไม่สำเร็จ" message={state.error} onRetry={() => setAttempt((n) => n + 1)} /> : <LoadingBlock />}</>;
   }
 
   const all = shopeeGroups(trend);
   if (!all.length) {
-    return <>{nav}<StateBox title={`ยังไม่มีค่าใช้จ่าย Shopee ของปี ${year}`}>ลองเลือกปีอื่น (นับเฉพาะส่วนที่บัญชีนี้ดูได้: ค่าจ้าง Mc / งบ Agency)</StateBox></>;
+    return <>{bar()}<StateBox title={`ยังไม่มีค่าใช้จ่าย Shopee ของปี ${year}`}>ลองเลือกปีอื่น (นับเฉพาะส่วนที่บัญชีนี้ดูได้: ค่าจ้าง Mc / งบ Agency)</StateBox></>;
   }
   const y = shopeeYear(trend, off);
   const { total, months } = y;
@@ -107,73 +108,65 @@ export function ShopeeCostYear() {
   // เฉลี่ยเฉพาะเดือนที่จบแล้วและไม่มี Forecast (ไม่ถึง 2 เดือน = ไม่มีเส้น)
   const actual = months.flatMap((m, i) => (!hatched[i] && m.cost > 0 ? [m.cost] : []));
   const avg = actual.length > 1 ? actual.reduce((a, v) => a + v, 0) / actual.length : null;
-  const spark = (f: (m: (typeof months)[number]) => number | null) => (months.length > 1 ? months.map(f) : undefined);
-
-  type Kpi = { label: string; icon: LucideIcon; value: number | null; format: (n: number) => string; note: string; spark?: (number | null)[]; kind: "line" | "bars"; roll?: boolean };
+  // ตัวเลขหลักในแถบเดียว (เดิมการ์ดแยกใบ + ไอคอน + กราฟเล็ก) · Cost รวม = ตัวเลขนำ
+  type Kpi = { label: string; value: number | null; format: (n: number) => string; note: string; roll?: boolean };
   const kpis: Kpi[] = [
-    { label: "Cost รวม", icon: WalletIcon, value: total.cost, format: baht, note: counted ? `เฉลี่ยเดือนละ ${baht(total.cost / counted)}` : "", spark: spark((m) => m.cost), kind: "bars", roll: true },
+    { label: "Cost รวม", value: total.cost, format: baht, note: counted ? `เฉลี่ยเดือนละ ${baht(total.cost / counted)}` : "", roll: true },
     ...(hasGmv ? [
-      { label: "GMV", icon: ShoppingBagIcon, value: total.gmv, format: baht, note: "", spark: spark((m) => m.gmv), kind: "bars" as const, roll: true },
-      { label: "ROI (GMV ÷ Cost)", icon: TrendingUpIcon, value: roi, format: roiText, note: roi === null ? "" : `จ่าย ฿1 ได้ยอดขาย ${baht(roi)}`, spark: spark((m) => roiOf(m.gmv, m.cost)), kind: "line" as const, roll: true },
-      { label: "Cost ต่อ GMV", icon: PercentIcon, value: costRatio(total.cost, total.gmv), format: pct, note: "ต่ำ = คุ้ม", spark: spark((m) => (m.cost ? costRatio(m.cost, m.gmv) : null)), kind: "line" as const },
+      { label: "GMV", value: total.gmv, format: baht, note: "", roll: true },
+      { label: "ROI (GMV ÷ Cost)", value: roi, format: roiText, note: roi === null ? "" : `จ่าย ฿1 ได้ยอดขาย ${baht(roi)}`, roll: true },
+      { label: "Cost ต่อ GMV", value: costRatio(total.cost, total.gmv), format: pct, note: "ต่ำ = คุ้ม" },
     ] : []),
-    { label: "ค่าจ้าง In house", icon: MicIcon, value: total.mc, format: baht, note: total.cost ? `${pct(total.mc / total.cost)} ของ Cost` : "", spark: spark((m) => m.mc), kind: "bars" },
-    ...(total.agency ? [{ label: "งบ Agency", icon: Building2Icon, value: total.agency, format: baht, note: `${pct(total.agency / total.cost)} ของ Cost`, spark: spark((m) => m.agency), kind: "bars" as const }] : []),
+    { label: "ค่าจ้าง In house", value: total.mc, format: baht, note: total.cost ? `${pct(total.mc / total.cost)} ของ Cost` : "" },
+    ...(total.agency ? [{ label: "งบ Agency", value: total.agency, format: baht, note: `${pct(total.agency / total.cost)} ของ Cost` }] : []),
   ];
 
   return (
     <div>
-      {nav}
-      {/* มือถือ: ปุ่มกลุ่มเต็มแถว (แคบแล้วปุ่มเรียงลงทีละอัน) ปุ่มส่งออก / สไลด์ ขึ้นแถวใหม่ชิดขวา */}
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div className="w-full min-w-0 sm:w-auto sm:flex-1">
-          <p className="text-xs font-semibold text-muted-foreground">กลุ่มที่นับ (กดเพื่อเปิด / ปิด)</p>
-          <ToggleGroup
-            type="multiple" spacing={1} aria-label="กลุ่ม Shopee ที่นับ"
-            value={y.groups.map((g) => g.key)}
-            onValueChange={(on) => writeLocal(OFF_KEY, JSON.stringify(all.map((g) => g.key).filter((k) => !on.includes(k))))}
-            className="mt-1 flex-wrap gap-1.5"
-          >
-            {all.map((g) => (
-              <ToggleGroupItem
-                key={g.key} value={g.key}
-                className="rounded-full! border bg-card px-3 text-[13px] font-semibold text-muted-foreground data-[state=off]:line-through data-[state=on]:border-primary/40 data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!"
-              >
-                <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: colorOf(g.key) }} />{g.label}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </div>
-        <div className="ml-auto flex flex-wrap gap-2">
-          <ExportMenu size="sm" label="ส่งออก" build={() => shopeeCostBook(year, y, monthLabel)} />
-          <SlidesMenu label="สไลด์" title={`GLORY Shopee Cost ROI ${year}`} build={async (target) => buildShopeeCostDeck({
-            year, data: y, shortMonth, monthLabel, exportedAt: bkkStamp(new Date().toISOString()),
-            commit: await loadCommit(year).then((c) => ({ ...c, groups: c.groups.filter((g) => g.group === "Shopee") })),
-          }, target)} />
-        </div>
+      {bar(<>
+        <ExportMenu size="sm" label="ส่งออก" build={() => shopeeCostBook(year, y, monthLabel)} />
+        <SlidesMenu label="สไลด์" title={`GLORY Shopee Cost ROI ${year}`} build={async (target) => buildShopeeCostDeck({
+          year, data: y, shortMonth, monthLabel, exportedAt: bkkStamp(new Date().toISOString()),
+          commit: await loadCommit(year).then((c) => ({ ...c, groups: c.groups.filter((g) => g.group === "Shopee") })),
+        }, target)} />
+      </>)}
+      {/* ปุ่มกลุ่มที่นับ: ชื่อนำหน้าอยู่แถวเดียวกับปุ่ม (มือถือขึ้นบรรทัดใหม่เอง) */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p className="text-xs font-semibold text-muted-foreground">กลุ่มที่นับ (กดเพื่อเปิด / ปิด)</p>
+        <ToggleGroup
+          type="multiple" spacing={1} aria-label="กลุ่ม Shopee ที่นับ"
+          value={y.groups.map((g) => g.key)}
+          onValueChange={(on) => writeLocal(OFF_KEY, JSON.stringify(all.map((g) => g.key).filter((k) => !on.includes(k))))}
+          className="flex-wrap gap-1.5"
+        >
+          {all.map((g) => (
+            <ToggleGroupItem
+              key={g.key} value={g.key}
+              className="rounded-full! border bg-card px-3 text-[13px] font-semibold text-muted-foreground data-[state=off]:line-through data-[state=on]:border-primary/40 data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!"
+            >
+              <span aria-hidden className="size-2.5 rounded-[3px]" style={{ background: colorOf(g.key) }} />{g.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
       </div>
-      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-        เฉพาะฝั่ง Shopee · {scope} (ไม่นับทั้ง Cost และ GMV ของกลุ่มที่ปิด) · Cost = ค่าจ้าง In house + งบ Agency ตัวเลขชุดเดียวกับหน้า Cost รายเดือน
-        (ยอดจริงในชีต &gt; ระบบคำนวณ &gt; ประมาณการ) · ไม่รวมเงินเดือน Mc ประจำ · ส่งออก / สไลด์ ได้ตามกลุ่มที่เลือก
-        {free ? <span className="block font-semibold text-warning-foreground">{free}</span> : null}
-      </p>
 
       {!y.groups.length ? (
         <StateBox title="ยังไม่ได้เลือกกลุ่ม">กดชื่อกลุ่มด้านบนเพื่อนับกลุ่มนั้น</StateBox>
       ) : (
         <>
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {kpis.map((k, i) => (
-              <KpiCard
-                key={k.label} index={i} icon={k.icon} label={k.label} value={k.value} format={k.format} empty="-" spark={k.spark} sparkKind={k.kind} sparkColor={COST_VAR.orange} roll={k.roll}
-                className={cn(i === 0 && kpis.length % 2 === 1 && "max-sm:col-span-2")}
-              >
-                {k.note ? <span className="block text-muted-foreground">{k.note}</span> : null}
-              </KpiCard>
-            ))}
-          </div>
+          <StatStrip
+            className="mt-3"
+            head={<>
+              เฉพาะฝั่ง Shopee · {scope} (ไม่นับทั้ง Cost และ GMV ของกลุ่มที่ปิด) · Cost = ค่าจ้าง In house + งบ Agency ตัวเลขชุดเดียวกับหน้า Cost รายเดือน
+              (ยอดจริงในชีต &gt; ระบบคำนวณ &gt; ประมาณการ) · ไม่รวมเงินเดือน Mc ประจำ · ส่งออก / สไลด์ ได้ตามกลุ่มที่เลือก
+              {free ? <span className="block font-semibold text-warning-foreground">{free}</span> : null}
+            </>}
+            cells={kpis.map((k) => ({
+              key: k.label, label: k.label, value: <StatNumber value={k.value} format={k.format} roll={k.roll} empty="-" />, sub: k.note || undefined,
+            }))}
+          />
 
-          <section className="my-4 rounded-2xl border bg-card p-3">
+          <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
             <h2 className="font-bold">Cost Shopee รายเดือน</h2>
             <p className="text-sm">
               รวม <b className="tabular-nums">{baht(total.cost)}</b>

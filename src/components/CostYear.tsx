@@ -1,9 +1,8 @@
 "use client";
 
-import { Fragment, useEffect, useState } from "react";
-import { Building2Icon, ChevronLeftIcon, ChevronRightIcon, HeadsetIcon, MicIcon, PercentIcon, TrendingUpIcon, WalletIcon, type LucideIcon } from "lucide-react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { costRatio, costTotals, roiOf, rowCost, type CostPoint, type CostSee } from "@/lib/cost-calc";
-import { COST_VAR, TOTAL_LINE } from "@/lib/cost-colors";
+import { TOTAL_LINE } from "@/lib/cost-colors";
 import { costYear, costYearBook, yearDetail, yearRangeText, type CostYearData } from "@/lib/cost-year";
 import { buildCostYearDeck } from "@/lib/cost-year-slides";
 import { fmtMonthShort, money, monthKey, monthLabel } from "@/lib/format";
@@ -14,8 +13,9 @@ import { loadCommit } from "@/components/CommitHoursView";
 import { axisBaht, TrendSection } from "@/components/CostTrend";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
 import { BarChart, Legend, LineChart, TableView, TipRow } from "@/components/LiveCharts";
-import { KpiCard } from "@/components/kpi";
-import { IconButton, LoadError, LoadingBlock, StateBox, api } from "@/components/shared";
+import { StatNumber, StatStrip } from "@/components/kpi";
+import { PeriodBar } from "@/components/period-bar";
+import { LoadError, LoadingBlock, StateBox, api } from "@/components/shared";
 import { STICKY_CELL, STICKY_HEAD } from "@/components/SortHead";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -35,7 +35,7 @@ const guessSee = (trend: CostPoint[]): CostSee => ({
   mc: trend.some((p) => p.mc), admin: trend.some((p) => p.admin || p.travel), agency: trend.some((p) => p.agency), gmv: trend.some((p) => p.rows.some((r) => r.gmv !== null)),
 });
 
-export function CostYear() {
+export function CostYear({ modes }: { modes?: ReactNode }) {
   const thisYear = monthKey().slice(0, 4);
   const [year, setYear] = useState(thisYear);
   const [state, setState] = useState<{ year: string; trend?: CostPoint[]; see?: CostSee; error?: string }>({ year: "" });
@@ -52,77 +52,66 @@ export function CostYear() {
     return () => { alive = false; };
   }, [year, attempt]);
 
-  const nav = (
-    <div className="my-2 flex items-center justify-between gap-3">
-      <IconButton label="ปีก่อนหน้า" onClick={() => setYear(String(Number(year) - 1))}><ChevronLeftIcon /></IconButton>
-      <span className="font-bold tabular-nums">ปี {year}</span>
-      <IconButton label="ปีถัดไป" disabled={year >= thisYear} onClick={() => setYear(String(Number(year) + 1))}><ChevronRightIcon /></IconButton>
-    </div>
+  const bar = (actions?: ReactNode) => (
+    <PeriodBar
+      modes={modes} actions={actions}
+      picker={<span className="px-2 font-bold tabular-nums">ปี {year}</span>}
+      prev={{ label: "ปีก่อนหน้า", onClick: () => setYear(String(Number(year) - 1)) }}
+      next={{ label: "ปีถัดไป", disabled: year >= thisYear, onClick: () => setYear(String(Number(year) + 1)) }}
+    />
   );
   const trend = state.year === year ? state.trend : undefined;
   const see = state.see;
   if (!trend || !see) {
-    return <>{nav}{state.year === year && state.error ? <LoadError title="โหลด Cost รายปีไม่สำเร็จ" message={state.error} onRetry={() => setAttempt((n) => n + 1)} /> : <LoadingBlock />}</>;
+    return <>{bar()}{state.year === year && state.error ? <LoadError title="โหลด Cost รายปีไม่สำเร็จ" message={state.error} onRetry={() => setAttempt((n) => n + 1)} /> : <LoadingBlock />}</>;
   }
   if (!trend.some((p) => p.rows.length)) {
-    return <>{nav}<StateBox title={`ยังไม่มีค่าใช้จ่ายของปี ${year}`}>ลองเลือกปีอื่น</StateBox></>;
+    return <>{bar()}<StateBox title={`ยังไม่มีค่าใช้จ่ายของปี ${year}`}>ลองเลือกปีอื่น</StateBox></>;
   }
 
   const y = costYear(trend);
   const { total } = y;
   const range = yearRangeText(trend, shortMonth);
   const roi = roiOf(total.gmv, total.cost);
-  const spark = (f: (p: CostPoint) => number | null) => (trend.length > 1 ? trend.map(f) : undefined);
   const share = (v: number) => (total.cost ? `${pct(v / total.cost)} ของ Cost` : "");
-  type Kpi = { label: string; icon: LucideIcon; value: number | null; format: (n: number) => string; note: string; spark?: (number | null)[]; kind: "line" | "bars"; roll?: boolean };
+  // ตัวเลขหลักในแถบเดียว (เดิมการ์ดแยกใบ + ไอคอน + กราฟเล็ก) · Cost รวม = ตัวเลขนำ
+  type Kpi = { label: string; value: number | null; format: (n: number) => string; note: string; roll?: boolean };
   const kpis: Kpi[] = [
     {
-      label: "Cost รวม", icon: WalletIcon, value: total.cost, format: baht, spark: spark((p) => p.cost), kind: "bars", roll: true,
+      label: "Cost รวม", value: total.cost, format: baht, roll: true,
       note: [y.counted ? `เฉลี่ยเดือนละ ${baht(total.cost / y.counted)}` : "", total.forecast ? `ประมาณการ ${baht(total.forecast)}` : ""].filter(Boolean).join(" · "),
     },
     ...(see.gmv ? [{
-      label: "Cost ต่อ GMV", icon: PercentIcon, value: costRatio(total.cost, total.gmv), format: pct, kind: "line" as const,
+      label: "Cost ต่อ GMV", value: costRatio(total.cost, total.gmv), format: pct,
       note: see.gmvApp ? `ดูได้เฉพาะ GMV ${see.gmvApp} · ดู Cost/GMV รายแพลตฟอร์มในตาราง` : total.gmv === null ? "ยังไม่มีไฟล์ Export ของปีนี้" : `GMV ${baht(total.gmv)}`,
-      spark: spark((p) => (p.cost ? costRatio(p.cost, p.gmv) : null)),
     }, {
-      label: "ROI (GMV ÷ Cost)", icon: TrendingUpIcon, value: roi, format: roiText, kind: "line" as const, roll: true,
-      note: roi === null ? "" : `จ่าย ฿1 ได้ยอดขาย ${baht(roi)}`, spark: spark((p) => roiOf(p.gmv, p.cost)),
+      label: "ROI (GMV ÷ Cost)", value: roi, format: roiText, roll: true,
+      note: roi === null ? "" : `จ่าย ฿1 ได้ยอดขาย ${baht(roi)}`,
     }] : []),
-    ...(see.mc ? [{ label: "ค่าจ้าง Mc", icon: MicIcon, value: total.mc, format: baht, note: share(total.mc), spark: spark((p) => p.mc), kind: "bars" as const }] : []),
+    ...(see.mc ? [{ label: "ค่าจ้าง Mc", value: total.mc, format: baht, note: share(total.mc) }] : []),
     ...(see.admin ? [{
-      label: "Admin + ค่ารถ", icon: HeadsetIcon, value: total.admin + total.travel, format: baht, kind: "bars" as const,
-      note: [share(total.admin + total.travel), total.travel ? `ค่ารถ ${baht(total.travel)}` : ""].filter(Boolean).join(" · "), spark: spark((p) => p.admin + p.travel),
+      label: "Admin + ค่ารถ", value: total.admin + total.travel, format: baht,
+      note: [share(total.admin + total.travel), total.travel ? `ค่ารถ ${baht(total.travel)}` : ""].filter(Boolean).join(" · "),
     }] : []),
-    ...(see.agency ? [{ label: "งบ Agency", icon: Building2Icon, value: total.agency, format: baht, note: share(total.agency), spark: spark((p) => p.agency), kind: "bars" as const }] : []),
+    ...(see.agency ? [{ label: "งบ Agency", value: total.agency, format: baht, note: share(total.agency) }] : []),
   ];
 
   return (
     <div className="pb-10">
-      {nav}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
-          ทั้งปี {year}{range ? ` · ${range}` : ""} · ตัวเลขชุดเดียวกับหน้ารายเดือน (ยอดจริงในชีต &gt; ระบบคำนวณ &gt; ประมาณการ) · ไม่รวมเงินเดือน Mc / Admin ประจำ
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <ExportMenu size="sm" label="ส่งออก" build={() => costYearBook(year, y, monthLabel, shortMonth)} />
-          <SlidesMenu label="สไลด์" title={`GLORY Cost ROI ${year}`} build={async (target) => buildCostYearDeck({
-            year, data: y, see, shortMonth, monthLabel, exportedAt: bkkStamp(new Date().toISOString()), commit: await loadCommit(year),
-          }, target)} />
-        </div>
-      </div>
+      {bar(<>
+        <ExportMenu size="sm" label="ส่งออก" build={() => costYearBook(year, y, monthLabel, shortMonth)} />
+        <SlidesMenu label="สไลด์" title={`GLORY Cost ROI ${year}`} build={async (target) => buildCostYearDeck({
+          year, data: y, see, shortMonth, monthLabel, exportedAt: bkkStamp(new Date().toISOString()), commit: await loadCommit(year),
+        }, target)} />
+      </>)}
 
-      {/* เหมือนหน้ารายเดือน: ไม่เกิน 3 การ์ดต่อแถว · มือถือ 2 คอลัมน์ */}
-      <div className={cn("mt-3 grid grid-cols-2 gap-2", kpis.length === 4 ? "sm:grid-cols-4" : kpis.length > 2 ? "sm:grid-cols-3" : "")}>
-        {kpis.map((k, i) => (
-          <KpiCard
-            key={k.label} index={i} icon={k.icon} label={k.label} value={k.value} format={k.format} empty="-" spark={k.spark} sparkKind={k.kind}
-            sparkColor={COST_VAR.orange} roll={k.roll}
-            className={cn(i === 0 && kpis.length % 2 === 1 && "max-sm:col-span-2", i === 0 && kpis.length === 5 && "sm:col-span-2")}
-          >
-            {k.note ? <span className="block text-muted-foreground">{k.note}</span> : null}
-          </KpiCard>
-        ))}
-      </div>
+      <StatStrip
+        className="mt-3"
+        head={<>ทั้งปี {year}{range ? ` · ${range}` : ""} · ตัวเลขชุดเดียวกับหน้ารายเดือน (ยอดจริงในชีต &gt; ระบบคำนวณ &gt; ประมาณการ) · ไม่รวมเงินเดือน Mc / Admin ประจำ</>}
+        cells={kpis.map((k) => ({
+          key: k.label, label: k.label, value: <StatNumber value={k.value} format={k.format} roll={k.roll} empty="-" />, sub: k.note || undefined,
+        }))}
+      />
 
       <GroupTable y={y} see={see} year={year} />
       <TrendSection trend={trend} see={see} year={year} title={`Cost รายเดือน ปี ${year} แยกประเภท`} roi={false} groups={false} />
@@ -135,7 +124,7 @@ export function CostYear() {
 function GroupTable({ y, see, year }: { y: CostYearData; see: CostSee; year: string }) {
   const { total } = y;
   return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <h2 className="mb-2 font-bold">แยกตามแพลตฟอร์มและกลุ่ม ปี {year}</h2>
       <Table>
         <TableHeader>
@@ -228,7 +217,7 @@ function PlatformSection({ y, see, year }: { y: CostYearData; see: CostSee; year
     ...appRoi,
   ];
   return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="@container my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <h2 className="font-bold">แยกแพลตฟอร์มรายเดือน ปี {year}</h2>
       <p className="text-sm">
         {apps.map((a, i) => (
@@ -240,25 +229,31 @@ function PlatformSection({ y, see, year }: { y: CostYearData; see: CostSee; year
       </p>
       <p className="mb-2 text-xs text-muted-foreground">* = ยังไม่จบเดือน · ~ = มีตัวเลขประมาณการ (Forecast) · ชี้ / แตะแท่งดูตัวเลข</p>
 
-      <h3 className="mt-2 text-sm font-semibold">Cost รายเดือน แยกแพลตฟอร์ม</h3>
-      <BarChart
-        label={`Cost รายเดือน ปี ${year} แยกแพลตฟอร์ม`} categories={categories} tooltipTitles={titles} series={costSeries}
-        format={baht} formatAxis={axisBaht} stacked compare={false} hatched={months.map((p) => p.open || p.forecast > 0)}
-        extra={(i) => (see.gmv && months[i].gmv !== null ? <TipRow label="ROI รวม">{roiText(totalRoi[i])}</TipRow> : null)}
-      />
-      <div className="mt-1"><Legend series={costSeries.length > 1 ? costSeries : []} hatch={months.some((p) => p.open || p.forecast > 0) ? "ยังไม่จบเดือน / มี Forecast" : undefined} /></div>
-
-      {gmvSeries.length ? (
-        <>
-          <h3 className="mt-4 text-sm font-semibold">GMV รายเดือน แยกแพลตฟอร์ม</h3>
-          <p className="text-xs text-muted-foreground">ยอดจากไฟล์ Export{see.gmvApp ? ` (ดูได้เฉพาะ ${see.gmvApp})` : ""}</p>
+      {/* จอกว้าง: Cost กับ GMV รายเดือนคู่กัน (เดือนเดียวกันอยู่ระดับเดียวกัน เทียบง่าย) */}
+      <div className="grid grid-cols-1 gap-x-6 @4xl:grid-cols-2">
+        <div className="min-w-0">
+          <h3 className="mt-2 text-sm font-semibold">Cost รายเดือน แยกแพลตฟอร์ม</h3>
+          <p className="text-xs text-muted-foreground">ค่าจ้าง Mc / Admin / ค่ารถ / งบ Agency</p>
           <BarChart
-            label={`GMV รายเดือน ปี ${year} แยกแพลตฟอร์ม`} categories={categories} tooltipTitles={titles} series={gmvSeries}
-            format={baht} formatAxis={axisBaht} stacked compare={false} hatched={months.map((p) => p.open)}
+            label={`Cost รายเดือน ปี ${year} แยกแพลตฟอร์ม`} categories={categories} tooltipTitles={titles} series={costSeries}
+            format={baht} formatAxis={axisBaht} stacked compare={false} hatched={months.map((p) => p.open || p.forecast > 0)}
+            extra={(i) => (see.gmv && months[i].gmv !== null ? <TipRow label="ROI รวม">{roiText(totalRoi[i])}</TipRow> : null)}
           />
-          <div className="mt-1"><Legend series={gmvSeries.length > 1 ? gmvSeries : []} /></div>
-        </>
-      ) : null}
+          <div className="mt-1"><Legend series={costSeries.length > 1 ? costSeries : []} hatch={months.some((p) => p.open || p.forecast > 0) ? "ยังไม่จบเดือน / มี Forecast" : undefined} /></div>
+        </div>
+
+        {gmvSeries.length ? (
+          <div className="min-w-0">
+            <h3 className="mt-4 text-sm font-semibold @4xl:mt-2">GMV รายเดือน แยกแพลตฟอร์ม</h3>
+            <p className="text-xs text-muted-foreground">ยอดจากไฟล์ Export{see.gmvApp ? ` (ดูได้เฉพาะ ${see.gmvApp})` : ""}</p>
+            <BarChart
+              label={`GMV รายเดือน ปี ${year} แยกแพลตฟอร์ม`} categories={categories} tooltipTitles={titles} series={gmvSeries}
+              format={baht} formatAxis={axisBaht} stacked compare={false} hatched={months.map((p) => p.open)}
+            />
+            <div className="mt-1"><Legend series={gmvSeries.length > 1 ? gmvSeries : []} /></div>
+          </div>
+        ) : null}
+      </div>
 
       {roiSeries.length ? (
         <>

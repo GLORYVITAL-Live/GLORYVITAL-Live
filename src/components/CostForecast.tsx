@@ -72,7 +72,7 @@ export function CostForecast({ month, canEdit, onChanged }: { month: string; can
   }
 
   return (
-    <section className="my-4 space-y-2 rounded-2xl border bg-card p-3 text-sm">
+    <section className="my-4 space-y-2 rounded-2xl border bg-card p-3 text-sm sm:p-4">
       <h2 className="flex items-center gap-2 text-base font-bold">
         {s.locked ? <LockIcon className="size-4 text-success" aria-hidden /> : <LockOpenIcon className="size-4 text-muted-foreground" aria-hidden />}
         Forecast {label}

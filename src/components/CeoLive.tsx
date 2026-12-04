@@ -15,6 +15,7 @@ import type { CeoEvent, CeoLiveData, CeoSession } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DatePicker } from "@/components/date-picker";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
+import { StatStrip } from "@/components/kpi";
 import { BarChart, ChangeText, Legend } from "@/components/LiveCharts";
 import { dayPeriod, PeriodCompare } from "@/components/LiveStats";
 import {
@@ -98,7 +99,7 @@ export function CeoLiveView({ data, onChanged }: { data: CeoLiveData; onChanged?
       ) : null}
       {data.canEdit ? <UploadBar data={data} onOpen={() => setUploading(true)} /> : null}
 
-      <section className="my-3 rounded-2xl border bg-card p-3">
+      <section className="my-3 rounded-2xl border bg-card p-3 sm:p-4">
         <h2 className="text-lg font-bold">ภาพรวม CEO Live</h2>
         <div className="mt-2 flex flex-wrap items-end gap-2">
           <div className="min-w-36 flex-1">
@@ -195,7 +196,7 @@ function Overview({ days, scope, onPick }: { days: CeoDay[]; scope: CeoScope; on
   ];
   return (
     <>
-      <section className="my-4 rounded-2xl border bg-card p-3">
+      <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold">GMV ทั้งวัน: วัน CEO Live เทียบวันก่อน</h2>
           <Legend series={series} />
@@ -267,7 +268,7 @@ function PlanCard({ days, next }: { days: CeoDay[]; next: CeoEvent | null }) {
   const plan = ceoInsights(days, { next });
   if (!plan.findings.length && !plan.actions.length) return null;
   return (
-    <section className="my-5 rounded-2xl border bg-card p-3">
+    <section className="my-5 rounded-2xl border bg-card p-3 sm:p-4">
       <h2 className="text-lg font-bold">แผนต่อยอด CEO Live</h2>
       <p className="text-xs text-muted-foreground">คิดอัตโนมัติจากตัวเลขของวันที่เลือกด้านบน (กฎตายตัว ไม่ใช่ AI) · อยู่ในไฟล์ส่งออกและสไลด์ด้วย</p>
       {plan.findings.length ? (
@@ -328,44 +329,46 @@ function EventDetail({ day, scope, today, months, sessions }: {
   const firstAccount = event.accounts[0] ?? "";
   return (
     <>
-      <div className="mt-2 rounded-2xl border bg-card p-3">
+      <div className="mt-2">
         <h3 className="text-lg font-bold">{event.label} · {longDay(event.date)}</h3>
         {event.times.length ? <p className="text-sm text-muted-foreground">CEO ไลฟ์ (slot): {timesText(event)}</p> : null}
         {event.date === today ? <p className="mt-1 text-xs text-warning-foreground">วันนี้ยังไม่จบวัน ตัวเลขนับเฉพาะไลฟ์ที่อัปโหลดแล้ว</p> : null}
-        <div className="mt-3 grid gap-2 sm:grid-cols-2">
-          <div className="rounded-xl border px-3 py-2.5">
-            <div className="mb-1 text-sm font-semibold">รอบ CEO Live{session?.timeRange ? ` · ${session.timeRange}` : ""}</div>
-            {!session ? <NoData /> : (
-              <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5">
-                {([
-                  ["GMV", fmtMetric("baht", session.gmv)],
-                  ["GMV / ชม.", fmtMetric("baht", session.gmv !== null && session.durationHr ? session.gmv / session.durationHr : null)],
-                  ["ออเดอร์", fmtMetric("int", session.orders)],
-                  ["ชั่วโมงไลฟ์", fmtMetric("hours", session.durationHr)],
-                  ["Views", fmtMetric("int", session.views)],
-                  ["Peak Viewers", `${fmtMetric("int", session.peakViewers)}${session.peakTime ? ` (${session.peakTime})` : ""}`],
-                  ["CTR", fmtMetric("pct", session.ctr)],
-                  ["CO", fmtMetric("pct", session.co)],
-                ] as const).map(([k, v]) => (
-                  <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd className="font-bold tabular-nums">{v}</dd></div>
-                ))}
-              </dl>
-            )}
-          </div>
-          <div className="rounded-xl border px-3 py-2.5">
-            <div className="mb-1 text-sm font-semibold">ทั้งวัน เทียบวันก่อน ({shortDay(before)}) · {scopeText(scope, event)}</div>
-            {!day.day.length ? <NoData /> : (
-              <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5">
-                {metrics.map((m) => (
-                  <div key={m.key}>
-                    <dt className="text-xs text-muted-foreground">{m.label}</dt>
-                    <dd className="font-bold tabular-nums">{fmtMetric(m.kind, m.value(ta))}</dd>
-                    <dd><ChangeText cur={m.value(ta)} prev={day.before.length ? m.value(tb) : null} suffix="vs วันก่อน" /></dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </div>
+        {/* สองชุดตัวเลขเรียงลง กล่องละเต็มความกว้าง (เดิมกล่องเล็กคู่กัน ตัวเลขเบียด) · design-taste-frontend 2026-12-03 */}
+        <div className="mt-3 space-y-3">
+          {!session ? (
+            <div className="rounded-2xl border bg-card px-4 py-3">
+              <div className="text-sm font-semibold">รอบ CEO Live</div>
+              <NoData />
+            </div>
+          ) : (
+            <StatStrip
+              head={<b className="font-semibold text-foreground">รอบ CEO Live{session.timeRange ? ` · ${session.timeRange}` : ""}</b>}
+              cells={[
+                { label: "GMV", value: fmtMetric("baht", session.gmv) },
+                { label: "GMV / ชม.", value: fmtMetric("baht", session.gmv !== null && session.durationHr ? session.gmv / session.durationHr : null) },
+                { label: "ออเดอร์", value: fmtMetric("int", session.orders) },
+                { label: "ชั่วโมงไลฟ์", value: fmtMetric("hours", session.durationHr) },
+                { label: "Views", value: fmtMetric("int", session.views) },
+                { label: "Peak Viewers", value: fmtMetric("int", session.peakViewers), sub: session.peakTime ? `เวลา ${session.peakTime}` : undefined },
+                { label: "CTR", value: fmtMetric("pct", session.ctr) },
+                { label: "CO", value: fmtMetric("pct", session.co) },
+              ]}
+            />
+          )}
+          {!day.day.length ? (
+            <div className="rounded-2xl border bg-card px-4 py-3">
+              <div className="text-sm font-semibold">ทั้งวัน เทียบวันก่อน ({shortDay(before)})</div>
+              <NoData />
+            </div>
+          ) : (
+            <StatStrip
+              head={<><b className="font-semibold text-foreground">ทั้งวัน</b> · % เทียบวันก่อน ({shortDay(before)}) · {scopeText(scope, event)}</>}
+              cells={metrics.map((m) => ({
+                key: m.key, label: m.label, value: fmtMetric(m.kind, m.value(ta)),
+                sub: <ChangeText cur={m.value(ta)} prev={day.before.length ? m.value(tb) : null} />,
+              }))}
+            />
+          )}
         </div>
       </div>
       <p className="mt-4 text-xs text-muted-foreground">กราฟรายชั่วโมง / แยกบัญชี ทั้งวัน เทียบวันก่อน · เลือกแพลตฟอร์ม / บัญชีได้ · ส่งออกเป็นไฟล์ / สไลด์ได้</p>

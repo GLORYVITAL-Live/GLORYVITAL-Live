@@ -8,6 +8,7 @@ import {
 } from "@/lib/tiktok-mc-calc";
 import { BarChart, TableView } from "@/components/LiveCharts";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
+import { StatStrip } from "@/components/kpi";
 import { LoadError, LoadingBlock, MonthNav, Notice, api } from "@/components/shared";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PLATFORM_VAR } from "@/lib/platform-colors";
@@ -132,7 +133,7 @@ export function TiktokMcPanel() {
         <div role="group" aria-label="ช่วงของราย Mc" className="inline-flex rounded-full border bg-muted p-0.5 text-xs">
           {([["month", "รายเดือน"], ["year", "ทั้งปี"]] as const).map(([k, label]) => (
             <button key={k} type="button" aria-pressed={scope === k} onClick={() => setScope(k)}
-              className={cn("rounded-full px-3 py-1 font-medium transition-colors", scope === k ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+              className={cn("rounded-full px-3 py-1 font-medium transition-colors", scope === k ? "bg-card text-foreground ring-1 ring-border" : "text-muted-foreground hover:text-foreground")}>
               {label}
             </button>
           ))}
@@ -163,14 +164,18 @@ function YearView({ list }: { list: TiktokMcMonth[] }) {
   const salariedNote = list.some((m) => m.source === "system" && m.salariedHours > 0);
   return (
     <>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        <Kpi label="ค่าจ้าง Mc ทั้งปี" value={baht(ytd.cost)} sub={`${list.length} เดือน${ytd.open ? " · เดือนล่าสุดยังไม่จบ" : ""}`} big />
-        <Kpi label="GMV ของเรา" value={baht(ytd.gmv)} sub="ไม่รวมช่วงไลฟ์ของ Agency" big />
-        <Kpi label="ROI" value={roiText(roiOf(ytd.gmv, ytd.cost))} sub="ค่าจ้าง ฿1 ได้ยอดขายกี่บาท" big />
-        <Kpi label="ชั่วโมงไลฟ์" value={hrsText(Math.round(ytd.hours))} sub={`${ytd.slots.toLocaleString("th-TH")} คิว`} />
-        <Kpi label="ต้นทุนต่อชั่วโมง" value={baht(costPerHour(ytd))} sub={`GMV ${baht(gmvPerHour(ytd))}/ชม.`} />
-        <Kpi label="% เป้า GMV TikTok" value={pctText(achieveOf(ytd))} sub={ytd.target ? `เป้า ${compact(ytd.target)} · ทำได้ ${compact(ytd.targetGmv ?? 0)}` : "ยังไม่ได้ตั้งเป้า"} />
-      </div>
+      {/* ตัวเลขหลักในกล่องเดียว (เดิมการ์ดแยก 6 ใบ) · ROI = คำตอบของหน้านี้ จึงเป็นตัวเลขนำ */}
+      <StatStrip
+        head={`ทั้งปี ${list.length} เดือน${ytd.open ? " · เดือนล่าสุดยังไม่จบ" : ""}`}
+        cells={[
+          { label: "ROI", value: roiText(roiOf(ytd.gmv, ytd.cost)), sub: "ค่าจ้าง ฿1 ได้ยอดขายกี่บาท" },
+          { label: "ค่าจ้าง Mc ทั้งปี", value: baht(ytd.cost), sub: "ไม่รวม Mc ประจำ" },
+          { label: "GMV ของเรา", value: baht(ytd.gmv), sub: "ไม่รวมช่วงไลฟ์ของ Agency" },
+          { label: "ชั่วโมงไลฟ์", value: hrsText(Math.round(ytd.hours)), sub: `${ytd.slots.toLocaleString("th-TH")} คิว` },
+          { label: "ต้นทุนต่อชั่วโมง", value: baht(costPerHour(ytd)), sub: `GMV ${baht(gmvPerHour(ytd))}/ชม.` },
+          { label: "% เป้า GMV TikTok", value: pctText(achieveOf(ytd)), sub: ytd.target ? `เป้า ${compact(ytd.target)} · ทำได้ ${compact(ytd.targetGmv ?? 0)}` : "ยังไม่ได้ตั้งเป้า" },
+        ]}
+      />
       {salariedNote ? (
         <Notice>เดือนที่ใช้ตัวเลขระบบ (ทีมยังไม่กรอกยอดจริงในชีต Sum 2): ค่าจ้าง Mc ประจำยังไม่อยู่ในยอด · ต้นทุนต่อชั่วโมงจึงหารเฉพาะชั่วโมงที่มีค่าจ้าง</Notice>
       ) : null}
@@ -277,21 +282,11 @@ function PeopleTable({ data }: { data: TiktokMcPeople }) {
 function YearPeopleKpis({ data }: { data: TiktokMcPeople }) {
   const t = data.people.reduce((a, p) => ({ cost: a.cost + p.cost, gmv: a.gmv + p.gmv, hours: a.hours + p.hours }), { cost: 0, gmv: 0, hours: 0 });
   return (
-    <div className="grid grid-cols-3 gap-2">
-      <Kpi label="ค่าจ้าง Mc รวม" value={baht(t.cost)} sub={`${data.people.length} คน`} />
-      <Kpi label="GMV รวม" value={baht(t.gmv)} sub={hrsText(Math.round(t.hours))} />
-      <Kpi label="ROI" value={roiText(roiOf(t.gmv, t.cost))} sub="GMV ÷ ค่าจ้าง" />
-    </div>
-  );
-}
-
-function Kpi({ label, value, sub, big = false }: { label: string; value: string; sub: string; big?: boolean }) {
-  return (
-    <div className="min-w-0 rounded-xl border bg-card px-3 py-2.5">
-      <span className="block truncate text-xs text-muted-foreground">{label}</span>
-      <span className={cn("block truncate font-bold tabular-nums", big ? "text-xl text-primary" : "text-lg")}>{value}</span>
-      <span className="block truncate text-[11px] text-muted-foreground">{sub}</span>
-    </div>
+    <StatStrip cells={[
+      { label: "ROI", value: roiText(roiOf(t.gmv, t.cost)), sub: "GMV ÷ ค่าจ้าง" },
+      { label: "ค่าจ้าง Mc รวม", value: baht(t.cost), sub: `${data.people.length} คน` },
+      { label: "GMV รวม", value: baht(t.gmv), sub: hrsText(Math.round(t.hours)) },
+    ]} />
   );
 }
 

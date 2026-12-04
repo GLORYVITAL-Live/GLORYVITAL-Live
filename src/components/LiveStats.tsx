@@ -1,10 +1,8 @@
 "use client";
 
-import { Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import {
-  ArrowDownIcon, ArrowRightIcon, BanknoteIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ClockIcon, CoinsIcon, EyeIcon,
-  FileSpreadsheetIcon, GaugeIcon, MousePointerClickIcon, PackageIcon, PencilIcon, PlusIcon, RadioIcon, ReceiptIcon, ScanEyeIcon, ShoppingBagIcon,
-  ShoppingCartIcon, TimerIcon, Trash2Icon, UploadIcon, UsersIcon, UsersRoundIcon, type LucideIcon,
+  ArrowDownIcon, ArrowRightIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FileSpreadsheetIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon,
 } from "lucide-react";
 import {
   accountLabel, accountsOf, bkkIso, bkkLocal, bkkParts, filterSessions, fmtMetric, fromBkkLocal, METRICS, metricOf, monthOf, monthWindow, parseRows,
@@ -32,7 +30,8 @@ import { DatePicker } from "@/components/date-picker";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
 import { MonthPicker, monthsIn, rangeLabel, type MonthRange } from "@/components/MonthPicker";
 import { BarChart, ChangeBadge, ChangeText, Legend, LineChart, PairBars, SplitBar, TableView, TipRow } from "@/components/LiveCharts";
-import { KpiCard } from "@/components/kpi";
+import { RollingNumber } from "@/components/motion";
+import { StatStrip } from "@/components/kpi";
 import { CeoLive } from "@/components/CeoLive";
 import { OnlyPlatform } from "@/components/only-platform";
 import { STICKY_CELL, STICKY_HEAD } from "@/components/SortHead";
@@ -220,13 +219,14 @@ function useFilter(initial: { platform?: Platform | ""; account?: string } = {})
   };
 }
 
-/** ตัวกรองแพลตฟอร์ม / บัญชี + ปุ่มด้านขวา (เช่น ส่งออก) */
-function FilterBar({ filter, sessions, children }: { filter: ReturnType<typeof useFilter>; sessions: LiveSession[]; children?: ReactNode }) {
+/** ตัวกรองแพลตฟอร์ม / บัญชี + ปุ่มด้านขวา (เช่น ส่งออก) · lead = ตัวเลือกช่วงเวลาหน้าสุดของแถว (เช่น เดือน ‹ ›) */
+function FilterBar({ filter, sessions, children, lead }: { filter: ReturnType<typeof useFilter>; sessions: LiveSession[]; children?: ReactNode; lead?: ReactNode }) {
   const only = useContext(OnlyPlatform);
   const accounts = accountsOf(sessions).filter((a) => !filter.platform || a.platform === filter.platform);
   const options = only ? [[only, only]] : [["all", "ทั้งหมด"], ["TikTok", "TikTok"], ["Shopee", "Shopee"]];
   return (
     <div className="my-2 flex flex-wrap items-center gap-2">
+      {lead}
       {children ? <div className="order-last ml-auto">{children}</div> : null}
       <ToggleGroup
         type="single"
@@ -291,55 +291,92 @@ const shortMonthYY = (key: string) => (key.endsWith("-01") ? shortMonth(key) : `
 /** ส่วนต่างตามหน่วยของตัวชี้วัด (ไม่ใส่เครื่องหมาย) · ค่าที่เป็น % = pp */
 const gapText = (kind: (typeof METRICS)[number]["kind"], g: number) => (kind === "pct" ? `${(g * 100).toFixed(2)}pp` : fmtMetric(kind, g));
 
-/** ไอคอนของการ์ดตัวชี้วัด */
-const METRIC_ICON: Record<MetricKey, LucideIcon> = {
-  gmv: BanknoteIcon, orders: ShoppingBagIcon, aov: ReceiptIcon, items: PackageIcon, duration: ClockIcon, gmvPerHour: GaugeIcon,
-  viewers: UsersIcon, viewersPerHour: UsersRoundIcon, gmvPerViewer: CoinsIcon, views: EyeIcon, impressions: ScanEyeIcon,
-  impressionsPerHour: TimerIcon, ctr: MousePointerClickIcon, co: ShoppingCartIcon, lives: RadioIcon,
-};
+/** ป้ายสั้นของช่วงที่เทียบ ("MoM vs พ.ย. 1–3" -> "MoM") · ชื่อเต็มอยู่หัวกล่องตัวชี้วัดครั้งเดียว */
+const compareTag = (label: string) => label.match(/^(MoM|YoY|QoQ)\b/)?.[1] ?? label;
+/** ช่องสุดท้ายยืดให้เต็มแถว (n ช่องในตาราง cols คอลัมน์ ไม่เหลือช่องว่าง) */
+const lastSpan = (n: number, cols: number) => (n % cols ? cols - (n % cols) + 1 : 1);
+/**
+ * จอกว้าง 6 คอลัมน์: GMV กว้าง 2 คอลัมน์ สูง r แถว — หา r ที่ทำให้ทุกแถวเต็มพอดี (15 ตัวชี้วัด = สูง 2 แถว · Shopee อย่างเดียว 11 = 1 แถว)
+ *   หาไม่ได้ = สูง 1 แถว แล้วยืดช่องสุดท้ายแทน
+ */
+function wideKpiLayout(n: number, cols = 6) {
+  for (let r = 1; r <= 3; r++) if ((2 * r + n) % cols === 0 && (2 * r + n) / cols >= r) return { rows: r, last: 1 };
+  return { rows: 1, last: lastSpan(n + 2, cols) };
+}
 
 /**
- * การ์ดตัวชี้วัด + % เทียบกับช่วงอื่น (เช่น MoM / YoY)
- *   ป้ายมุมขวาบน = เทียบช่วงแรก (บรรทัดใต้ตัวเลขบอกว่าเทียบกับอะไร) · ช่วงถัดไปเป็นบรรทัด ▲▼ ตามเดิม
- *   trend = ยอดของแต่ละวัน / เดือนในช่วง (กราฟเล็กในการ์ด: ยอดรวม = แท่ง · ค่าเฉลี่ย / อัตรา = เส้น · ไม่ใส่ = ไม่มี)
- *   metric + onMetric = กดการ์ดเพื่อเปลี่ยนตัวชี้วัดของกราฟด้านล่าง (การ์ดที่เลือกพื้นชมพูอ่อน · ผู้ใช้ขอ 2026-11-23 ตามคลิป)
+ * ตัวชี้วัดของช่วงนี้ในกล่องเดียว แบ่งช่องด้วยเส้น 1px (เดิมเป็นการ์ดแยกทีละใบ มีไอคอน + กราฟเล็ก · ปรับตาม design-taste-frontend 2026-12-03)
+ *   GMV = ตัวเลขนำ ใหญ่สุดในหน้า · ช่องอื่นตัวเลขขนาดเดียวกัน
+ *   compare = ช่วงที่เทียบ (MoM / YoY): ในช่องเขียนสั้น "▲ 8.1% MoM" ชื่อเต็ม ("MoM vs พ.ย. 1–3") อยู่หัวกล่อง · note = ข้อความต้นหัวกล่อง
+ *   metric + onMetric = กดช่องเพื่อเปลี่ยนตัวชี้วัดของกราฟด้านล่าง (ช่องที่เลือกพื้นชมพูอ่อน · ผู้ใช้ขอ 2026-11-23)
  */
-function KpiGrid({ cur, compare, trend, metric, onMetric }: {
-  cur: Totals; compare: { totals: Totals; label: string }[]; trend?: Totals[]; metric?: MetricKey; onMetric?: (k: MetricKey) => void;
+function KpiGrid({ cur, compare, metric, onMetric, note }: {
+  cur: Totals; compare: { totals: Totals; label: string }[]; metric?: MetricKey; onMetric?: (k: MetricKey) => void; note?: ReactNode;
 }) {
   const metrics = useMetrics();
+  const rest = metrics.length - 1;
+  const wide = wideKpiLayout(rest);
+  // ความกว้างของช่องตามจำนวนคอลัมน์ (มือถือ 2 · กลาง 4 · กว้าง 6) ผ่านตัวแปร CSS เพราะคำนวณจากจำนวนตัวชี้วัด
+  const spans = (i: number) => {
+    if (i === 0) return { "--s2": 2, "--s4": 4, "--s6": 2, "--r6": wide.rows } as CSSProperties;
+    const last = i === metrics.length - 1;
+    return { "--s2": last ? lastSpan(rest, 2) : 1, "--s4": last ? lastSpan(rest, 4) : 1, "--s6": last ? wide.last : 1, "--r6": 1 } as CSSProperties;
+  };
+  const head = [note, ...compare.map((c) => c.label)].filter(Boolean);
   return (
-    <>
-      {onMetric ? <p className="mt-3 -mb-1 text-xs text-muted-foreground">แตะการ์ดเพื่อดูกราฟของตัวชี้วัดนั้นด้านล่าง</p> : null}
-    <div className="my-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-      {metrics.map((m, i) => {
-        const v = m.value(cur);
-        const [first, ...rest] = compare;
-        const prevOf = (c: { totals: Totals }) => (c.totals.lives ? m.value(c.totals) : null);
-        return (
-          <KpiCard
-            key={m.key} index={i} icon={METRIC_ICON[m.key]} label={m.label} note={m.note}
-            // ตัวเลขนับจากค่าเดิมไปค่าใหม่ (ตอนโหลด / เปลี่ยนตัวกรอง) · GMV ตัวเลขหมุนทีละหลัก
-            value={v} format={(n) => fmtMetric(m.kind, n)} empty={fmtMetric(m.kind, null)} roll={m.key === "gmv"}
-            change={v !== null && first ? { cur: v, prev: prevOf(first) } : null}
-            spark={trend?.map((t) => (t.lives ? m.value(t) : null))} sparkKind={isStackable(m.key) ? "bars" : "line"}
-            selected={onMetric ? metric === m.key : undefined} onSelect={onMetric ? () => onMetric(m.key) : undefined}
-            // มือถือ 2 คอลัมน์: จำนวนช่องเป็นเลขคี่ = ช่องสุดท้ายเต็มแถว (ไม่เหลือช่องว่าง)
-            className={cn(metrics.length % 2 && i === metrics.length - 1 && "max-sm:col-span-2")}
-          >
-            {v === null && m.key === "co" && cur.coBase === null ? (
-              <span className="text-muted-foreground">สูตรต่างกัน เลือก TikTok หรือ Shopee เพื่อดู</span>
-            ) : v === null || !first ? null : (
-              <span className="flex flex-col">
-                {prevOf(first) === null ? <ChangeText cur={v} prev={null} suffix={first.label} /> : <span className="text-muted-foreground">{first.label}</span>}
-                {rest.map((c) => <ChangeText key={c.label} cur={v} prev={prevOf(c)} suffix={c.label} />)}
+    <section aria-label="ตัวชี้วัด" className="@container my-3 overflow-hidden rounded-2xl border bg-card">
+      {head.length || onMetric ? (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b px-4 py-2.5 text-xs text-muted-foreground">
+          <span className="min-w-0">{head.map((h, i) => <Fragment key={i}>{i ? " · " : null}{h}</Fragment>)}</span>
+          {onMetric ? <span>เลือกตัวชี้วัดเพื่อดูกราฟด้านล่าง</span> : null}
+        </div>
+      ) : null}
+      <div className="grid grid-cols-2 gap-px bg-border @2xl:grid-cols-4 @4xl:grid-cols-6">
+        {metrics.map((m, i) => {
+          const v = m.value(cur);
+          const lead = i === 0;
+          const selected = onMetric ? metric === m.key : false;
+          const body = (
+            <>
+              <span className={cn("text-xs leading-snug text-muted-foreground", selected && "text-tint-foreground")}>
+                {m.label}
+                {m.note ? <span className="block text-[11px]">{m.note}</span> : null}
               </span>
-            )}
-          </KpiCard>
-        );
-      })}
-    </div>
-    </>
+              <span className={cn("leading-tight tabular-nums", lead ? "mt-1 text-[28px] font-bold @4xl:text-[32px]" : "mt-0.5 text-xl font-semibold")}>
+                {v === null ? <span className="text-muted-foreground">{fmtMetric(m.kind, null)}</span>
+                  : lead ? <RollingNumber value={v} format={(n) => fmtMetric(m.kind, n)} /> : fmtMetric(m.kind, v)}
+              </span>
+              {v === null && m.key === "co" && cur.coBase === null ? (
+                <span className="text-xs text-muted-foreground">สูตรต่างกัน เลือก TikTok หรือ Shopee เพื่อดู</span>
+              ) : v === null || !compare.length ? null : (
+                <span className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
+                  {compare.map((c) => {
+                    const p = c.totals.lives ? m.value(c.totals) : null;
+                    return p === null
+                      ? <span key={c.label} className="text-xs text-muted-foreground">– {compareTag(c.label)}</span>
+                      : <ChangeText key={c.label} cur={v} prev={p} suffix={compareTag(c.label)} />;
+                  })}
+                </span>
+              )}
+            </>
+          );
+          const cls = cn(
+            "flex min-w-0 flex-col items-start bg-card px-4 py-3 text-left",
+            "col-span-(--s2) @2xl:col-span-(--s4) @4xl:col-span-(--s6) @4xl:row-span-(--r6)",
+            lead && "@4xl:justify-center @4xl:px-5",
+            selected && "bg-tint",
+          );
+          return onMetric ? (
+            <button
+              key={m.key} type="button" aria-pressed={selected} onClick={() => onMetric(m.key)} style={spans(i)}
+              className={cn(cls, "cursor-pointer outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset", !selected && "hover:bg-muted/60")}
+            >
+              {body}
+            </button>
+          ) : <div key={m.key} style={spans(i)} className={cls}>{body}</div>;
+        })}
+      </div>
+    </section>
   );
 }
 
@@ -368,9 +405,8 @@ function Overview({ latest, dataMonths, version, readOnly }: { latest: string; d
   const [menu, setMenu] = useState(false);
   const pick = (v: string) => { if (v) writeLocal(OVERVIEW_KEY, v); };
   const cmp = COMPARE_MODES.find(([id]) => id === mode);
-  return (
-    <>
-      <div className="mb-1 flex w-fit max-w-full items-center gap-0.5 rounded-full border bg-card p-1">
+  const bar = (
+      <div className="flex w-fit max-w-full items-center gap-0.5 rounded-full border bg-card p-1">
         <ToggleGroup type="single" spacing={1} value={cmp ? "" : mode} onValueChange={pick} aria-label="ดูภาพรวมแบบ">
           {VIEW_MODES.map(([id, text]) => <ToggleGroupItem key={id} value={id} className={cn(MODE_PILL, "px-3 sm:px-4")}>{text}</ToggleGroupItem>)}
         </ToggleGroup>
@@ -379,7 +415,7 @@ function Overview({ latest, dataMonths, version, readOnly }: { latest: string; d
             <button
               type="button" aria-label={cmp ? `เทียบแบบ ${cmp[1]} (เปลี่ยนแบบเทียบ)` : "เทียบ: เลือกแบบเทียบ"}
               className={cn(
-                "inline-flex h-8 min-w-0 items-center gap-1 rounded-full px-3 text-[13px] font-semibold whitespace-nowrap text-muted-foreground transition-all outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:min-h-9",
+                "inline-flex h-8 min-w-0 items-center gap-1 rounded-full px-3 text-[13px] font-semibold whitespace-nowrap text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:min-h-9",
                 cmp && "bg-tint text-tint-foreground hover:bg-tint hover:text-tint-foreground",
               )}
             >
@@ -401,18 +437,23 @@ function Overview({ latest, dataMonths, version, readOnly }: { latest: string; d
           </PopoverContent>
         </Popover>
       </div>
-      {mode === "year" ? <YearOverview latest={latest} dataMonths={dataMonths} version={version} />
-        : mode === "multi" ? <MultiMonthView dataMonths={dataMonths} version={version} />
+  );
+  // รายเดือน / ทั้งปี: แถบโหมดอยู่แถวเดียวกับเดือน / ตัวกรอง (ประหยัดหนึ่งแถว ตัวเลขขึ้นมาในจอแรก) · แบบเทียบอยู่บนสุดตามเดิม
+  if (mode === "month") return <MonthOverview latest={latest} dataMonths={dataMonths} version={version} readOnly={readOnly} modes={bar} />;
+  if (mode === "year") return <YearOverview latest={latest} dataMonths={dataMonths} version={version} modes={bar} />;
+  return (
+    <>
+      <div className="mb-1">{bar}</div>
+      {mode === "multi" ? <MultiMonthView dataMonths={dataMonths} version={version} />
           : mode === "day" ? <DayCompare dataMonths={dataMonths} version={version} />
             : mode === "range" ? <RangeCompare dataMonths={dataMonths} version={version} />
               : mode === "cmp-month" ? <PairCompare kind="month" dataMonths={dataMonths} version={version} />
-                : mode === "quarter" ? <PairCompare kind="quarter" dataMonths={dataMonths} version={version} />
-                  : <MonthOverview latest={latest} dataMonths={dataMonths} version={version} readOnly={readOnly} />}
+                : <PairCompare kind="quarter" dataMonths={dataMonths} version={version} />}
     </>
   );
 }
 
-function MonthOverview({ latest, dataMonths, version, readOnly }: { latest: string; dataMonths: string[]; version: number; readOnly: boolean }) {
+function MonthOverview({ latest, dataMonths, version, readOnly, modes }: { latest: string; dataMonths: string[]; version: number; readOnly: boolean; modes?: ReactNode }) {
   const [month, setMonth] = useState(latest);
   const [metric, setMetric] = useState<MetricKey>("gmv");
   const filter = useFilter();
@@ -422,14 +463,15 @@ function MonthOverview({ latest, dataMonths, version, readOnly }: { latest: stri
   const dayTags = useDayTags(`month=${month}`, version);
   const [monthSplit, setMonthSplit] = useState<Split>("platform");
 
+  // เดือน ‹ › อยู่แถวเดียวกับตัวกรองแพลตฟอร์ม / บัญชี (เดิมแยกแถว ลูกศรอยู่สุดขอบจอ)
   const nav = (
-    <div className="my-2 flex items-center justify-between gap-3">
+    <div className="flex items-center gap-1">
       <IconButton label="เดือนก่อนหน้า" onClick={() => setMonth(monthKey(-1, month))}><ChevronLeftIcon /></IconButton>
       <MonthPicker mode="single" value={{ from: month, to: month }} onChange={(r) => setMonth(r.from)} marked={dataMonths} />
       <IconButton label="เดือนถัดไป" onClick={() => setMonth(monthKey(1, month))}><ChevronRightIcon /></IconButton>
     </div>
   );
-  if (!data) return <>{nav}{error ? <LoadError title="โหลดข้อมูลไม่สำเร็จ" message={error} onRetry={retry} /> : <LoadingBlock />}</>;
+  if (!data) return <><div className="my-2 flex flex-wrap items-center gap-2">{modes}{nav}</div>{error ? <LoadError title="โหลดข้อมูลไม่สำเร็จ" message={error} onRetry={retry} /> : <LoadingBlock />}</>;
 
   const list = filterSessions(data, filter.platform, filter.account);
   const byMonth = new Map<string, LiveSession[]>(months13.map((m) => [m, []]));
@@ -509,9 +551,8 @@ function MonthOverview({ latest, dataMonths, version, readOnly }: { latest: stri
   };
 
   return (
-    <>
-      {nav}
-      <FilterBar filter={filter} sessions={data}>
+    <div className="@container">
+      <FilterBar filter={filter} sessions={data} lead={<>{modes}{nav}</>}>
         <div className="flex flex-wrap gap-2">
           <ExportMenu size="sm" label="ส่งออก" build={async () => monthBook({
             month, monthLabel, months13, byMonth, filter: { platform: filter.platform, account: filter.account, sessions: data },
@@ -538,32 +579,30 @@ function MonthOverview({ latest, dataMonths, version, readOnly }: { latest: stri
         <StateBox title={`ไม่มีข้อมูลไลฟ์ ${monthLabel(month)}`}>ลองเปลี่ยนเดือน / แพลตฟอร์ม หรืออัปโหลดไฟล์ของเดือนนี้</StateBox>
       ) : (
         <>
-          {ongoing ? (
-            <p className="mt-2 text-xs text-muted-foreground">
-              ข้อมูลถึงวันที่ {lastDay} {shortMonth(month).split(" ")[0]} (ยังไม่จบเดือน) · MoM / YoY เทียบวันที่ 1–{lastDay} ของเดือนก่อน / ปีก่อน
-            </p>
-          ) : null}
           <KpiGrid
             cur={cur}
+            // เดือนที่ยังไม่จบ: บอกครั้งเดียวที่หัวกล่องว่าข้อมูลถึงวันไหน (MoM / YoY เทียบวันที่ 1–X ของเดือนก่อน / ปีก่อน)
+            note={ongoing ? `ข้อมูลถึงวันที่ ${lastDay} ${shortMonth(month).split(" ")[0]} (ยังไม่จบเดือน)` : undefined}
             compare={[
               { totals: prev, label: `MoM vs ${shortMonth(prevKey)}${cutText}` },
               { totals: yoy, label: `YoY vs ${shortMonth(yoyKey)} ${yoyKey.slice(2, 4)}${cutText}` },
             ]}
-            // เส้นแนวโน้มในการ์ด = ค่ารายวันของเดือนนี้ (วันที่ยังไม่มีไลฟ์ไม่มีจุด)
-            trend={monthDays(month).map((d) => totalsOf(byMonth.get(month)!.filter((s) => bkkParts(s.startedAt).d === Number(d.slice(8)))))}
             metric={metric} onMetric={setMetric}
           />
-          <PlatformShare cur={byMonth.get(month)!} prev={prevList} vs={`MoM vs ${shortMonth(prevKey)}${cutText}`} />
-          <Funnel cur={byMonth.get(month)!} prev={prevList} prevLabel={`${shortMonth(prevKey)}${cutText}`} />
+          {/* กราฟรายวันอยู่ใต้ตัวชี้วัดทันที (กดตัวชี้วัดแล้วเห็นกราฟเปลี่ยนในจอเดียวกัน) */}
           <DailySection
             month={month} sessions={byMonth.get(month)!} metric={metric} onMetric={setMetric} replay={replay} spans={owners.spans}
             tagText={(d) => dayTagText(dayTags.tags, `${month}-${String(d).padStart(2, "0")}`, filter.platform)}
             prevSessions={byMonth.get(prevKey)} prevName={shortMonth(prevKey)}
           />
+          <PlatformShare cur={byMonth.get(month)!} prev={prevList} vs={`MoM vs ${shortMonth(prevKey)}${cutText}`} />
+          <Funnel cur={byMonth.get(month)!} prev={prevList} prevLabel={`${shortMonth(prevKey)}${cutText}`} />
         </>
       )}
 
-      <section className="my-4 rounded-2xl border bg-card p-3">
+      {/* จอกว้าง: กราฟ 13 เดือน คู่กับกราฟเส้น GMV/ชม. รายวัน (ความสูงใกล้กัน) */}
+      <div className="grid grid-cols-1 @4xl:grid-cols-2 @4xl:items-start @4xl:gap-x-4">
+      <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold">{monthByAgency ? "GMV รายเดือน (13 เดือน) แยก Agency" : `${def.label} รายเดือน (13 เดือน)`}</h2>
           <div className="flex flex-wrap items-center gap-2">
@@ -630,8 +669,9 @@ function MonthOverview({ latest, dataMonths, version, readOnly }: { latest: stri
           </Table>
         </TableView>}
       </section>
-
       {cur.lives ? <LineSection month={month} sessions={byMonth.get(month)!} replay={replay} spans={owners.spans} /> : null}
+      </div>
+
       {cur.lives ? <HeatSection title={`ช่วงเวลาไหนขายดี ${monthLabel(month)}`} sessions={byMonth.get(month)!} spans={owners.spans} /> : null}
       {cur.lives ? <DayKindSection title={`วันปกติ vs วันแคมเปญ ${monthLabel(month)}`} sessions={byMonth.get(month)!} tags={dayTags.tags} ready={dayTags.ready} replay={replay} /> : null}
       {cur.lives ? <OwnerTable owners={owners} sessions={byMonth.get(month)!} /> : null}
@@ -646,7 +686,7 @@ function MonthOverview({ latest, dataMonths, version, readOnly }: { latest: stri
         <BreakdownSection a={byMonth.get(month)!} b={prevList} curName={`${shortMonth(month)}${cutText}`} prevName={`${shortMonth(prevKey)}${cutText}`} spans={owners.spans} replay={replay} />
       ) : null}
       {cur.lives ? <AccountTable cur={byMonth.get(month)!} prev={prevList} prevLabel={`${shortMonth(prevKey)}${cutText}`} /> : null}
-    </>
+    </div>
   );
 }
 
@@ -657,7 +697,7 @@ function Funnel({ cur, prev, prevLabel }: { cur: LiveSession[]; prev: LiveSessio
   const platforms = (["TikTok", "Shopee"] as const).filter((p) => cur.some((s) => s.platform === p));
   if (!platforms.length) return null;
   return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <h2 className="font-bold">ยอดมาจากไหน</h2>
       <p className="text-xs text-muted-foreground">GMV = จำนวนคนขั้นแรก × อัตราแต่ละขั้น · % เทียบ {prevLabel} · ขั้นที่ทำให้ยอดเปลี่ยนมากที่สุดมีป้าย &ldquo;สาเหตุหลัก&rdquo;</p>
       <div className="mt-3 space-y-5">
@@ -740,7 +780,7 @@ function FunnelColumn({ platform, cur, prev }: { platform: Platform; cur: Totals
  *   ช่วงที่ยังไม่จบ (มีเดือนนี้) = เทียบ YoY กับปีก่อนถึงวันเดียวกัน
  *   โหลดข้อมูลย้อนหลัง 12 เดือนก่อนช่วงด้วย (ใช้คิด YoY, MoM เดือนแรก, QoQ ไตรมาสแรก)
  */
-function YearOverview({ latest, dataMonths, version }: { latest: string; dataMonths: string[]; version: number }) {
+function YearOverview({ latest, dataMonths, version, modes }: { latest: string; dataMonths: string[]; version: number; modes?: ReactNode }) {
   const [range, setRange] = useState<MonthRange>(() => ({ from: `${latest.slice(0, 4)}-01`, to: `${latest.slice(0, 4)}-12` }));
   const [metric, setMetric] = useState<MetricKey>("gmv");
   const filter = useFilter();
@@ -753,14 +793,15 @@ function YearOverview({ latest, dataMonths, version }: { latest: string; dataMon
   const [yearSplit, setYearSplit] = useState<Split>("platform");
   const shift =(by: number) => setRange({ from: monthKey(by, range.from), to: monthKey(by, range.to) });
 
+  // ปี ‹ › อยู่แถวเดียวกับโหมด / ตัวกรอง เหมือนหน้ารายเดือน (เดิมลูกศรอยู่สุดขอบจอ)
   const nav = (
-    <div className="my-2 flex items-center justify-between gap-3">
+    <div className="flex items-center gap-1">
       <IconButton label="ช่วงก่อนหน้า (ปีก่อน)" onClick={() => shift(-12)}><ChevronLeftIcon /></IconButton>
       <MonthPicker mode="range" value={range} onChange={setRange} marked={dataMonths} />
       <IconButton label="ช่วงถัดไป (ปีหน้า)" onClick={() => shift(12)}><ChevronRightIcon /></IconButton>
     </div>
   );
-  if (!data) return <>{nav}{error ? <LoadError title="โหลดข้อมูลไม่สำเร็จ" message={error} onRetry={retry} /> : <LoadingBlock />}</>;
+  if (!data) return <><div className="my-2 flex flex-wrap items-center gap-2">{modes}{nav}</div>{error ? <LoadError title="โหลดข้อมูลไม่สำเร็จ" message={error} onRetry={retry} /> : <LoadingBlock />}</>;
 
   const now = monthKey();
   const curKeys = Array.from({ length: n }, (_, i) => monthKey(i, range.from));
@@ -841,9 +882,8 @@ function YearOverview({ latest, dataMonths, version }: { latest: string; dataMon
   };
 
   return (
-    <>
-      {nav}
-      <FilterBar filter={filter} sessions={data}>
+    <div className="@container">
+      <FilterBar filter={filter} sessions={data} lead={<>{modes}{nav}</>}>
         <div className="flex flex-wrap gap-2">
           <ExportMenu size="sm" label="ส่งออก" build={async () => yearBook({
             aName, bName, rangeText, monthLabel, curKeys, prevKeys, byMonth, curList, prevList,
@@ -863,15 +903,18 @@ function YearOverview({ latest, dataMonths, version }: { latest: string; dataMon
         <StateBox title={`ไม่มีข้อมูลไลฟ์ ${aName}`}>ลองเปลี่ยนช่วงเดือน / แพลตฟอร์ม หรืออัปโหลดไฟล์ของช่วงนี้</StateBox>
       ) : (
         <>
-          <p className="mt-2 text-xs text-muted-foreground">
-            ยอดรวม {ongoing ? `${rangeText} (ยังไม่จบช่วง)` : aName} · YoY เทียบกับ {bName} ช่วงเดียวกัน
-          </p>
-          <KpiGrid cur={cur} compare={[{ totals: prev, label: `YoY vs ${bName}` }]} trend={doneKeys.map(totalsAt)} metric={metric} onMetric={setMetric} />
+          {/* ช่วงของยอดรวมอยู่หัวกล่องตัวชี้วัด (เดิมเป็นบรรทัดแยกเหนือกล่อง) */}
+          <KpiGrid
+            cur={cur} note={`ยอดรวม ${ongoing ? `${rangeText} (ยังไม่จบช่วง)` : aName}`}
+            compare={[{ totals: prev, label: `YoY vs ${bName} ช่วงเดียวกัน` }]} metric={metric} onMetric={setMetric}
+          />
           <PlatformShare cur={curList} prev={prevList} vs={`YoY vs ${bName}`} />
         </>
       )}
 
-      <section className="my-4 rounded-2xl border bg-card p-3">
+      {/* จอกว้าง: กราฟแท่งรายเดือน + เส้นแนวโน้มคู่กัน (12 เดือนอ่านได้ในครึ่งจอ) */}
+      <div className="grid grid-cols-1 @4xl:grid-cols-2 @4xl:items-start @4xl:gap-x-4">
+      <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold">{yearByAgency ? `GMV รายเดือน ${aName} แยก Agency` : `${def.label} รายเดือน ${aName}`}</h2>
           <div className="flex flex-wrap items-center gap-2">
@@ -944,7 +987,10 @@ function YearOverview({ latest, dataMonths, version }: { latest: string; dataMon
         compare={hasPrev}
         table={false}
         agency={{ trend: yearAgency, title: `GMV/ชม. รายเดือน ${aName} แยก Agency`, titles: curKeys.map(monthLabel) }}
+        // คู่กับกราฟแท่งที่มีปุ่ม "ดูเป็นตาราง" (สูงกว่า ~24px) = เส้นสูงขึ้นเท่านั้น การ์ดจบระดับเดียวกัน
+        height={244}
       />
+      </div>
 
       {cur.lives ? <HeatSection title={`ช่วงเวลาไหนขายดี ${aName}`} sessions={curList} spans={owners.spans} /> : null}
       {cur.lives ? <DayKindSection title={`วันปกติ vs วันแคมเปญ ${aName}`} sessions={curList} tags={dayTags.tags} ready={dayTags.ready} replay={replay} /> : null}
@@ -989,7 +1035,7 @@ function YearOverview({ latest, dataMonths, version }: { latest: string; dataMon
       </section>
 
       {cur.lives ? <AccountTable cur={curList} prev={prevList} prevLabel="ปีก่อน" /> : null}
-    </>
+    </div>
   );
 }
 
@@ -1049,7 +1095,7 @@ function DailySection({ month, sessions, metric, onMetric, replay, spans, tagTex
   ) : null;
   if (byAgency) {
     return (
-      <section className="my-4 rounded-2xl border bg-card p-3">
+      <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold">GMV รายวัน แยก Agency</h2>
           <SplitTabs value="agency" onChange={setSplit} />
@@ -1071,7 +1117,7 @@ function DailySection({ month, sessions, metric, onMetric, replay, spans, tagTex
       { name: prevName!, color: PREV, values: axis.map(prevValue), dash: true },
     ];
     return (
-      <section className="my-4 rounded-2xl border bg-card p-3">
+      <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold">{def.label} รายวัน {curName} เทียบ {prevName}</h2>
           <div className="flex flex-wrap items-center gap-2">
@@ -1114,7 +1160,7 @@ function DailySection({ month, sessions, metric, onMetric, replay, spans, tagTex
   }
   const single = series.length === 1 || isStackable(metric);
   return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">{def.label} รายวัน</h2>
         <div className="flex flex-wrap items-center gap-2">
@@ -1165,11 +1211,13 @@ function DailySection({ month, sessions, metric, onMetric, replay, spans, tagTex
  *   compare = 2 เส้นเป็นช่วงที่เทียบกัน (มีคอลัมน์ % ที่เปลี่ยน) · table = false เมื่อการ์ดอื่นมีตารางของตัวเลขชุดนี้แล้ว
  *   agency = มีแท็บแยก Agency (GMV/ชม. เส้นละกลุ่ม) เมื่อช่วงนี้มีข้อมูลกลุ่ม
  */
-function TrendSection({ title, label, rowHead, categories, titles, series, metric, onMetric, replay, compare = false, table = true, agency }: {
+function TrendSection({ title, label, rowHead, categories, titles, series, metric, onMetric, replay, compare = false, table = true, agency, height }: {
   title: string; label: string; rowHead: string; categories: string[]; titles: string[];
   series: { name: string; color: string; values: (number | null)[] }[];
   metric: MetricKey; onMetric: (k: MetricKey) => void; replay: string; compare?: boolean; table?: boolean;
   agency?: { trend: AgencyTrend[] | null; title: string; titles?: string[] };
+  /** ความสูงกราฟเส้น (ไม่ใส่ = 260) · วางคู่กับกราฟแท่ง 220 = ใส่ 220 ให้การ์ดสูงเท่ากัน */
+  height?: number;
 }) {
   const [split, setSplit] = useState<Split>("platform");
   const def = metricOf(metric);
@@ -1178,7 +1226,7 @@ function TrendSection({ title, label, rowHead, categories, titles, series, metri
   const canSplit = hasAgency(agency?.trend ?? null);
   if (agency && canSplit && split === "agency") {
     return (
-      <section className="my-4 rounded-2xl border bg-card p-3">
+      <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold">{agency.title}</h2>
           <SplitTabs value="agency" onChange={setSplit} />
@@ -1188,7 +1236,7 @@ function TrendSection({ title, label, rowHead, categories, titles, series, metri
     );
   }
   return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">{title}</h2>
         <div className="flex flex-wrap items-center gap-2">
@@ -1206,6 +1254,7 @@ function TrendSection({ title, label, rowHead, categories, titles, series, metri
           format={fmt}
           formatAxis={(v) => fmtMetric(def.kind === "hours" ? "int" : def.kind, v, true)}
           compare={compare}
+          height={height}
         />
       ) : <p className="py-8 text-center text-sm text-muted-foreground">ไม่มีค่า {def.label} ในช่วงนี้</p>}
       {series.length > 1 ? <div className="mt-1"><Legend series={series} line /></div> : null}
@@ -1317,6 +1366,8 @@ function LineSection({ month, sessions, replay, spans }: { month: string; sessio
       onMetric={setMetric}
       replay={replay}
       agency={{ trend: spans ? agencyTrend(groups, spans) : null, title: "GMV/ชม. รายวัน แยก Agency" }}
+      // วางคู่กับกราฟแท่ง 13 เดือน (สูง 220) บนจอกว้าง
+      height={220}
     />
   );
 }
@@ -1360,7 +1411,7 @@ function HeatSection({ title, sessions, spans }: { title: string; sessions: Live
   const pctOf = (v: number) => Math.round(12 + 88 * Math.min(1, max ? v / max : 0));
 
   return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">{title}</h2>
         <div className="flex flex-wrap items-center gap-2">
@@ -1457,7 +1508,10 @@ function HeatSection({ title, sessions, spans }: { title: string; sessions: Live
       </div>
       <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
         <span>น้อย</span>
-        <span aria-hidden className="h-2 w-28 rounded-full" style={{ background: "linear-gradient(to right, color-mix(in srgb, var(--viz-cur) 12%, var(--card)), var(--viz-cur))" }} />
+        {/* สเกลสีเป็นขั้น (ไม่ไล่สี) อ่านง่ายกว่าว่าช่องไหนเข้มกว่า */}
+        <span aria-hidden className="flex gap-0.5">
+          {[12, 34, 56, 78, 100].map((p) => <span key={p} className="h-2.5 w-5 rounded-[3px]" style={{ background: `color-mix(in srgb, var(--viz-cur) ${p}%, var(--card))` }} />)}
+        </span>
         <span>มาก{max ? ` (${shown(max)})` : ""}</span>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
@@ -1554,7 +1608,7 @@ function DayKindSection({ title, sessions, tags, ready, replay }: { title: strin
   const days = [...new Set(sessions.map((s) => `${s.platform}|${liveDay(s)}`))].sort((a, b) => a.slice(-10).localeCompare(b.slice(-10)) || a.localeCompare(b))
     .flatMap((k) => { const t = tags.get(k); return t && t.kind !== "bau" ? [{ t, gmv: sessions.filter((s) => `${s.platform}|${liveDay(s)}` === k).reduce((a, s) => a + s.gmv, 0) }] : []; });
   return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">{title}</h2>
         <ToggleGroup type="single" spacing={1} value={metric} onValueChange={(v) => { if (v) setMetric(v as "perDay" | "perHour"); }} aria-label="ค่าที่เทียบ" className="rounded-full border bg-card p-0.5">
@@ -1891,7 +1945,7 @@ function BreakdownSection({ a, b, curName, prevName, spans, replay }: {
     );
   };
   return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">{single ? `รายกลุ่มและรายบัญชี: ${curName}` : `เทียบรายกลุ่มและรายบัญชี: ${curName} vs ${prevName}`}</h2>
         <div className="flex flex-wrap items-center gap-2">
@@ -2009,7 +2063,7 @@ function PlanSection({ title, sessions, spans, range, replay }: { title: string;
   const pctText = (v: number | null) => (v === null ? "-" : `${(v * 100).toFixed(0)}%`);
   const name = (g: PlanGroupCheck) => `${g.channelLabel} · ${g.ownerLabel}`;
   return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <h2 className="font-bold">{title}</h2>
       <p className="mb-2 text-xs text-muted-foreground">
         ชั่วโมงในแพลน (Agency TDH + แพลน Shopee) เทียบชั่วโมงที่ไลฟ์จริงในเวลานั้นจากไฟล์ Export · ไม่ได้ไลฟ์ = ไลฟ์ไม่ถึงครึ่ง slot · ไม่ครบ = ไม่ถึง 90%
@@ -2117,7 +2171,7 @@ function PlatformShare({ cur, prev, vs }: { cur: LiveSession[]; prev: LiveSessio
   if (rows.some((r) => !r.a.gmv)) return null;
   const perHour = metricOf("gmvPerHour");
   return (
-    <section className="rise my-3 rounded-2xl border bg-card p-3">
+    <section className="rise my-3 rounded-2xl border bg-card p-3 sm:p-4">
       <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3">
         <h2 className="font-bold">สัดส่วน GMV TikTok vs Shopee</h2>
         <span className="text-xs text-muted-foreground">ป้าย % = {vs}</span>
@@ -2444,22 +2498,18 @@ function MultiMonthView({ dataMonths, version, days }: { dataMonths: string[]; v
       </FilterBar>
 
       {complete.length ? (
-        <div className="my-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {([
-            ["GMV สูงสุด", best ? long(best) : "-", best ? fmtMetric("baht", valueAt(best, "gmv")) : ""],
-            ["GMV ต่ำสุด", worst ? long(worst) : "-", worst ? fmtMetric("baht", valueAt(worst, "gmv")) : ""],
-            [days ? "GMV เฉลี่ยต่อช่วง" : "GMV เฉลี่ยต่อเดือน", fmtMetric("baht", gmvSum / complete.length), `${complete.length} ${days ? "ช่วง" : "เดือน"}ที่จบแล้ว`],
-            ["แนวโน้ม", firstDone && lastDone && firstDone !== lastDone ? `${short(firstDone)} → ${short(lastDone)}` : "-", ""],
-          ] as const).map(([label, big, sub], i) => (
-            <div key={label} className="rounded-xl border bg-card px-3 py-2.5">
-              <div className="text-xs text-muted-foreground">{label}</div>
-              <div className="font-bold">{big}</div>
-              {i === 3 && firstDone && lastDone && firstDone !== lastDone
-                ? <Delta kind="baht" a={valueAt(lastDone, "gmv")} b={valueAt(firstDone, "gmv")} className="text-sm" />
-                : <div className="text-sm tabular-nums text-muted-foreground">{sub}</div>}
-            </div>
-          ))}
-        </div>
+        // สรุปทั้งช่วงในกล่องเดียวแบ่งช่อง (เดิมการ์ดแยก 4 ใบ) · ตัวเลขเป็นยอดเงิน ชื่อเดือนอยู่ใต้ตัวเลข
+        <StatStrip
+          className="my-3" lead={false}
+          cells={[
+            { label: "GMV สูงสุด", value: best ? fmtMetric("baht", valueAt(best, "gmv")) : "–", sub: best ? long(best) : undefined },
+            { label: "GMV ต่ำสุด", value: worst ? fmtMetric("baht", valueAt(worst, "gmv")) : "–", sub: worst ? long(worst) : undefined },
+            { label: days ? "GMV เฉลี่ยต่อช่วง" : "GMV เฉลี่ยต่อเดือน", value: fmtMetric("baht", gmvSum / complete.length), sub: `${complete.length} ${days ? "ช่วง" : "เดือน"}ที่จบแล้ว` },
+            firstDone && lastDone && firstDone !== lastDone
+              ? { label: "แนวโน้ม GMV", value: <Delta kind="baht" a={valueAt(lastDone, "gmv")} b={valueAt(firstDone, "gmv")} />, sub: `${short(firstDone)} → ${short(lastDone)}` }
+              : { label: "แนวโน้ม GMV", value: <span className="text-muted-foreground">–</span> },
+          ]}
+        />
       ) : null}
 
       <section className="my-4">
@@ -2491,7 +2541,7 @@ function MultiMonthView({ dataMonths, version, days }: { dataMonths: string[]; v
         <p className="mt-1 text-xs text-muted-foreground">CTR / CO เทียบเป็น pp (ผลต่างของ %) · ค่าอื่นเป็น % ที่เปลี่ยน · CO รวมสองแพลตฟอร์มไม่คำนวณ เลือก TikTok หรือ Shopee เพื่อดู</p>
       </section>
 
-      <section className="my-4 rounded-2xl border bg-card p-3">
+      <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold">{byAgency ? `GMV ${unitWord} แยก Agency` : `${def.label} รายเดือน`}</h2>
           <div className="flex flex-wrap items-center gap-2">
@@ -2587,7 +2637,7 @@ function DailyByMonth({ keys, focus, labels, byDay, short, long, metric, onMetri
   const categories = labels.map((l) => l.replace("วันที่ ", ""));
   return (
     <>
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">{def.label} รายวันของแต่ละเดือน</h2>
         <MetricSelect value={metric} onChange={onMetric} />
@@ -3207,7 +3257,7 @@ export function PeriodCompare({ report, cur: pc, prev: pp, unit, dataMonths, ver
             </div>
           )}
 
-          <section className="my-4 rounded-2xl border bg-card p-3">
+          <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-bold">{byAgency ? `GMV แยก Agency${single && steps > 1 ? ` ${timeText}` : ""}` : `${def.label} ${byTime ? timeText : "แยกตามบัญชี"}`}</h2>
               <div className="flex flex-wrap items-center gap-2">
@@ -3512,7 +3562,7 @@ function UploadView({ months, onChanged }: { months: MonthRow[]; onChanged: () =
         TikTok: LIVE Center / Seller Center &gt; ข้อมูลไลฟ์ &gt; รายการไลฟ์ &gt; Export · Shopee: Seller Centre &gt; Shopee Live &gt; ข้อมูลไลฟ์ &gt; Export
         <br />อัปไฟล์เดือนเดิมซ้ำได้ ระบบอัปเดตไลฟ์เดิม (บัญชี + เวลาเริ่มเดียวกัน) ไม่นับซ้ำ
       </Notice>
-      <div className="my-3 rounded-2xl border bg-card p-3">
+      <div className="my-3 rounded-2xl border bg-card p-3 sm:p-4">
         <Label htmlFor="live-file" className="mb-1.5">เลือกไฟล์ Excel (.xlsx) เลือกได้หลายไฟล์</Label>
         <Input key={inputKey} id="live-file" type="file" multiple disabled={busy}
           accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => pick(e.target.files)} />

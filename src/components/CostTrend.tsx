@@ -45,7 +45,7 @@ export function TrendSection({ trend, see, month, year, title, roi: showRoi = tr
   const actual = trend.flatMap((p, i) => (!p.open && !p.forecast && shownCost(i) > 0 ? [shownCost(i)] : []));
   const actualAvg = actual.length > 1 ? actual.reduce((a, v) => a + v, 0) / actual.length : null;
   return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <h2 className="font-bold">{title ?? `Cost ปี ${year}`}</h2>
       <p className="text-sm">
         รวม <b className="tabular-nums">{baht(yearCost)}</b>

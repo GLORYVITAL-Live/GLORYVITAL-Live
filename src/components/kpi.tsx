@@ -1,169 +1,98 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
-import { ChangeBadge } from "@/components/LiveCharts";
+import { type CSSProperties, type ReactNode } from "react";
 import { CountUp, RollingNumber } from "@/components/motion";
 import { cn } from "@/lib/utils";
 
 /**
- * การ์ดตัวเลข (หน้าแรก / สถิติไลฟ์ / Cost) แบบคลิปตัวอย่างที่ผู้ใช้ส่งมา 2026-11-12
- *   ไอคอนในวงกลม + ชื่อ · ป้าย ▲▼% มุมขวาบน · ตัวเลขนับขึ้น · บรรทัดบอกว่าเทียบกับอะไร · เส้นแนวโน้มเล็กด้านล่าง
- *   ทยอยขึ้นตามลำดับ (index) และลอยตอนชี้เมาส์ (globals.css .rise / .lift)
+ * ตัวเลขหลักของหน้าที่มีข้อมูล (หน้าแรก / สถิติไลฟ์ / Cost / ผลงาน Mc)
+ *   2026-12-03 เปลี่ยนจากการ์ดแยกใบ (ไอคอนวงกลม + กราฟเล็ก) เป็นแถบเดียวแบ่งช่อง ตาม design-taste-frontend
  */
 
 export type KpiChange = { cur: number | null; prev: number | null; neutral?: boolean; goodDown?: boolean };
 
-export function KpiCard({ icon: Icon, label, note, value, format, unit, empty, change, children, spark, sparkKind = "line", sparkColor, roll = false, selected, onSelect, index = 0, className }: {
-  icon?: LucideIcon;
+/** ช่องหนึ่งในแถบตัวชี้วัด (StatStrip) */
+export type StatCell = {
+  key?: string;
   label: ReactNode;
   /** ใต้ชื่อ เช่น "เฉพาะ TikTok" */
   note?: ReactNode;
-  value: number | null;
-  format: (n: number) => string;
-  unit?: string;
-  /** แสดงแทนตัวเลขเมื่อไม่มีค่า */
-  empty?: ReactNode;
-  change?: KpiChange | null;
-  /** บรรทัดใต้ตัวเลข: เทียบกับอะไร / หมายเหตุ */
-  children?: ReactNode;
-  /** ค่าตามลำดับเวลา (รายวัน / รายเดือน) ไม่มีค่า = null */
-  spark?: (number | null)[];
-  /** bars = ยอดรวมที่เป็นก้อนแยกวัน / เดือน (GMV ออเดอร์ ชั่วโมง ...) · line = ค่าเฉลี่ย / อัตรา (ผู้ใช้ขอ 2026-11-23) */
-  sparkKind?: "line" | "bars";
-  /** สีเส้น / แท่งเล็ก ไม่ใส่ = ชมพู (--viz-cur) · หน้า Cost / ROI = ส้ม (src/lib/cost-colors.ts) */
-  sparkColor?: string;
-  /** ตัวเลขหมุนทีละหลัก (ตัวเลขใหญ่: GMV / Cost / ROI) · ไม่ใส่ = นับขึ้น */
-  roll?: boolean;
-  /** กดการ์ดเพื่อเลือกตัวชี้วัดของกราฟด้านล่าง: selected = การ์ดที่เลือกอยู่ (พื้นชมพูอ่อน + ขอบชมพู) */
-  selected?: boolean;
-  onSelect?: () => void;
-  index?: number;
-  className?: string;
+  /** ตัวเลขที่จัดรูปแล้ว หรือ <StatNumber /> (นับขึ้น / หมุน) */
+  value: ReactNode;
+  /** ใต้ตัวเลข: % เปลี่ยน (ChangeText) / หมายเหตุ */
+  sub?: ReactNode;
+  /** สีของตัวเลข เช่น text-success (ไม่ใส่ = สีตัวอักษร) */
+  tone?: string;
+};
+
+/** ช่องว่างท้ายแถว: ช่องสุดท้ายยืดให้เต็มแถว (ไม่มีช่องโหว่) */
+const fill = (total: number, cols: number) => (total % cols ? cols - (total % cols) + 1 : 1);
+/** ช่องแรกกว้าง 2 ช่องถ้าทำให้ทุกแถวเต็มพอดี ไม่งั้นกว้าง 1 แล้วยืดช่องสุดท้ายแทน */
+function stripLayout(n: number, cols: number) {
+  if (cols > 2 && n > 1 && (n + 1) % cols === 0) return { lead: 2, last: 1 };
+  if (cols === 2 && n % 2 === 1) return { lead: 2, last: 1 };
+  return { lead: 1, last: fill(n, cols) };
+}
+
+/**
+ * แถบตัวชี้วัด: ทุกตัวอยู่ในกล่องเดียว แบ่งช่องด้วยเส้น 1px (แทนการ์ดแยกใบที่มีไอคอนวงกลม + กราฟเล็ก · design-taste-frontend 2026-12-03)
+ *   ช่องแรก = ตัวเลขนำ ใหญ่กว่าช่องอื่น · head = บรรทัดหัวกล่อง (ช่วงข้อมูล / เทียบกับอะไร) · aside = ข้อความชิดขวาของหัวกล่อง
+ *   คอลัมน์ตามความกว้างกล่อง: มือถือ 2 · กลาง (≥ 42rem) ไม่เกิน 4 · กว้าง (≥ 56rem) ไม่เกิน 6 — ทุกแถวเต็ม ไม่มีช่องโหว่
+ */
+export function StatStrip({ cells, head, aside, lead = true, className }: {
+  cells: StatCell[]; head?: ReactNode; aside?: ReactNode; lead?: boolean; className?: string;
 }) {
-  const Num = roll ? RollingNumber : CountUp;
+  const n = cells.length;
+  const c2 = n <= 4 ? n : n === 6 ? 3 : n % 4 === 0 ? 4 : 3;
+  const c4 = n <= 6 ? n : n % 4 === 0 ? 4 : 6;
+  const l0 = stripLayout(n, 2), l2 = stripLayout(n, c2), l4 = stripLayout(n, c4);
+  const span = (i: number) => {
+    const last = i === n - 1 && i > 0;
+    const pick = (l: { lead: number; last: number }) => (i === 0 ? l.lead : last ? l.last : 1);
+    return { "--s0": pick(l0), "--s2": pick(l2), "--s4": pick(l4) } as CSSProperties;
+  };
   return (
-    <div
-      className={cn(
-        "@container rise lift flex min-w-0 flex-col rounded-2xl border bg-card p-3",
-        onSelect && "press cursor-pointer text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-        selected && "border-primary bg-tint ring-1 ring-primary",
-        className,
-      )}
-      style={{ animationDelay: `${Math.min(index, 9) * 40}ms` }}
-      {...(onSelect ? {
-        role: "button", tabIndex: 0, "aria-pressed": !!selected, onClick: onSelect,
-        onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(); } },
-      } : {})}
+    <section
+      aria-label="ตัวชี้วัด"
+      className={cn("@container overflow-hidden rounded-2xl border bg-card", className)}
+      style={{ "--c2": `repeat(${c2}, minmax(0, 1fr))`, "--c4": `repeat(${c4}, minmax(0, 1fr))` } as CSSProperties}
     >
-      {/* แถวบน: ไอคอน (ซ้าย) + ป้าย % (ขวา) · ชื่ออยู่บรรทัดถัดไปเต็มความกว้าง — การ์ดแคบแค่ไหนชื่อกับป้ายก็ไม่ทับกัน (เดิมอยู่แถวเดียวกันแล้วทับ) */}
-      <div className="flex items-start justify-between gap-2">
-        {Icon ? (
-          <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full bg-secondary text-primary [&_svg]:size-4">
-            <Icon />
-          </span>
-        ) : <span />}
-        {change ? <ChangeBadge {...change} /> : null}
+      {head || aside ? (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b px-4 py-2.5 text-xs text-muted-foreground">
+          <span className="min-w-0">{head}</span>
+          {aside ? <span>{aside}</span> : null}
+        </div>
+      ) : null}
+      <div className="grid grid-cols-2 gap-px bg-border @2xl:grid-cols-(--c2) @4xl:grid-cols-(--c4)">
+        {cells.map((c, i) => {
+          const big = lead && i === 0;
+          return (
+            <div
+              key={c.key ?? i} style={span(i)}
+              className="flex min-w-0 flex-col items-start bg-card px-4 py-3 col-span-(--s0) @2xl:col-span-(--s2) @4xl:col-span-(--s4)"
+            >
+              <span className="text-xs leading-snug text-muted-foreground">
+                {c.label}
+                {c.note ? <span className="block text-[11px]">{c.note}</span> : null}
+              </span>
+              <span className={cn("leading-tight tabular-nums", big ? "mt-1 text-[26px] font-bold @4xl:text-[28px]" : "mt-0.5 text-xl font-semibold", c.tone)}>
+                {c.value}
+              </span>
+              {c.sub ? <span className="mt-0.5 text-xs leading-snug text-muted-foreground">{c.sub}</span> : null}
+            </div>
+          );
+        })}
       </div>
-      <span className="mt-2 block text-xs leading-tight text-muted-foreground">
-        {label}
-        {note ? <span className="block text-[11px] opacity-80">{note}</span> : null}
-      </span>
-      {/* การ์ดแคบ (ต่ำกว่า 11rem) ตัวเลขเล็กลงหนึ่งขั้น ยอดเงิน 7 หลักไม่ล้นการ์ด */}
-      <div className="mt-0.5 text-lg leading-tight font-bold @[11rem]:text-xl">
-        {value === null ? <span className="text-muted-foreground">{empty ?? "–"}</span> : <Num value={value} format={format} />}
-        {unit && value !== null ? <span className="ml-1 text-xs font-normal text-muted-foreground">{unit}</span> : null}
-      </div>
-      {children ? <div className="mt-0.5 text-xs leading-snug">{children}</div> : null}
-      {spark ? (sparkKind === "bars" ? <MiniBars values={spark} color={sparkColor} className="mt-auto pt-2" /> : <Sparkline values={spark} color={sparkColor} className="mt-auto pt-2" />) : null}
-    </div>
+    </section>
   );
 }
 
-/**
- * แท่งเล็กในการ์ด (ยอดรายวัน / รายเดือน) — ช่องที่ไม่มีค่า = ว่าง · แท่งล่าสุดสีเต็ม แท่งก่อนหน้าสีจาง
- *   ไม่มีแกน (ตัวเลขจริงอยู่ในการ์ด / กราฟด้านล่าง) · แท่งโตขึ้นทยอยจากซ้าย
- */
-export function MiniBars({ values, color = "var(--viz-cur)", height = 30, className }: {
-  values: (number | null)[]; color?: string; height?: number; className?: string;
+/** ตัวเลขในแถบตัวชี้วัด: นับขึ้น (CountUp) หรือหมุนทีละหลัก (roll) · ไม่มีค่า = ขีดเทา */
+export function StatNumber({ value, format, roll = false, unit, empty = "–" }: {
+  value: number | null; format: (n: number) => string; roll?: boolean; unit?: string; empty?: ReactNode;
 }) {
-  const [ref, width] = useWidth();
-  const nums = values.map((v) => (v === null || !Number.isFinite(v) ? null : v));
-  const shown = nums.filter((v): v is number => v !== null && v > 0);
-  if (shown.length < 2) return <div ref={ref} aria-hidden />;
-  const max = Math.max(...shown);
-  const n = nums.length;
-  const gap = n > 20 ? 1 : 2;
-  const bw = Math.max(1, (width - gap * (n - 1)) / n);
-  const last = nums.reduce<number>((a, v, i) => (v !== null && v > 0 ? i : a), -1);
-  return (
-    <div ref={ref} className={cn("w-full", className)} aria-hidden>
-      {width > 0 ? (
-        <svg width={width} height={height} className="block">
-          {nums.map((v, i) => {
-            if (v === null || v <= 0) return null;
-            const h = Math.max(2, (v / max) * (height - 2));
-            return (
-              <rect
-                key={i} x={i * (bw + gap)} y={height - h} width={bw} height={h} rx={Math.min(1.5, bw / 2)} fill={color} opacity={i === last ? 1 : 0.38}
-                className="bar-grow" style={{ animationDelay: `${Math.min(i * 10, 300)}ms` }}
-              />
-            );
-          })}
-        </svg>
-      ) : <div style={{ height }} />}
-    </div>
-  );
+  if (value === null) return <span className="text-muted-foreground">{empty}</span>;
+  const Num = roll ? RollingNumber : CountUp;
+  return <><Num value={value} format={format} />{unit ? <span className="ml-1 text-xs font-normal text-muted-foreground">{unit}</span> : null}</>;
 }
 
-/** ความกว้างจริงของกล่อง (วาดเส้นเป็นพิกเซลจริง เส้นจึงหนาเท่ากันทุกทิศ) */
-function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setWidth(Math.floor(e.contentRect.width)));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, width] as const;
-}
-
-/**
- * เส้นแนวโน้มเล็กในการ์ด (ไม่มีแกน — ตัวเลขจริงอยู่ในการ์ด / กราฟด้านล่างของหน้า)
- *   ช่องที่ไม่มีค่าลากข้าม · ค่าน้อยกว่า 2 จุด = ไม่วาด · เส้นวาดจากซ้ายไปขวา + พื้นไล่สีจางเข้า
- */
-export function Sparkline({ values, color = "var(--viz-cur)", height = 30, className }: {
-  values: (number | null)[]; color?: string; height?: number; className?: string;
-}) {
-  const [ref, width] = useWidth();
-  const gid = `spark${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
-  const pts = values.flatMap((v, i) => (v === null || !Number.isFinite(v) ? [] : [[i, v] as const]));
-  // กล่องอยู่เสมอ (วัดความกว้างได้ตั้งแต่แรก) แค่ไม่วาดเมื่อจุดไม่พอ
-  if (pts.length < 2) return <div ref={ref} aria-hidden />;
-  const nums = pts.map((p) => p[1]);
-  const max = Math.max(...nums), min = Math.min(0, ...nums);
-  const n = values.length;
-  const x = (i: number) => 1 + (n > 1 ? (i / (n - 1)) * (width - 2) : (width - 2) / 2);
-  const y = (v: number) => 2 + (height - 4) * (1 - (v - min) / (max - min || 1));
-  const line = pts.map(([i, v], k) => `${k ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
-  const [last] = pts.slice(-1);
-  return (
-    <div ref={ref} className={cn("w-full", className)} aria-hidden>
-      {width > 0 ? (
-        <svg width={width} height={height} className="block overflow-visible">
-          <defs>
-            <linearGradient id={gid} x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0" stopColor={color} stopOpacity={0.22} />
-              <stop offset="1" stopColor={color} stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          <path d={`${line}L${x(last[0]).toFixed(1)},${height}L${x(pts[0][0]).toFixed(1)},${height}Z`} fill={`url(#${gid})`} className="fade-in" />
-          <path d={line} pathLength={1} fill="none" stroke={color} strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" className="line-draw" />
-          <circle cx={x(last[0])} cy={y(last[1])} r={2.5} fill={color} className="dot-pop" />
-        </svg>
-      ) : <div style={{ height }} />}
-    </div>
-  );
-}

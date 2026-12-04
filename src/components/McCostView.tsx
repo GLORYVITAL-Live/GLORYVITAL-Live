@@ -6,7 +6,7 @@ import { useLocal, writeLocal } from "@/lib/hooks";
 import { MC_COST_APPS, MC_COST_DIMS, mcCostRows as groupBy, type CostReport, type McCostApp, type McCostDim as Dim } from "@/lib/mc-cost-calc";
 import { cn } from "@/lib/utils";
 import { ChangeText } from "@/components/LiveCharts";
-import { CountUp } from "@/components/motion";
+import { StatNumber, StatStrip } from "@/components/kpi";
 import { OnlyPlatform } from "@/components/only-platform";
 import { LoadError, LoadingBlock, StateBox, api } from "@/components/shared";
 import { SortHead, sortRows, STICKY_CELL, STICKY_HEAD, type SortState } from "@/components/SortHead";
@@ -72,15 +72,15 @@ export function McCostView({ month }: { month: string }) {
     return x[k as "hours" | "cost" | "gmv"];
   });
   const kpis = [
-    { label: "ค่าจ้าง Mc (คิวที่มียอด)", value: total.cost, format: baht, delta: <ChangeText cur={total.cost} prev={part.prev.cost} suffix={`vs ${prevLabel}`} neutral /> },
-    { label: "GMV ของคิวเหล่านี้", value: total.gmv, format: baht, delta: <ChangeText cur={total.gmv} prev={part.prev.gmv} suffix={`vs ${prevLabel}`} /> },
+    { label: "ค่าจ้าง Mc (คิวที่มียอด)", value: total.cost, format: baht, delta: <ChangeText cur={total.cost} prev={part.prev.cost} neutral /> },
+    { label: "GMV ของคิวเหล่านี้", value: total.gmv, format: baht, delta: <ChangeText cur={total.gmv} prev={part.prev.gmv} /> },
     {
       label: "ค่าจ้างต่อยอดขาย", value: avg, format: (n: number) => pctText(n),
-      delta: <ChangeText cur={avg} prev={ratio(part.prev.cost, part.prev.gmv)} suffix={`vs ${prevLabel}`} goodDown />,
+      delta: <ChangeText cur={avg} prev={ratio(part.prev.cost, part.prev.gmv)} goodDown />,
     },
     {
       label: "จ่ายค่าจ้าง ฿1 ได้ยอด", value: ratio(total.gmv, total.cost), format: (n: number) => perBaht(n),
-      delta: <ChangeText cur={ratio(total.gmv, total.cost)} prev={ratio(part.prev.gmv, part.prev.cost)} suffix={`vs ${prevLabel}`} />,
+      delta: <ChangeText cur={ratio(total.gmv, total.cost)} prev={ratio(part.prev.gmv, part.prev.cost)} />,
     },
   ];
 
@@ -112,18 +112,15 @@ export function McCostView({ month }: { month: string }) {
         <StateBox title={`ยังไม่มีคิว ${app} ที่มีทั้งค่าจ้างและยอดขายในเดือนนี้`}>ลองเลือกเดือนอื่น หรืออัปโหลดไฟล์ Export ของเดือนนี้ที่หน้าอัปโหลด</StateBox>
       ) : (
         <>
-          <dl className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-4">
-            {kpis.map((k) => (
-              <div key={k.label} className="min-w-0 bg-card px-3 py-2.5">
-                <dt className="truncate text-xs text-muted-foreground">{k.label}</dt>
-                <dd className="text-lg font-bold">{k.value === null ? "-" : <CountUp value={k.value} format={k.format} />}</dd>
-                <dd className="mt-0.5 text-xs">{k.delta}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className="mt-1 text-xs text-muted-foreground">{total.slots.toLocaleString("th-TH")} คิว · {num(Math.round(total.hours * 100) / 100)} ชม.</p>
+          {/* เทียบกับอะไรบอกครั้งเดียวที่หัวกล่อง (เดิมเขียน "vs ..." ซ้ำทุกช่อง) */}
+          <StatStrip
+            className="mt-3" lead={false}
+            head={`% เทียบ ${prevLabel}`}
+            aside={`${total.slots.toLocaleString("th-TH")} คิว · ${num(Math.round(total.hours * 100) / 100)} ชม.`}
+            cells={kpis.map((k) => ({ key: k.label, label: k.label, value: <StatNumber value={k.value} format={k.format} empty="-" />, sub: k.delta }))}
+          />
 
-          <section className="my-4 rounded-2xl border bg-card p-3">
+          <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-bold">แยกตาม{DIMS.find(([k]) => k === dim)![1]}</h2>
               <ToggleGroup

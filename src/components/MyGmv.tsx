@@ -6,7 +6,8 @@ import {
   SOURCE_NOTE, SPLIT_NOTE, STATUS_TEXT, baht, dayText, hrs, inMonth, monShort, monText, monthSeries, prevNote, quarterSeries, rateOf, shiftMonth, slotGmv, slotRate, slotTime, summary, topSlots, yearSeries,
   type MyGmvAgg, type MyGmvData, type MyGmvPeriod, type MyGmvSlot,
 } from "@/lib/my-gmv";
-import { BarChart, ChangeBadge, Legend, TableView } from "@/components/LiveCharts";
+import { BarChart, ChangeText, Legend, TableView } from "@/components/LiveCharts";
+import { StatStrip } from "@/components/kpi";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
 import { AppDialog, DialogBody, MonthNav, api } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
@@ -151,15 +152,19 @@ function Report({ data, month }: { data: MyGmvData; month: string }) {
         <ExportMenu label="ไฟล์ตัวเลข" size="sm" build={async () => (await import("@/lib/my-gmv-slides")).myGmvBook(data, month)} />
       </div>
 
-      <div className="grid grid-cols-2 gap-2">
-        <Kpi label="GMV" value={baht(sum.cur.gmv)} cur={sum.cur.gmv} prev={base.gmv || null} sub={note} big />
-        <Kpi label="GMV ต่อชั่วโมง" value={baht(rateOf(sum.cur))} cur={rateOf(sum.cur)} prev={rateOf(base)} sub={note} big />
-        <Kpi label="ชั่วโมงที่มียอด" value={hrs(sum.cur.hours)} cur={sum.cur.hours} prev={base.hours || null} sub={`ทั้งเดือน ${hrs(sum.planned.hours)}`} />
-        <Kpi
-          label="คิวที่นับยอด" value={`${sum.cur.slots} คิว`} cur={sum.cur.slots} prev={base.slots || null}
-          sub={sum.upcoming.slots ? `รอไลฟ์อีก ${sum.upcoming.slots} คิว` : "ไลฟ์ครบทุกคิวแล้ว"}
-        />
-      </div>
+      {/* ตัวเลขหลักในกล่องเดียว (เดิมการ์ดแยก 4 ใบ) · เทียบกับอะไรอยู่หัวกล่องครั้งเดียว · GMV = ตัวเลขนำ */}
+      <StatStrip
+        head={note}
+        cells={[
+          { label: "GMV", value: baht(sum.cur.gmv), sub: <ChangeText cur={sum.cur.gmv} prev={base.gmv || null} /> },
+          { label: "GMV ต่อชั่วโมง", value: baht(rateOf(sum.cur)), sub: <ChangeText cur={rateOf(sum.cur)} prev={rateOf(base)} /> },
+          { label: "ชั่วโมงที่มียอด", value: hrs(sum.cur.hours), sub: <><ChangeText cur={sum.cur.hours} prev={base.hours || null} /><span className="block">ทั้งเดือน {hrs(sum.planned.hours)}</span></> },
+          {
+            label: "คิวที่นับยอด", value: `${sum.cur.slots} คิว`,
+            sub: <><ChangeText cur={sum.cur.slots} prev={base.slots || null} /><span className="block">{sum.upcoming.slots ? `รอไลฟ์อีก ${sum.upcoming.slots} คิว` : "ไลฟ์ครบทุกคิวแล้ว"}</span></>,
+          },
+        ]}
+      />
 
       {sum.missing.length || sum.cur.estimated > 0 ? (
         <div className="space-y-1 rounded-xl border bg-secondary/60 px-3 py-2 text-xs text-muted-foreground">
@@ -251,21 +256,6 @@ function Report({ data, month }: { data: MyGmvData; month: string }) {
       <Section title={`ทุกคิวของ${monText(month)}`} note={SOURCE_NOTE}>
         {list.length ? <SlotList list={list} /> : <p className="py-3 text-center text-sm text-muted-foreground">เดือนนี้ยังไม่มีคิว</p>}
       </Section>
-    </div>
-  );
-}
-
-function Kpi({ label, value, cur, prev, sub, big = false }: {
-  label: string; value: string; cur: number | null; prev: number | null; sub: string; big?: boolean;
-}) {
-  return (
-    <div className="min-w-0 rounded-xl border bg-card px-3 py-2.5">
-      <div className="flex items-start justify-between gap-1.5">
-        <span className="truncate text-xs text-muted-foreground">{label}</span>
-        <ChangeBadge cur={cur} prev={prev} />
-      </div>
-      <div className={cn("truncate font-bold tabular-nums", big ? "text-xl text-primary" : "text-lg")}>{value}</div>
-      <div className="truncate text-[11px] text-muted-foreground">{sub}</div>
     </div>
   );
 }

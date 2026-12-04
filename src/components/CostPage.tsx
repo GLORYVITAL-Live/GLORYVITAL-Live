@@ -1,9 +1,7 @@
 "use client";
 
-import { Fragment, useContext, useEffect, useId, useState } from "react";
-import {
-  Building2Icon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, HeadsetIcon, MicIcon, PercentIcon, TrendingUpIcon, WalletIcon, type LucideIcon,
-} from "lucide-react";
+import { Fragment, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { ChevronDownIcon } from "lucide-react";
 import { changeOf } from "@/lib/live-stats";
 import { hasBudget, parseRate } from "@/lib/agency-budget";
 import { costBook, costMoM, costRatio, costTotals, roiOf, rowCost, rowSource, type CostApp, type CostPoint, type CostReport, type CostRow } from "@/lib/cost-calc";
@@ -26,8 +24,9 @@ import { OnlyPlatform } from "@/components/only-platform";
 import { CommitHoursView, loadCommit } from "@/components/CommitHoursView";
 import { ShopeeCostYear } from "@/components/ShopeeCostYear";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { KpiCard, type KpiChange } from "@/components/kpi";
-import { IconButton, LoadError, LoadingBlock, Notice, StateBox, api, useToast } from "@/components/shared";
+import { StatNumber, StatStrip, type KpiChange } from "@/components/kpi";
+import { LoadError, LoadingBlock, Notice, StateBox, api, useToast } from "@/components/shared";
+import { PeriodBar } from "@/components/period-bar";
 import { STICKY_CELL, STICKY_HEAD } from "@/components/SortHead";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -92,27 +91,25 @@ export function CostPage() {
   const views = [
     ["month", "รายเดือน", "รายเดือน"], ["year", "รายปี", "รายปี"], ...(canShopee ? [["shopee", "Shopee รายปี", "Shopee ปี"]] : []), ["commit", "Commit ชั่วโมง", "Commit"],
   ] as const;
-  return (
-    <>
-      {views.length > 1 ? (
-        <ToggleGroup
-          type="single" spacing={1} value={view} aria-label="มุมมองหน้า Cost"
-          onValueChange={(v) => { if (v) writeLocal(VIEW_KEY, v); }}
-          className="mt-1 w-fit max-w-full rounded-full border bg-card p-1"
-        >
-          {views.map(([id, text, short]) => (
-            <ToggleGroupItem key={id} value={id} className="rounded-full! px-3 text-[13px] font-semibold text-muted-foreground data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!">
-              <span className="sm:hidden">{short}</span><span className="max-sm:hidden">{text}</span>
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      ) : null}
-      {view === "commit" ? <CommitHoursView /> : view === "shopee" ? <ShopeeCostYear /> : view === "year" ? <CostYear /> : <CostMonth />}
-    </>
-  );
+  // ปุ่มมุมมองอยู่แถวเดียวกับเดือน / ปี และปุ่มส่งออกของแต่ละมุมมอง (เดิมแยกแถว ลูกศรเดือนอยู่สุดขอบจอ)
+  const modes = views.length > 1 ? (
+    <ToggleGroup
+      type="single" spacing={1} value={view} aria-label="มุมมองหน้า Cost"
+      onValueChange={(v) => { if (v) writeLocal(VIEW_KEY, v); }}
+      className="w-fit max-w-full rounded-full border bg-card p-1"
+    >
+      {views.map(([id, text, short]) => (
+        <ToggleGroupItem key={id} value={id} className="rounded-full! px-3 text-[13px] font-semibold text-muted-foreground data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!">
+          <span className="sm:hidden">{short}</span><span className="max-sm:hidden">{text}</span>
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  ) : null;
+  return view === "commit" ? <CommitHoursView modes={modes} /> : view === "shopee" ? <ShopeeCostYear modes={modes} />
+    : view === "year" ? <CostYear modes={modes} /> : <CostMonth modes={modes} />;
 }
 
-function CostMonth() {
+function CostMonth({ modes }: { modes?: ReactNode }) {
   const [month, setMonth] = useState(() => monthKey());
   const [state, setState] = useState<{ month: string; report?: CostReport; error?: string }>({ month: "" });
   const [trend, setTrend] = useState<CostPoint[] | null>(null);
@@ -140,58 +137,51 @@ function CostMonth() {
     return () => { alive = false; };
   }, [year, attempt]);
 
-  const nav = (
-    <div className="my-2 flex items-center justify-between gap-3">
-      <IconButton label="เดือนก่อนหน้า" onClick={() => setMonth(monthKey(-1, month))}><ChevronLeftIcon /></IconButton>
-      <MonthPicker mode="single" value={{ from: month, to: month }} onChange={(x) => setMonth(x.from)} />
-      <IconButton label="เดือนถัดไป" onClick={() => setMonth(monthKey(1, month))}><ChevronRightIcon /></IconButton>
-    </div>
+  const bar = (actions?: ReactNode) => (
+    <PeriodBar
+      modes={modes} actions={actions}
+      picker={<MonthPicker mode="single" value={{ from: month, to: month }} onChange={(x) => setMonth(x.from)} />}
+      prev={{ label: "เดือนก่อนหน้า", onClick: () => setMonth(monthKey(-1, month)) }}
+      next={{ label: "เดือนถัดไป", onClick: () => setMonth(monthKey(1, month)) }}
+    />
   );
   const report = state.month === month ? state.report : undefined;
   if (!report) {
-    return <>{nav}{state.month === month && state.error ? <LoadError title="โหลดหน้า Cost ไม่สำเร็จ" message={state.error} onRetry={() => setAttempt((n) => n + 1)} /> : <LoadingBlock />}</>;
+    return <>{bar()}{state.month === month && state.error ? <LoadError title="โหลดหน้า Cost ไม่สำเร็จ" message={state.error} onRetry={() => setAttempt((n) => n + 1)} /> : <LoadingBlock />}</>;
   }
 
   const { see, totals, prev } = report;
   const open = report.upTo !== null;
   const prevName = shortMonth(report.prevMonth);
   const vs = `vs ${prevName}`;
-  // เส้นแนวโน้มในการ์ด = ยอดรายเดือนของปีนี้ถึงเดือนที่เลือก (โหลดยอดทั้งปีไม่ได้ = ไม่มีเส้น)
-  const upToMonth = (trend ?? []).filter((p) => p.month <= report.month);
-  const sparkOf = (f: (t: CostPoint) => number | null) => (upToMonth.length > 1 ? upToMonth.map(f) : undefined);
-  // bars = ยอดเงินรายเดือน (แท่งเล็ก) · line = อัตรา (ROI / Cost ต่อ GMV) · roll = ตัวเลขหมุนทีละหลัก (Cost รวม / ROI)
-  type Kpi = {
-    label: string; icon: LucideIcon; value: number | null; format: (n: number) => string; change: KpiChange; note: string; spark?: (number | null)[];
-    kind: "line" | "bars"; roll?: boolean;
-  };
+  // ตัวเลขหลักในแถบเดียว (เดิมการ์ดแยกใบ + ไอคอน + กราฟเล็ก) · Cost รวม = ตัวเลขนำ · roll = ตัวเลขหมุนทีละหลัก (Cost รวม / ROI)
+  type Kpi = { label: string; value: number | null; format: (n: number) => string; change: KpiChange; note: string; roll?: boolean };
   const kpis: Kpi[] = [
     {
-      label: "Cost รวม", icon: WalletIcon, value: totals.cost, format: baht, change: { cur: totals.cost, prev: prev.cost, neutral: true },
+      label: "Cost รวม", value: totals.cost, format: baht, change: { cur: totals.cost, prev: prev.cost, neutral: true },
       note: [open && totals.full !== totals.cost ? `ทั้งเดือนตามแผน ${baht(totals.full)}` : "", totals.forecast ? `ประมาณการ ${baht(totals.forecast)}` : ""].filter(Boolean).join(" · "),
-      spark: sparkOf((t) => t.cost), kind: "bars", roll: true,
+      roll: true,
     },
     ...(see.gmv ? [{
-      label: "Cost ต่อ GMV", icon: PercentIcon, value: costRatio(totals.cost, totals.gmv), format: pct,
+      label: "Cost ต่อ GMV", value: costRatio(totals.cost, totals.gmv), format: pct,
       change: { cur: costRatio(totals.cost, totals.gmv), prev: costRatio(prev.cost, prev.gmv), goodDown: true },
       // ดู GMV ได้เฉพาะช่องทางเดียว: ไม่มียอดรวม (Cost รวมทุกช่องทาง) ดูรายแถวของช่องทางนั้นแทน
       note: see.gmvApp ? `ดูได้เฉพาะ GMV ${see.gmvApp} · ดู Cost/GMV รายแถวในตาราง`
         : totals.gmv === null ? "ยังไม่มีไฟล์ Export ของเดือนนี้" : `GMV ${baht(totals.gmv)}`,
-      spark: sparkOf((t) => costRatio(t.cost, t.gmv)), kind: "line" as const,
     }, {
-      label: "ROI (GMV ÷ Cost)", icon: TrendingUpIcon, value: roiOf(totals.gmv, totals.cost), format: roiText,
+      label: "ROI (GMV ÷ Cost)", value: roiOf(totals.gmv, totals.cost), format: roiText,
       change: { cur: roiOf(totals.gmv, totals.cost), prev: roiOf(prev.gmv, prev.cost) },
       note: roiOf(totals.gmv, totals.cost) === null ? "" : `จ่าย ฿1 ได้ยอดขาย ${baht(roiOf(totals.gmv, totals.cost))}`,
-      spark: sparkOf((t) => roiOf(t.gmv, t.cost)), kind: "line" as const, roll: true,
+      roll: true,
     }] : []),
-    ...(see.mc ? [{ label: "ค่าจ้าง Mc", icon: MicIcon, value: totals.mc, format: baht, change: { cur: totals.mc, prev: prev.mc, neutral: true }, note: "", spark: sparkOf((t) => t.mc), kind: "bars" as const }] : []),
+    ...(see.mc ? [{ label: "ค่าจ้าง Mc", value: totals.mc, format: baht, change: { cur: totals.mc, prev: prev.mc, neutral: true }, note: "" }] : []),
     ...(see.admin ? [{
-      label: "Admin + ค่ารถ", icon: HeadsetIcon, value: totals.admin + totals.travel, format: baht,
+      label: "Admin + ค่ารถ", value: totals.admin + totals.travel, format: baht,
       change: { cur: totals.admin + totals.travel, prev: prev.admin + prev.travel, neutral: true },
-      note: totals.travel ? `ค่ารถ ${baht(totals.travel)}` : "", spark: sparkOf((t) => t.admin + t.travel), kind: "bars" as const,
+      note: totals.travel ? `ค่ารถ ${baht(totals.travel)}` : "",
     }] : []),
     ...(see.agency ? [{
-      label: "งบ Agency", icon: Building2Icon, value: totals.agency, format: baht, change: { cur: totals.agency, prev: prev.agency, neutral: true }, note: "",
-      spark: sparkOf((t) => t.agency), kind: "bars" as const,
+      label: "งบ Agency", value: totals.agency, format: baht, change: { cur: totals.agency, prev: prev.agency, neutral: true }, note: "",
     }] : []),
   ];
 
@@ -203,24 +193,15 @@ function CostMonth() {
 
   return (
     <div className="pb-10">
-      {nav}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
-          {report.upTo !== null
-            ? <>นับถึง {cutText(report.upTo)}{see.gmv && totals.gmv !== null ? " (ไลฟ์ล่าสุดในไฟล์ Export ให้เทียบ GMV ได้ตรงกัน)" : ""} · {prevName} นับถึงเวลาเดียวกัน</>
-            : <>ทั้งเดือน {monthLabel(report.month)} · เทียบ {monthLabel(report.prevMonth)}</>}
-          {totals.agency && !prev.agency ? <span className="block font-semibold text-warning-foreground">{prevName} ยังไม่มีงบ Agency ในยอด Cost ที่เทียบกันจึงดูเพิ่มขึ้นมากกว่าจริง</span> : null}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <ExportMenu size="sm" label="ส่งออก" build={async () => costBook(report, trend, await loadMcCost(see.mc && see.gmv ? month : null))} />
-          <SlidesMenu label="สไลด์" title={`GLORY Cost ROI ${monthLabel(report.month)}`} build={async (target) => buildCostDeck({
-            report, trend, mc: await loadMcCost(see.mc && see.gmv ? month : null), commit: await loadCommit(report.month.slice(0, 4)),
-            monthName: monthLabel(report.month), prevName, shortMonth, monthLabel,
-            cutText: report.upTo !== null ? `นับถึง ${cutText(report.upTo)} · ${prevName} นับถึงเวลาเดียวกัน` : `ทั้งเดือน ${monthLabel(report.month)} · เทียบ ${monthLabel(report.prevMonth)}`,
-            exportedAt: bkkStamp(new Date().toISOString()),
-          }, target)} />
-        </div>
-      </div>
+      {bar(<>
+        <ExportMenu size="sm" label="ส่งออก" build={async () => costBook(report, trend, await loadMcCost(see.mc && see.gmv ? month : null))} />
+        <SlidesMenu label="สไลด์" title={`GLORY Cost ROI ${monthLabel(report.month)}`} build={async (target) => buildCostDeck({
+          report, trend, mc: await loadMcCost(see.mc && see.gmv ? month : null), commit: await loadCommit(report.month.slice(0, 4)),
+          monthName: monthLabel(report.month), prevName, shortMonth, monthLabel,
+          cutText: report.upTo !== null ? `นับถึง ${cutText(report.upTo)} · ${prevName} นับถึงเวลาเดียวกัน` : `ทั้งเดือน ${monthLabel(report.month)} · เทียบ ${monthLabel(report.prevMonth)}`,
+          exportedAt: bkkStamp(new Date().toISOString()),
+        }, target)} />
+      </>)}
 
       {report.sheet.error ? (
         <Notice variant="warning" icon className="mt-2" title="ยังใช้ยอดจากชีตค่าใช้จ่ายไม่ได้ ตอนนี้แสดงเฉพาะตัวเลขที่ระบบคำนวณ">{report.sheet.error}</Notice>
@@ -231,26 +212,27 @@ function CostMonth() {
         </Notice>
       ) : null}
 
-      {/* หน้านี้กว้างไม่เกิน ~700px: ไม่เกิน 3 การ์ดต่อแถว (6 การ์ดแถวเดียวแคบจนตัวหนังสือทับกัน) · มือถือ 2 คอลัมน์ */}
-      <div className={cn("mt-3 grid grid-cols-2 gap-2", kpis.length === 4 ? "sm:grid-cols-4" : kpis.length > 2 ? "sm:grid-cols-3" : "")}>
-        {kpis.map((k, i) => (
-          // ช่องว่างท้ายแถว: มือถือจำนวนคี่ = Cost รวมเต็มแถว · จอกว้าง 5 การ์ด = Cost รวมกว้าง 2 ช่อง (3 + 2 → 2 แถวเต็ม)
-          <KpiCard
-            key={k.label} index={i} icon={k.icon} label={k.label} value={k.value} format={k.format} empty="-" change={k.change} spark={k.spark}
-            sparkKind={k.kind} sparkColor={COST_VAR.orange} roll={k.roll}
-            className={cn(i === 0 && kpis.length % 2 === 1 && "max-sm:col-span-2", i === 0 && kpis.length === 5 && "sm:col-span-2")}
-          >
-            {/* ป้าย % มุมขวาบน · บรรทัดนี้บอกว่าเทียบกับอะไร (ไม่มีฐานเทียบ = ข้อความแจ้ง) */}
-            {changeOf(k.change.cur, k.change.prev) === null
-              ? <ChangeText cur={k.change.cur} prev={k.change.prev} suffix={vs} />
-              : <span className="block text-muted-foreground">{vs}</span>}
-            {k.note ? <span className="block text-muted-foreground">{k.note}</span> : null}
-          </KpiCard>
-        ))}
-      </div>
+      {/* ช่วงที่นับ + เทียบกับเดือนไหน อยู่หัวกล่องครั้งเดียว · ในช่องเหลือแค่ % เปลี่ยน */}
+      <StatStrip
+        className="mt-3"
+        head={<>
+          {report.upTo !== null
+            ? <>นับถึง {cutText(report.upTo)}{see.gmv && totals.gmv !== null ? " (ไลฟ์ล่าสุดในไฟล์ Export ให้เทียบ GMV ได้ตรงกัน)" : ""} · % {vs} นับถึงเวลาเดียวกัน</>
+            : <>ทั้งเดือน {monthLabel(report.month)} · % เทียบ {monthLabel(report.prevMonth)}</>}
+          {totals.agency && !prev.agency ? <span className="block font-semibold text-warning-foreground">{prevName} ยังไม่มีงบ Agency ในยอด Cost ที่เทียบกันจึงดูเพิ่มขึ้นมากกว่าจริง</span> : null}
+        </>}
+        cells={kpis.map((k) => ({
+          key: k.label, label: k.label,
+          value: <StatNumber value={k.value} format={k.format} roll={k.roll} empty="-" />,
+          sub: <>
+            <ChangeText {...k.change} suffix={changeOf(k.change.cur, k.change.prev) === null ? vs : undefined} />
+            {k.note ? <span className="block">{k.note}</span> : null}
+          </>,
+        }))}
+      />
 
       {report.rows.length ? (
-        <section className="my-4 rounded-2xl border bg-card p-3">
+        <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
           <h2 className="mb-2 font-bold">แยกตามแพลตฟอร์มและกลุ่ม</h2>
           <Table>
             <TableHeader>
@@ -320,7 +302,7 @@ function CostMonth() {
 
       {/* มี GMV จากไฟล์ Export: ต้องเห็นค่าจ้าง Mc และดูสถิติไลฟ์ได้ทั้งคู่ */}
       {see.mc && see.gmv ? (
-        <Collapsible open={mcOpen} onOpenChange={(v) => writeLocal(MC_OPEN_KEY, v ? "1" : "0")} className="group/mc my-4 rounded-2xl border bg-card p-3">
+        <Collapsible open={mcOpen} onOpenChange={(v) => writeLocal(MC_OPEN_KEY, v ? "1" : "0")} className="group/mc my-4 rounded-2xl border bg-card p-3 sm:p-4">
           <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 rounded text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
             <span>
               <span className="block font-bold">ความคุ้มค่า Mc</span>
@@ -361,7 +343,7 @@ function MomSection({ report, prevName }: { report: CostReport; prevName: string
     <ChangeText cur={momValue(r.cur, k)} prev={momValue(r.prev, k)} neutral={k === "cost"} goodDown={k === "ratio"} />
   );
   return (
-    <section className="my-4 rounded-2xl border bg-card p-3">
+    <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">เทียบ MoM: {curName} vs {prevShort}</h2>
         <Select value={active} onValueChange={(v) => setMetric(v as MomMetric)}>

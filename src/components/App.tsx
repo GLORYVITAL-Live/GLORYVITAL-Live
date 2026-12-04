@@ -76,7 +76,7 @@ export const MODES = {
   },
   stats: {
     sub: "Analytics", title: "Analytics", label: "Analytics",
-    hint: "สถิติไลฟ์ TikTok / Shopee จากไฟล์ Export (เทียบ MoM / YoY / แคมเปญ) และ Cost / ROI ของทีมไลฟ์ (ค่าจ้าง Mc / Admin · ค่ารถ · งบ Agency เทียบ GMV) ในหน้าเดียว",
+    hint: "ยอดไลฟ์ TikTok / Shopee จากไฟล์ Export เทียบเป้า เดือนก่อน และปีก่อน · Cost / ROI ของทีมไลฟ์",
     rule: "",
   },
   equipment: {
@@ -249,8 +249,8 @@ function Shell({ me }: { me: Me | null }) {
     writeLocal(ROLE_KEY, "owner");
   }, [savedPage, pageKey]);
   const ownerTab = useLocal(OWNER_TAB_KEY), slotView = useLocal(SLOT_VIEW_KEY);
-  // แพลนทั้งเดือนเป็นตารางกว้าง ใช้หน้าจอกว้างกว่า
-  const wide = page === "plan" || (page === "owner" && ownerTab === "slots" && slotView === "plan");
+  // แพลนทั้งเดือนเป็นตารางกว้าง ใช้หน้าจอกว้างกว่า · Analytics (สถิติไลฟ์) ใช้ความกว้างเต็มเหมือนกัน กราฟ / ตัวเลขไม่ต้องอัดในคอลัมน์ 760px
+  const wide = page === "plan" || page === "stats" || (page === "owner" && ownerTab === "slots" && slotView === "plan");
   const role: Role | null = page === "mc" || page === "admin" || page === "owner" ? page : null;
   const preview = isPreview(me, role);
   // หน้าจองตามทีมไลฟ์: Mc ทีม TikTok / Shopee / TikTok + Shopee (สลับได้ จำหน้าล่าสุดไว้ในเครื่อง) · Owner ที่เปิดดูเห็นทั้งสองหน้า

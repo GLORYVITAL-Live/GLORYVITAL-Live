@@ -2,8 +2,8 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  AlertTriangleIcon, BanknoteIcon, CalendarClockIcon, ChartColumnIcon, CheckCircle2Icon, ChevronRightIcon, CircleIcon, ClockIcon, DatabaseBackupIcon,
-  FileTextIcon, RadioIcon, ReceiptTextIcon, RefreshCwIcon, UserPlusIcon, UserXIcon, WalletIcon, type LucideIcon,
+  AlertTriangleIcon, CalendarClockIcon, ChartColumnIcon, CheckCircle2Icon, CheckIcon, ChevronRightIcon, CircleIcon, DatabaseBackupIcon,
+  FileTextIcon, RadioIcon, ReceiptTextIcon, RefreshCwIcon, UserPlusIcon, UserXIcon, XIcon,
 } from "lucide-react";
 import { windowText } from "@/lib/campaign";
 import { changeOf } from "@/lib/live-stats";
@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { BarChart, ChangeText, Legend, fadedColor } from "@/components/LiveCharts";
 import { AdminLateDialog, type AdminLateTarget } from "@/components/AdminLateDialog";
 import { MotionProvider, Reveal } from "@/components/motion";
-import { KpiCard, type KpiChange } from "@/components/kpi";
+import { StatNumber, StatStrip, type KpiChange } from "@/components/kpi";
 import { LoadError, LoadingBlock, api, useToast } from "@/components/shared";
 import { PLATFORM_VAR } from "@/lib/platform-colors";
 import { Button } from "@/components/ui/button";
@@ -552,49 +552,43 @@ function DashboardBody({ d, go }: { d: DashboardData; go: Go }) {
   // GMV: เดือนก่อนนับถึงเวลาเดียวกับไลฟ์ล่าสุดในไฟล์ (หน้าสถิติไลฟ์นับทั้งวัน ตัวเลข % จึงต่างกันได้ — บอกเวลาไว้)
   const gmvVs = d.gmv?.upTo ? `เทียบ ${rangeText(sameDayPrev(d.gmv.upTo, d.prevMonth))} ถึง ${d.gmv.time} น.` : "";
   const todayIndex = d.daily.findIndex((x) => x.date === d.upTo);
-  // เส้นแนวโน้มชั่วโมงไลฟ์รายวัน (ถึงวันนี้ ไม่รวมคิวที่จองไว้ข้างหน้า)
-  const hoursSpark = d.daily.slice(0, todayIndex >= 0 ? todayIndex + 1 : d.daily.length).map((x) => (x.planned ? null : x.hours));
+  // GMV นำ (ตัวเลขใหญ่สุด) · ไม่มีไฟล์ Export ของเดือนนี้ = ชั่วโมงไลฟ์นำแทน
   const kpis: {
-    label: string; icon: LucideIcon; value: number | null; format: (n: number) => string; unit?: string;
-    change: KpiChange | null; vs: string; note?: string; spark?: (number | null)[]; roll?: boolean;
+    label: string; value: number | null; format: (n: number) => string; unit?: string;
+    change: KpiChange | null; note?: string; roll?: boolean;
   }[] = [
-    { label: "ชั่วโมงไลฟ์", icon: ClockIcon, value: d.hours.cur, format: (n) => num(Math.round(n * 100) / 100), unit: "ชม.", change: { cur: d.hours.cur, prev: d.hours.prev }, vs, spark: hoursSpark },
-    { label: "คิวที่ไลฟ์", icon: RadioIcon, value: d.slots.cur, format: (n) => Math.round(n).toLocaleString("th-TH"), unit: "คิว", change: { cur: d.slots.cur, prev: d.slots.prev }, vs },
     ...(d.gmv ? [{
-      label: "GMV (ไฟล์ Export)", icon: BanknoteIcon, value: d.gmv.cur, format: baht, roll: true,
-      note: d.gmv.upTo ? (d.gmv.upTo < d.upTo ? `ข้อมูลถึง ${fmtDayMonth.format(parseKey(d.gmv.upTo))}` : undefined) : "ยังไม่มีไฟล์ของเดือนนี้",
-      change: d.gmv.cur === null ? null : { cur: d.gmv.cur, prev: d.gmv.prev }, vs: d.gmv.cur === null ? "" : gmvVs,
+      label: "GMV (ไฟล์ Export)", value: d.gmv.cur, format: baht, roll: true,
+      note: d.gmv.upTo ? `${d.gmv.upTo < d.upTo ? `ข้อมูลถึง ${fmtDayMonth.format(parseKey(d.gmv.upTo))} · ` : ""}${gmvVs}` : "ยังไม่มีไฟล์ของเดือนนี้",
+      change: d.gmv.cur === null ? null : { cur: d.gmv.cur, prev: d.gmv.prev },
     }] : []),
+    { label: "ชั่วโมงไลฟ์", value: d.hours.cur, format: (n) => num(Math.round(n * 100) / 100), unit: "ชม.", change: { cur: d.hours.cur, prev: d.hours.prev } },
+    { label: "คิวที่ไลฟ์", value: d.slots.cur, format: (n) => Math.round(n).toLocaleString("th-TH"), unit: "คิว", change: { cur: d.slots.cur, prev: d.slots.prev } },
     ...(d.pay ? [{
       label: d.pay.sides.length === 2 ? "ค่าจ้างสะสม Mc + Admin" : d.pay.sides[0] === "admin" ? "ค่าจ้างสะสม Admin" : "ค่าจ้างสะสม Mc",
-      icon: WalletIcon, value: d.pay.cur, format: baht, change: { cur: d.pay.cur, prev: d.pay.prev, neutral: true }, vs,
+      value: d.pay.cur, format: baht, change: { cur: d.pay.cur, prev: d.pay.prev, neutral: true },
     }] : []),
   ];
+  const prevShort = rangeText(d.prevUpTo);
   const planned = d.daily.some((x) => x.planned && x.hours > 0);
   const curName = shortMonthOf(d.month), prevName = shortMonthOf(d.prevMonth);
 
   return (
     <div>
-      <p className="text-xs text-muted-foreground">
-        {rangeText(d.upTo)} ถึงตอนนี้ {vs} ถึงเวลาเดียวกัน · นับคิวที่ถึงเวลาเริ่มไลฟ์แล้ว{d.mcCount ? ` · Mc ${d.mcCount} คน` : ""}
-      </p>
-
-      {/* ตัวเลขหลัก: การ์ดแยกใบ ไอคอน + ป้าย % + เส้นแนวโน้ม (มือถือ 2 คอลัมน์ · 3 ช่อง = ช่องสุดท้ายเต็มแถว) */}
-      <div className={cn("mt-2 grid grid-cols-2 gap-2", kpis.length === 4 ? "sm:grid-cols-4" : kpis.length === 3 ? "sm:grid-cols-3" : "")}>
-        {kpis.map((k, i) => (
-          <KpiCard
-            key={k.label} index={i} icon={k.icon} label={k.label} value={k.value} format={k.format} unit={k.unit} empty="—"
-            // ชั่วโมงไลฟ์รายวัน = ยอดรวมแยกวัน จึงเป็นแท่งเล็ก · GMV ตัวเลขหมุนทีละหลัก
-            change={k.change} spark={k.spark} sparkKind="bars" roll={k.roll} className={cn(kpis.length === 3 && i === 2 && "max-sm:col-span-2")}
-          >
-            {/* ป้าย % อยู่มุมขวาบน · บรรทัดนี้บอกว่าเทียบกับอะไร (ไม่มีฐานเทียบ = ข้อความแจ้ง) */}
-            {k.change ? (changeOf(k.change.cur, k.change.prev) === null
-              ? <ChangeText cur={k.change.cur} prev={k.change.prev} suffix={k.vs} />
-              : <span className="block text-muted-foreground">{k.vs}</span>) : null}
-            {k.note ? <span className="block text-muted-foreground">{k.note}</span> : null}
-          </KpiCard>
-        ))}
-      </div>
+      {/* ตัวเลขหลักในกล่องเดียว (เดิมการ์ดแยกใบ + ไอคอน + แท่งเล็ก) · หัวกล่องบอกช่วงที่นับ / เทียบกับอะไรครั้งเดียว */}
+      <StatStrip
+        className="mt-1"
+        head={<>{rangeText(d.upTo)} ถึงตอนนี้ · % {vs} ถึงเวลาเดียวกัน</>}
+        aside={<>นับคิวที่ถึงเวลาเริ่มไลฟ์แล้ว{d.mcCount ? ` · Mc ${d.mcCount} คน` : ""}</>}
+        cells={kpis.map((k) => ({
+          key: k.label, label: k.label,
+          value: <StatNumber value={k.value} format={k.format} unit={k.unit} roll={k.roll} empty="—" />,
+          sub: <>
+            {k.change ? <ChangeText {...k.change} suffix={changeOf(k.change.cur, k.change.prev) === null ? prevShort : undefined} /> : null}
+            {k.note ? <span className="block">{k.note}</span> : null}
+          </>,
+        }))}
+      />
 
       <Reveal index={1} className="mt-4">
         <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -824,8 +818,8 @@ function StatusChip({ status }: { status: "done" | "live" | "next" }) {
 
 function Check({ ok, label }: { ok: boolean; label: string }) {
   return (
-    <span title={`${label}: ${ok ? "เรียบร้อย" : "ยังไม่มี"}`} className={cn("rounded-full px-1.5 py-0.5 text-[11px] font-semibold", ok ? "bg-success/15 text-success" : "bg-warning text-warning-foreground")}>
-      {ok ? "✓" : "✗"} {label === "GMV" ? "GMV" : "หลักฐาน"}
+    <span title={`${label}: ${ok ? "เรียบร้อย" : "ยังไม่มี"}`} className={cn("inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold", ok ? "bg-success/15 text-success" : "bg-warning text-warning-foreground")}>
+      {ok ? <CheckIcon aria-label="มีแล้ว" className="size-3" /> : <XIcon aria-label="ยังไม่มี" className="size-3" />}{label === "GMV" ? "GMV" : "หลักฐาน"}
     </span>
   );
 }

@@ -69,8 +69,8 @@ function LineSwatch({ color, dash, className }: { color: string; dash?: boolean;
     : <span className={cn("h-0.5 w-3.5 rounded-full", className)} style={{ background: color }} aria-hidden />;
 }
 
-/** สีพื้นสัญลักษณ์ลายทแยง (แท่งที่ตัวเลขยังไม่จบ) — ลายเดียวกับในกราฟ */
-const HATCH_BG = "repeating-linear-gradient(135deg, var(--muted-foreground) 0 1.5px, transparent 1.5px 4px)";
+/** สีพื้นสัญลักษณ์ลายทแยง (แท่งที่ตัวเลขยังไม่จบ) — ลายเดียวกับในกราฟ (ลายเส้น ไม่ใช่สีไล่) */
+const HATCH_BG = "repeating-linear-gradient(135deg, var(--muted-foreground) 0 1.5px, transparent 1.5px 4px)"; // taste-skill-ignore
 
 /**
  * line = กราฟเส้น (สัญลักษณ์เป็นเส้นตามเส้นในกราฟ · ชุดที่ dash = เส้นประ)
