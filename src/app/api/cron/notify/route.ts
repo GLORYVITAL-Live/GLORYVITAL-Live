@@ -10,6 +10,7 @@ import { syncRoomSheet } from "@/lib/room-sheet-sync";
 import { applySheetEdits, processSheetJobs } from "@/lib/sheet-sync";
 import { scanSlips } from "@/lib/slips-db";
 import { scanTawi } from "@/lib/tawi";
+import { sendWorkAlerts } from "@/lib/work-rules-db";
 
 export const maxDuration = 60;
 
@@ -77,8 +78,10 @@ async function run() {
     : null;
   // Forecast ค่าใช้จ่ายเดือนหน้า (แท็บ "Sum 2"): 23:00 น. อัปเดตตามแพลนจนถึงวันที่ 20 · เลยวันที่ 20 = ล็อค (src/lib/cost-forecast.ts)
   const forecast = onTheHour ? await forecastCron().catch(fail) : null;
+  // Mc / Admin ประจำผิดเกณฑ์ทำงาน (เกินชั่วโมง / วันหยุดไม่ติดกัน / ไม่ครบเป้า) → Owner · ชั่วโมงละครั้ง 09:00–21:00 (src/lib/work-rules-db.ts)
+  const workRules = onTheHour ? await sendWorkAlerts().then((x) => ({ sent: x.sent })).catch(fail) : null;
   // งานลงปฏิทินที่ค้าง (เช่น ซิงค์ทั้งแท็บแล้วได้คิวทีละเยอะ — ลงได้ครั้งละ 30) → ทยอยลงทุก 15 นาที ไม่ต้องรอ cron เช้า
   const calendar = await processCalendarJobs(30, 15_000).catch(fail);
   await pruneNotifications().catch(() => undefined);
-  return NextResponse.json({ ok: true, reminders, work, owner, weekly, receipt, slips, tawi, loans, loanLive, sheet, shopee, admin, rooms, forecast, calendar });
+  return NextResponse.json({ ok: true, reminders, work, owner, weekly, receipt, slips, tawi, loans, loanLive, sheet, shopee, admin, rooms, forecast, workRules, calendar });
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  AlertTriangleIcon, CalendarClockIcon, ChartColumnIcon, CheckCircle2Icon, CheckIcon, ChevronRightIcon, CircleIcon, DatabaseBackupIcon,
+  AlertTriangleIcon, CalendarClockIcon, ChartColumnIcon, CheckCircle2Icon, CheckIcon, ChevronRightIcon, CircleIcon, ClockAlertIcon, DatabaseBackupIcon,
   FileTextIcon, RadioIcon, ReceiptTextIcon, RefreshCwIcon, UserPlusIcon, UserXIcon, XIcon,
 } from "lucide-react";
 import { windowText } from "@/lib/campaign";
@@ -18,6 +18,7 @@ import { BarChart, ChangeText, Legend, fadedColor } from "@/components/LiveChart
 import { AdminLateDialog, type AdminLateTarget } from "@/components/AdminLateDialog";
 import { MotionProvider, Reveal } from "@/components/motion";
 import { StatNumber, StatStrip, type KpiChange } from "@/components/kpi";
+import { WorkRulesBody } from "@/components/WorkRules";
 import { LoadError, LoadingBlock, api, useToast } from "@/components/shared";
 import { PLATFORM_VAR } from "@/lib/platform-colors";
 import { Button } from "@/components/ui/button";
@@ -220,6 +221,9 @@ export function HomeView({ go }: { go: Go }) {
           </p>
         </Section>
       ) : null}
+
+      {/* Mc / Admin ประจำ: ชั่วโมง / วันหยุดตามเกณฑ์ (โหลดแยก) */}
+      {scope.mc || scope.admin ? <WorkSection attempt={attempt} /> : null}
 
       {scope.mc ? (
         <Section id="home-nomc" title="ต้องหา Mc · 7 วันข้างหน้า" icon={<UserXIcon />} count={data.noMc.length} action={<GoButton onClick={() => go("owner", "slots")}>จัดการ slot</GoButton>}>
@@ -474,6 +478,16 @@ export function HomeView({ go }: { go: Go }) {
       />
     </div>
     </MotionProvider>
+  );
+}
+
+/** เกณฑ์ทำงานพนักงานประจำ: ป้ายตัวเลข = เรื่องที่ยังไม่ผ่านไป (src/components/WorkRules.tsx) */
+function WorkSection({ attempt }: { attempt: number }) {
+  const [count, setCount] = useState<number | null>(null);
+  return (
+    <Section id="home-work" title="เกณฑ์ทำงานพนักงานประจำ" icon={<ClockAlertIcon />} count={count ?? undefined}>
+      <WorkRulesBody attempt={attempt} onCount={setCount} />
+    </Section>
   );
 }
 

@@ -29,7 +29,7 @@ export function RoomSheetButton({ month, className }: { month: string; className
       const r = res as Res | null;
       if (r) {
         toast(`${r.written || r.summary ? "อัปเดต" : "ไม่มีอะไรเปลี่ยน —"} แท็บ "${r.title}" (${r.placed} คิว)`
-          + (r.summary ? ` · กรอกจำนวนคิวในสรุปวันหยุดแอดมิน ${r.summary} ช่อง` : "")
+          + (r.summary ? " · อัปเดตสรุปวันทำงาน / วันหยุดใต้ตาราง" : "")
           + (r.skipped.length ? ` · ลงไม่ได้ ${r.skipped.length} คิว (เวลาทับกันในห้องเดียวกัน): ${r.skipped.join(", ")}` : ""), r.skipped.length ? "error" : undefined);
       }
     } catch (err) {

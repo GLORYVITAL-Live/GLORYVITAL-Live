@@ -1,13 +1,19 @@
 import "server-only";
 import type { sheets_v4 } from "googleapis";
+import { fetchAll } from "@/lib/data";
 import { spreadsheetIdOf } from "@/lib/frames";
 import { withSyncLock } from "@/lib/lock";
 import {
-  ROOM_AGENCIES, ROOM_COLS, adminDayCounts, adminSummaryEdits, buildRoomSheet, footprintCells, keepTeamAdmins, keepTeamCells, nameKey, pairRoomSlots,
+  ROOM_AGENCIES, ROOM_COLS, buildRoomSheet, footprintCells, keepTeamAdmins, keepTeamCells, pairRoomSlots,
   roomSheetText, teamTabTitle, webFootprint,
   type GridCell, type RawAgency, type RawSide, type RoomCell, type RoomSheet,
 } from "@/lib/room-sheet";
+import {
+  EXTRA_KEY, SUMMARY_COL, WEB_FG, buildSummary, isLateEnd, parseSummary, personKey, summaryInput, summarySig,
+  type SummaryCell, type SummaryOut, type SummaryPerson, type SummarySlot,
+} from "@/lib/room-summary";
 import { sheetsApi } from "@/lib/sheet";
+import { isTestAccount } from "@/lib/staff-check";
 import { createAdminClient } from "@/lib/supabase/server";
 
 // เขียนตารางห้องไลฟ์ลงชีตตารางไลฟ์ของแอดมินประจำ (หน้าตา + กติกาอยู่ที่ src/lib/room-sheet.ts)
@@ -18,21 +24,23 @@ import { createAdminClient } from "@/lib/supabase/server";
 //   ช่องที่ทีมใส่เองนอกช่องคิว (กิจกรรม ข้อความ สี ช่องรวม) = เก็บไว้ (keepTeamCells · ตำแหน่งช่องคิวจดไว้ที่ CELLS_KEY)
 //   เขียนเฉพาะช่วงตาราง (แถว 1 ถึงวันสุดท้าย) — แถวใต้ตารางที่ทีมเพิ่มเอง (สรุปวันหยุดแอดมิน) ไม่ถูกแตะ (META_KEY)
 //   เดือนที่ยังไม่มีคิวเลยและยังไม่มีแท็บ = ไม่สร้างแท็บว่าง (ยกเว้นกดปุ่มเอง)
-//   สรุปวันหยุดแอดมินที่ทีมทำไว้ใต้ตาราง: กรอกเฉพาะจำนวนคิว (src/lib/room-sheet.ts adminSummaryEdits)
+//   สรุปวันทำงาน / วันหยุดของพนักงานประจำใต้ตาราง (ผู้ใช้ขอ 2026-12-04): เว็บสร้างทั้งบล็อก (src/lib/room-summary.ts)
+//     เก็บข้อความที่ทีมพิมพ์ (off / ลา / วันหยุดที่ยกมา) · จำนวนแถวของสรุปจดไว้ที่ SUM_KEY · แถวใต้สรุปเป็นของทีม ไม่แตะ
 
 export type RoomSyncResult = {
   month: string; title: string; url: string; placed: number; skipped: string[];
   /** true = เขียนแท็บใหม่ · false = ไม่มีอะไรเปลี่ยน / ไม่มีคิว */
   written: boolean;
   created: boolean;
-  /** จำนวนช่องในสรุปวันหยุดแอดมินที่กรอกจำนวนคิวใหม่ */
+  /** จำนวนแถวของสรุปวันทำงานใต้ตารางที่เขียนใหม่ (0 = ไม่มีอะไรเปลี่ยน) */
   summary: number;
 };
 
 const NOTE = "ตาราง (แถว 1 ถึงวันสุดท้าย) เว็บสร้างให้อัตโนมัติจากคิว Mc + Admin ในเว็บ (อัปเดตทุกชั่วโมง หรือกดปุ่ม \"ลงตารางห้องไลฟ์\" ในหน้า Plan Slot Live)"
   + " — แก้ในตารางจะถูกเขียนทับ ให้แก้คิวที่เว็บแทน ยกเว้นชื่อแอดมิน (แถวสีฟ้า) ที่พิมพ์ไว้ในคิวที่เว็บยังไม่มีชื่อแอดมิน = เว็บเก็บไว้ (ลงแท็บ Admin เสริมแล้ว ชื่อจากเว็บจะแทน · คิวย้ายเวลา = ชื่อไม่ตามไป)"
   + " · ช่องว่างนอกคิวที่ทีมใส่เอง (กิจกรรม ข้อความ สี ช่องรวม) เว็บเก็บไว้ ยกเว้นคิวจริงย้ายมาลงตรงนั้น"
-  + " · แถวใต้ตารางเป็นของทีม เว็บไม่แตะ ยกเว้นกรอกจำนวนคิวในสรุปวันหยุด (ช่องที่พิมพ์ off / Holiday / Sick leave ไม่แตะ)";
+  + " · สรุปวันทำงานใต้ตาราง เว็บสร้างให้ (จำนวนคิว ชั่วโมง คิวดึก) — พิมพ์ off / AL / Holiday / Sick leave / Business leave ในช่องวัน"
+  + " และกรอกวันหยุดที่ยกมา / เหลือวันหยุด ได้ เว็บเก็บไว้ · แถวใต้สรุปเป็นของทีม เว็บไม่แตะ";
 
 const rgb = (hex: string) => ({
   red: parseInt(hex.slice(1, 3), 16) / 255, green: parseInt(hex.slice(3, 5), 16) / 255, blue: parseInt(hex.slice(5, 7), 16) / 255,
@@ -131,10 +139,13 @@ function heightRuns(sheetId: number, heights: number[]): sheets_v4.Schema$Reques
 const META_KEY = "glory-room-table-rows";
 /** ตำแหน่งช่องคิวที่เว็บเขียนรอบล่าสุด (src/lib/room-sheet.ts webFootprint) — ช่องนอกนี้ที่มีของ = ทีมใส่เอง เก็บไว้ */
 const CELLS_KEY = "glory-room-web-cells";
+/** จำนวนแถวของสรุปวันทำงานใต้ตารางที่เว็บเขียนรอบล่าสุด (แถวใต้จากนั้นเป็นของทีม) */
+const SUM_KEY = "glory-room-summary-rows";
 
 type TabInfo = {
   props: sheets_v4.Schema$SheetProperties; metaId: number | null; oldRows: number | null;
   cellsMetaId: number | null; cells: string | null;
+  sumMetaId: number | null; sumRows: number | null;
 };
 
 /** สีพื้นที่ไม่ใช่ขาว (ทีมระบายสี) */
@@ -306,7 +317,7 @@ async function ensureTable(api: Api, spreadsheetId: string, tabs: TabInfo[], mon
     // แท็บที่อยู่ถัดไปเลื่อนไป 1 ลำดับ (เดือนถัดไปจะได้วางต่อจากแท็บของทีมถูกที่)
     const at = props.index ?? 0;
     for (const t of tabs) if ((t.props.index ?? 0) >= at) t.props.index = (t.props.index ?? 0) + 1;
-    tab = { props, metaId: null, oldRows: rows, cellsMetaId: null, cells: null };
+    tab = { props, metaId: null, oldRows: rows, cellsMetaId: null, cells: null, sumMetaId: null, sumRows: null };
     tabs.push(tab);
     created = true;
   }
@@ -321,14 +332,153 @@ async function ensureTable(api: Api, spreadsheetId: string, tabs: TabInfo[], mon
   return { tab, written: true, created };
 }
 
-/** ชื่อแอดมินเสริม (Admin เสริม) ทั้งหมด (nameKey) — ใช้รวมคอลัมน์ "Adminเสริม" ในสรุปวันหยุด */
-async function loadExtraAdmins() {
-  const { data, error } = await createAdminClient().from("staff").select("name").eq("role", "admin").eq("is_extra_admin", true);
+// ---------- สรุปวันทำงาน / วันหยุดใต้ตาราง (src/lib/room-summary.ts) ----------
+
+/**
+ * พนักงานประจำ (Admin ก่อน Mc · ไม่รวมบัญชีทดสอบ) + คิวที่นับของเดือน
+ *   คิว = ไม่ยกเลิก · ไม่ติ๊กไม่นับ · ทุกช่อง (แบบเกณฑ์ทำงานในหน้าแรก) · วัน = วันไลฟ์
+ *   คิวของแอดมินเสริม (ไม่ใช่พนักงานประจำ) รวมเป็นคอลัมน์ Adminเสริม
+ */
+export async function loadSummaryData(month: string): Promise<{ people: SummaryPerson[]; slots: SummarySlot[] }> {
+  const db = createAdminClient();
+  type Staff = { id: number; name: string; role: string; is_salaried: boolean | null; is_extra_admin: boolean | null };
+  const { data, error } = await db.from("staff").select("id, name, role, is_salaried, is_extra_admin")
+    .in("role", ["admin", "mc"]).or("is_salaried.eq.true,is_extra_admin.eq.true").order("id");
   if (error) throw new Error(error.message);
-  return new Set((data ?? []).map((x) => nameKey(String(x.name ?? ""))).filter(Boolean));
+  const staff = ((data ?? []) as Staff[]).filter((s) => !isTestAccount(s.name));
+  const own = staff.filter((s) => s.is_salaried).sort((a, b) => (a.role === b.role ? 0 : a.role === "admin" ? -1 : 1));
+  const keyOf = new Map<string, string>(); // "role:id" -> คอลัมน์
+  for (const s of own) keyOf.set(`${s.role}:${s.id}`, personKey(s.name));
+  for (const s of staff) if (!s.is_salaried && s.role === "admin" && s.is_extra_admin) keyOf.set(`admin:${s.id}`, EXTRA_KEY);
+  const [y, m] = month.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  type Row = { pid: number; live_date: string; starts_at: string; ends_at: string; end_time: string; confirmed: boolean | null };
+  const slots: SummarySlot[] = [];
+  for (const role of ["mc", "admin"] as const) {
+    const ids = [...keyOf.keys()].filter((k) => k.startsWith(`${role}:`)).map((k) => Number(k.slice(role.length + 1)));
+    if (!ids.length) continue;
+    const col = role === "mc" ? "mc_id" : "admin_id";
+    const rows = await fetchAll<Row>((a, b) => db.from(role === "mc" ? "mc_slots" : "admin_slots")
+      .select(`pid:${col}, live_date, starts_at, ends_at, end_time, confirmed`).in(col, ids).eq("is_cancelled", false)
+      .gte("live_date", `${month}-01`).lte("live_date", last).order("id").range(a, b) as never);
+    for (const r of rows) {
+      const key = keyOf.get(`${role}:${r.pid}`);
+      if (!key || r.confirmed === false) continue;
+      slots.push({ key, date: r.live_date, hours: (Date.parse(r.ends_at) - Date.parse(r.starts_at)) / 3600_000, late: isLateEnd(r.end_time) });
+    }
+  }
+  return { people: own.map((s) => ({ key: personKey(s.name), name: s.name.trim() })), slots };
 }
 
-const colName = (i: number) => (i < 26 ? String.fromCharCode(65 + i) : String.fromCharCode(64 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26)));
+/** ช่องที่อ่านจากชีต -> ค่าที่กรอก + ตัวเลขของเว็บ (สี WEB_FG) */
+function toSummaryCell(v: sheets_v4.Schema$CellData): SummaryCell {
+  const u = v.userEnteredValue;
+  const input = u?.formulaValue
+    ?? (typeof u?.numberValue === "number" ? String(u.numberValue) : u?.stringValue ?? (typeof u?.boolValue === "boolean" ? String(u.boolValue) : ""));
+  const fg = v.userEnteredFormat?.textFormat?.foregroundColor;
+  return { text: v.formattedValue ?? "", input, web: !!fg && !fg.red && !fg.green && Math.round((fg.blue ?? 0) * 255) === 1 };
+}
+
+function summaryCellData(c: SummaryOut): sheets_v4.Schema$CellData {
+  if (!c) return {};
+  const s = c.s;
+  const value: sheets_v4.Schema$ExtendedValue | null = c.f ? { formulaValue: c.f }
+    : typeof c.v === "number" ? { numberValue: c.v } : c.v ? { stringValue: c.v } : null;
+  return {
+    ...(value ? { userEnteredValue: value } : {}),
+    userEnteredFormat: {
+      backgroundColor: rgb(s.bg),
+      horizontalAlignment: "CENTER",
+      verticalAlignment: "MIDDLE",
+      textFormat: { fontFamily: "Noto Sans Thai", fontSize: s.size ?? 12, bold: !!s.bold, foregroundColor: rgb(c.web ? WEB_FG : s.fg ?? "#000000") },
+      ...(s.nf ? { numberFormat: s.nf } : {}),
+      ...(s.line === "head" ? { borders: { bottom: { style: "SOLID_MEDIUM", color: rgb("#000000") } } }
+        : s.line === "box" ? { borders: { top: LINE, bottom: LINE } } : {}),
+    },
+  };
+}
+
+/** สีช่องที่พิมพ์หยุด / ลา (แบบกฎสีที่ทีมตั้งไว้ในแท็บ Dec) */
+const OFF_COLORS: [string, string][] = [["AL", "#b7e1cd"], ["off", "#f4cccc"], ["sick leave", "#f4cccc"], ["Holiday", "#b7e1cd"], ["business leave", "#b7e1cd"]];
+
+/**
+ * สรุปใต้ตารางของแท็บนี้: สร้างใหม่ แล้วเขียนเมื่อต่างจากในแท็บ · คืนจำนวนแถวที่เขียน (0 = ไม่มีอะไรเปลี่ยน)
+ *   สรุปเดิมยาว / สั้นกว่า = แทรก / ลบแถวท้ายสรุป (ของทีมที่อยู่ใต้สรุปเลื่อนตาม ไม่ถูกทับ)
+ *   ยังไม่เคยจดจำนวนแถว (สรุปที่ทีมทำมือ) = หาขอบล่างจากหัวข้อของสรุป (parseSummary)
+ */
+async function syncSummary(api: Api, spreadsheetId: string, tab: TabInfo, month: string, tableRows: number) {
+  const sheetId = tab.props.sheetId!;
+  const grid = tab.props.gridProperties?.rowCount ?? tableRows;
+  const readTo = Math.min(grid, tableRows + (tab.sumRows ?? 400));
+  let cells: SummaryCell[][] = [];
+  if (readTo > tableRows) {
+    const res = await api.spreadsheets.get({
+      spreadsheetId, ranges: [`'${tab.props.title}'!A${tableRows + 1}:AC${readTo}`],
+      fields: "sheets(data(rowData(values(userEnteredValue,formattedValue,userEnteredFormat(textFormat(foregroundColor))))))",
+    });
+    cells = (res.data.sheets?.[0]?.data?.[0]?.rowData ?? []).map((row) => (row.values ?? []).map(toSummaryCell));
+  }
+  const prev = parseSummary(cells, month);
+  const extent = tab.sumRows ?? prev.extent;
+  const data = await loadSummaryData(month);
+  if (!data.people.length && !extent) return 0;
+  const built = buildSummary(month, data.people, data.slots, prev, tableRows);
+  const size = built.rows.length;
+  const have = summarySig(Array.from({ length: extent }, (_, r) => (cells[r] ?? []).slice(SUMMARY_COL).map((c) => (c ? c.input + (c.web ? "*" : "") : ""))));
+  const want = summarySig(built.rows.map((row) => row.map(summaryInput)));
+  if (extent === size && tab.sumMetaId !== null && JSON.stringify(have) === JSON.stringify(want)) return 0;
+
+  const start = tableRows, end = tableRows + extent;
+  const requests: sheets_v4.Schema$Request[] = [];
+  if (size > extent) {
+    requests.push(end >= grid
+      ? { appendDimension: { sheetId, dimension: "ROWS", length: size - extent } }
+      : { insertDimension: { range: { sheetId, dimension: "ROWS", startIndex: end, endIndex: start + size }, inheritFromBefore: false } });
+  } else if (size < extent) {
+    requests.push({ deleteDimension: { range: { sheetId, dimension: "ROWS", startIndex: start + size, endIndex: end } } });
+  }
+  const area = { sheetId, startRowIndex: start, endRowIndex: start + size, startColumnIndex: SUMMARY_COL, endColumnIndex: ROOM_COLS };
+  requests.push(
+    { unmergeCells: { range: area } },
+    { updateCells: { range: area, fields: "userEnteredValue,userEnteredFormat,note" } },
+    {
+      updateCells: {
+        start: { sheetId, rowIndex: start, columnIndex: SUMMARY_COL },
+        rows: built.rows.map((row) => ({ values: row.map(summaryCellData) })),
+        fields: "userEnteredValue,userEnteredFormat",
+      },
+    },
+    ...built.merges.map((m) => ({
+      mergeCells: { range: { sheetId, startRowIndex: start + m.r0, endRowIndex: start + m.r1, startColumnIndex: m.c0, endColumnIndex: m.c1 }, mergeType: "MERGE_ALL" },
+    })),
+  );
+  // กฎสีหยุด / ลา: ลบกฎเดิมที่อยู่ในสรุป (ของทีมหรือของเว็บรอบก่อน) แล้วตั้งใหม่เฉพาะช่องของคน
+  const cf = await api.spreadsheets.get({ spreadsheetId, fields: "sheets(properties(sheetId),conditionalFormats(ranges))" });
+  const rules = cf.data.sheets?.find((s) => s.properties?.sheetId === sheetId)?.conditionalFormats ?? [];
+  const inSummary = (r: sheets_v4.Schema$GridRange) => (r.startRowIndex ?? 0) >= start && (r.startRowIndex ?? 0) < start + Math.max(extent, 1);
+  // ลบจากลำดับท้ายก่อน (ลำดับของกฎที่เหลือไม่เลื่อน)
+  for (let i = rules.length - 1; i >= 0; i--) {
+    if (rules[i].ranges?.length && rules[i].ranges!.every(inSummary)) requests.push({ deleteConditionalFormatRule: { sheetId, index: i } });
+  }
+  const people = { sheetId, startRowIndex: start, endRowIndex: start + size, startColumnIndex: SUMMARY_COL + 2, endColumnIndex: SUMMARY_COL + built.width };
+  OFF_COLORS.forEach(([text, bg], index) => requests.push({
+    addConditionalFormatRule: {
+      index, rule: { ranges: [people], booleanRule: { condition: { type: "TEXT_CONTAINS", values: [{ userEnteredValue: text }] }, format: { backgroundColor: rgb(bg) } } },
+    },
+  }));
+  requests.push(tab.sumMetaId !== null && tab.sumMetaId >= 0
+    ? {
+      updateDeveloperMetadata: {
+        dataFilters: [{ developerMetadataLookup: { metadataId: tab.sumMetaId } }], developerMetadata: { metadataValue: String(size) }, fields: "metadataValue",
+      },
+    }
+    : { createDeveloperMetadata: { developerMetadata: { metadataKey: SUM_KEY, metadataValue: String(size), location: { sheetId }, visibility: "DOCUMENT" } } });
+  await api.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests } });
+  tab.props.gridProperties = { ...tab.props.gridProperties, rowCount: grid + size - extent };
+  tab.sumRows = size;
+  tab.sumMetaId ??= -1; // จดค่าแล้ว (id จริงไม่ต้องใช้ในรอบนี้)
+  return size;
+}
 
 async function run(months: string[], createEmpty: boolean, idOverride?: string): Promise<RoomSyncResult[] | { skipped: string }> {
   const target = idOverride ? { id: idOverride } : await roomSheetId();
@@ -344,14 +494,16 @@ async function run(months: string[], createEmpty: boolean, idOverride?: string):
     const tabs: TabInfo[] = (meta.data.sheets ?? []).map((s) => {
       const d = (s.developerMetadata ?? []).find((x) => x.metadataKey === META_KEY);
       const k = (s.developerMetadata ?? []).find((x) => x.metadataKey === CELLS_KEY);
+      const sum = (s.developerMetadata ?? []).find((x) => x.metadataKey === SUM_KEY);
       const n = Number(d?.metadataValue);
+      const sn = Number(sum?.metadataValue);
       return {
         props: s.properties!, metaId: d?.metadataId ?? null, oldRows: Number.isInteger(n) && n > 0 ? n : null,
         cellsMetaId: k?.metadataId ?? null, cells: k?.metadataValue ?? null,
+        sumMetaId: sum?.metadataId ?? null, sumRows: Number.isInteger(sn) && sn >= 0 && sum ? sn : null,
       };
     });
     const out: RoomSyncResult[] = [];
-    let extra: Set<string> | null = null;
     for (const month of months) {
       const slots = await loadRoomSlots(month);
       const built = buildRoomSheet(month, slots);
@@ -362,24 +514,8 @@ async function run(months: string[], createEmpty: boolean, idOverride?: string):
         continue;
       }
       const { tab, written, created } = await ensureTable(api, spreadsheetId, tabs, month, built);
-      // สรุปวันหยุดแอดมินใต้ตาราง (มีแถวใต้ตารางเท่านั้น): กรอกจำนวนคิวเฉพาะช่องที่ต่างจากเดิม
-      let summary = 0;
-      const grid = tab.props.gridProperties?.rowCount ?? rows;
-      if (grid > rows) {
-        extra ??= await loadExtraAdmins();
-        const below = await api.spreadsheets.values.get({ spreadsheetId, range: `'${built.title}'!A${rows + 1}:AC${grid}` });
-        const edits = adminSummaryEdits((below.data.values ?? []) as string[][], month, adminDayCounts(month, slots), extra);
-        if (edits.length) {
-          await api.spreadsheets.values.batchUpdate({
-            spreadsheetId,
-            requestBody: {
-              valueInputOption: "RAW",
-              data: edits.map((e) => ({ range: `'${built.title}'!${colName(e.col)}${rows + 1 + e.row}`, values: [[e.value]] })),
-            },
-          });
-        }
-        summary = edits.length;
-      }
+      // สรุปวันทำงาน / วันหยุดของพนักงานประจำใต้ตาราง (เขียนเฉพาะเมื่อเปลี่ยน)
+      const summary = await syncSummary(api, spreadsheetId, tab, month, rows);
       out.push({ ...base, url: url(tab.props.sheetId!), written, created, summary });
     }
     return out;

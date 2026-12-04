@@ -9,6 +9,7 @@ import { deleteSheetRows } from "@/lib/sheet-sync";
 import { processSyncJobs } from "@/lib/sync";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { Me } from "@/lib/types";
+import { workAssignWarnings } from "@/lib/work-rules-db";
 
 // จัดการ slot สำหรับเจ้าของ (แทนการพิมพ์ในแท็บ "ลงตาราง Deal Mc" / "ลงตาราง Admin เสริม" / "ลงตาราง MC Shopee")
 //   GET    ?date=YYYY-MM-DD  slot ทั้งหมดของวันนั้น (จับคู่ Mc + Admin) + รายชื่อคน + แพลตฟอร์มที่เคยใช้
@@ -191,7 +192,7 @@ async function assignCheck(table: Table, id: number, pid: number) {
   const [{ data: others }, { data: person }, settings] = await Promise.all([
     db.from(table).select(cols).eq(personCol, pid).neq("id", id)
       .gte("live_date", addDays(s.live_date, -1)).lte("live_date", addDays(s.live_date, 1)).overrideTypes<Row[], { merge: false }>(),
-    db.from("staff").select("is_extra_admin").eq("id", pid).maybeSingle(),
+    db.from("staff").select("is_extra_admin, is_salaried").eq("id", pid).maybeSingle(),
     getSettings(db),
   ]);
   const span = (r: Row) => ({
@@ -205,7 +206,14 @@ async function assignCheck(table: Table, id: number, pid: number) {
   const quota = role === "mc" || person?.is_extra_admin ? bookingLimits(settings, side) : null;
   const clash = assignWarnings(span(s), active.map(span), null);
   const daily = quota ? assignWarnings(span(s), active.filter((r) => (r.sheet_tab ?? "mc") === tab).map(span), quota).filter((w) => !w.startsWith("เวลาทับ")) : [];
-  return [...clash, ...daily];
+  // พนักงานประจำ: เกณฑ์ทำงาน (ชั่วโมง / slot ต่อวัน ต่อเดือน · วันทำงานต่อสัปดาห์ · วันหยุดติดกัน) — ตรวจไม่ได้ = ไม่เตือน (ไม่บล็อกการใส่คน)
+  const work = person?.is_salaried
+    ? await workAssignWarnings(role, pid, { date: s.live_date, hours: (Date.parse(s.ends_at) - Date.parse(s.starts_at)) / 3600_000 }).catch((err) => {
+      console.warn("ตรวจเกณฑ์ทำงานไม่สำเร็จ:", err);
+      return [];
+    })
+    : [];
+  return [...clash, ...daily, ...work];
 }
 
 // ---------- PATCH: แก้ slot ----------

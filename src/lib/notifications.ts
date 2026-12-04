@@ -38,9 +38,11 @@ import { addDays, fmtDay, rangeText, type BookRange } from "@/lib/window";
  *   quota      Owner เปิดใช้สิทธิ์จองตามแร็งค์ (src/lib/mc-quota-db.ts) → Mc ที่ถูกจำกัด บอกสิทธิ์ + แร็งค์ของตัวเอง
  *   loan       ขอยืมอุปกรณ์ (src/lib/loans-db.ts): คำขอใหม่ / ผู้ยืมยกเลิก → คนที่อนุมัติได้ · อนุมัติ / ไม่อนุมัติ → ผู้ยืม
  *              ใกล้ถึง / เลยกำหนดคืน (cron) → ผู้ยืม (+ คนที่อนุมัติได้ ถ้าเลยกำหนด)
+ *   work       Mc / Admin ประจำผิดเกณฑ์ทำงาน (เกินชั่วโมง / วันหยุดไม่ติดกัน / ชั่วโมงไม่ครบเป้า — src/lib/work-rules-db.ts)
+ *              → Owner ฝั่งนั้น (ชั่วโมงละครั้ง 09:00–21:00 · เรื่องเดิมข้อความเดิมไม่แจ้งซ้ำ · หลายเรื่องเด้งข้อความเดียว)
  */
 
-export type NoteKind = "booked" | "cancelled" | "slot_open" | "changed" | "reminder" | "open_soon" | "proof" | "calendar" | "data" | "weekly" | "window" | "tawi" | "receipt" | "quota" | "loan" | "pay" | "training" | "test";
+export type NoteKind = "booked" | "cancelled" | "slot_open" | "changed" | "reminder" | "open_soon" | "proof" | "calendar" | "data" | "weekly" | "window" | "tawi" | "receipt" | "quota" | "loan" | "pay" | "training" | "work" | "test";
 /** หน้าที่เปิดเมื่อกด (guide = หน้าวิธีแชร์ปฏิทิน /guide · borrow = หน้าขอยืมของทีมอื่น) */
 export type NotePage = "home" | "owner" | "mc" | "admin" | "proof" | "guide" | "equipment" | "borrow" | "stats";
 export type Note = { kind: NoteKind; title: string; body: string; page?: NotePage | null; dedupe?: string };
@@ -75,8 +77,11 @@ export function notify(emails: (string | null | undefined)[], note: Note) {
   return notifyMany(cleanEmails(emails).map((email) => ({ ...note, email })));
 }
 
-/** ส่งหลายเรื่อง (คนละคน / คนละข้อความ) */
-export async function notifyMany(items: (Note & { email: string })[]) {
+/**
+ * ส่งหลายเรื่อง (คนละคน / คนละข้อความ)
+ *   group = หัวข้อรวม: หลายเรื่องถึงคนเดียวกันในรอบนี้ เด้งเข้ามือถือข้อความเดียว (ในกระดิ่งยังแยกเรื่องละแถว)
+ */
+export async function notifyMany(items: (Note & { email: string })[], opts: { group?: string } = {}) {
   if (!items.length) return 0;
   try {
     const rows = items.map((n) => ({
@@ -91,7 +96,8 @@ export async function notifyMany(items: (Note & { email: string })[]) {
       if (!/notifications/.test(error.message)) console.error("บันทึกแจ้งเตือนไม่สำเร็จ:", error.message);
       return 0;
     }
-    await pushTo((data ?? []) as Pushed[]);
+    const added = (data ?? []) as Pushed[];
+    await pushTo(opts.group ? groupPush(added, opts.group) : added);
     return data?.length ?? 0;
   } catch (err) {
     console.error("แจ้งเตือนไม่สำเร็จ:", err);
@@ -100,6 +106,16 @@ export async function notifyMany(items: (Note & { email: string })[]) {
 }
 
 type Pushed = { id: number; email: string; title: string; body: string; page: string | null };
+
+/** หลายเรื่องถึงคนเดียวกัน = เด้งข้อความเดียว (หัวข้อ "<title>: N เรื่อง" + หัวข้อของแต่ละเรื่อง 5 เรื่องแรก) */
+function groupPush(rows: Pushed[], title: string): Pushed[] {
+  const by = new Map<string, Pushed[]>();
+  for (const r of rows) by.set(r.email, [...(by.get(r.email) ?? []), r]);
+  return [...by.values()].map((list) => (list.length === 1 ? list[0] : {
+    id: list[0].id, email: list[0].email, page: list[0].page, title: `${title}: ${list.length} เรื่อง`,
+    body: list.slice(0, 5).map((r) => r.title).join("\n") + (list.length > 5 ? `\nและอีก ${list.length - 5} เรื่อง` : ""),
+  }));
+}
 /**
  * ผลเด้งเข้าเครื่อง: total = จำนวนครั้งที่ส่ง (เรื่อง x เครื่อง) · removed = เครื่องเลิกใช้ / เปิดจากเว็บเก่า (ลบทิ้งแล้ว ไม่ใช่ปัญหา)
  *   failed = เด้งไม่ได้เพราะอะไร · skipped = เด้งไม่ได้ทั้งหมดเพราะอะไร
