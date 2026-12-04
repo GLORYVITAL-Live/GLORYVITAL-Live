@@ -76,6 +76,8 @@ export function SlotBoard({ me, role, board = "tiktok", preview = false }: { me:
   const [dialog, setDialog] = useState<DialogState>("closed");
   const [results, setResults] = useState<ActionResult[] | null>(null);
   const [lostResponse, setLostResponse] = useState(false);
+  // พนักงานประจำ: จอง slot ที่เลือกแล้วจะเกินเกณฑ์การทำงานเรื่องไหน (เตือนในหน้าต่างยืนยัน ไม่ห้ามจอง · /api/my/work)
+  const [workWarn, setWorkWarn] = useState<{ key: string; list: string[] } | null>(null);
   const stripRef = useRef<HTMLElement>(null);
   // แชร์ปฏิทิน: คู่มือ + ปุ่ม "แชร์แล้ว เช็กเลย"
   const [guideOpen, setGuideOpen] = useState(false);
@@ -332,6 +334,12 @@ export function SlotBoard({ me, role, board = "tiktok", preview = false }: { me:
     setResults(null);
     setLostResponse(false);
     setDialog("confirm");
+    const ids = sorted.map((s) => s.id);
+    const key = ids.join(",");
+    // ตรวจไม่ได้ / ไม่ใช่พนักงานประจำ = ไม่เตือน (ไม่ขวางการจอง)
+    api<{ warnings: string[] }>("/api/my/work", { role, ids })
+      .then((res) => setWorkWarn({ key, list: res.ok ? res.warnings : [] }))
+      .catch(() => setWorkWarn({ key, list: [] }));
   }
 
   function closeDialog() {
@@ -641,6 +649,14 @@ export function SlotBoard({ me, role, board = "tiktok", preview = false }: { me:
 
       <AppDialog open={dialog !== "closed"} onClose={closeDialog} busy={dialog === "busy"} title={dlgTitle} description={dlgNote}>
         <DialogBody>
+          {!showDone && workWarn?.list.length && workWarn.key === sorted.map((s) => s.id).join(",") ? (
+            <Notice variant="warning" icon title="จองแล้วจะเกินเกณฑ์การทำงานของคุณ" className="mt-0">
+              <ul className="list-disc pl-4">
+                {workWarn.list.map((w) => <li key={w}>{w}</li>)}
+              </ul>
+              <span className="mt-1 block text-xs">ยังจองได้ตามปกติ ถ้าตั้งใจทำเพิ่ม กดยืนยันได้เลย</span>
+            </Notice>
+          ) : null}
           <ul>
             {(results && !lostResponse ? results.map((r) => ({ r, s: slots.find((x) => x.id === r.id) })) : sorted.map((s) => ({ s, r: resultById.get(s.id) })))
               .map(({ s, r }, i) => (

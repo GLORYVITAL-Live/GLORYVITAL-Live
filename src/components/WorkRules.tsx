@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { CheckCircle2Icon } from "lucide-react";
-import { fmtMonthShort, num, parseKey } from "@/lib/format";
+import { fmtMonthShort, monthKey, monthLabel, num, parseKey } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { DEFAULT_RULE, RULE_FIELDS, ruleText, type WorkReport, type WorkRole, type WorkRule } from "@/lib/work-rules";
-import { AppDialog, DialogActions, DialogBody, api, useToast } from "@/components/shared";
+import { MyWorkRules } from "@/components/MyWorkRules";
+import { AppDialog, DialogActions, DialogBody, MonthNav, api, useToast } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -29,6 +30,7 @@ export function WorkRulesBody({ attempt, onCount }: { attempt: number; onCount?:
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [editing, setEditing] = useState<Person | null>(null);
+  const [preview, setPreview] = useState<Person | null>(null);
   useEffect(() => {
     let alive = true;
     api<Data>("/api/owner/work-rules")
@@ -69,10 +71,11 @@ export function WorkRulesBody({ attempt, onCount }: { attempt: number; onCount?:
         {report.people.map((p) => (
           <PersonRow
             key={p.id} p={p} report={report} canEdit={canEdit[p.role] && report.ruleReady}
-            onEdit={() => setEditing(p)}
+            onEdit={() => setEditing(p)} onPreview={() => setPreview(p)}
           />
         ))}
       </ul>
+      <PreviewDialog person={preview} onClose={() => setPreview(null)} />
       <p className="mt-2 text-xs text-muted-foreground">
         สัปดาห์ = จันทร์–อาทิตย์ · วันทำงาน = วันที่มีคิว · วันแคมเปญ = D-Day / PayDay (ป้ายวันจากชีตของทีม + ชื่อแคมเปญใน slot)
         · ลาป่วยของ Mc อ่านจากสรุปวันหยุดใต้ตารางห้องไลฟ์ (ช่อง Sick leave) แล้วลดเป้าวันละชั่วโมงต่อวัน
@@ -83,7 +86,7 @@ export function WorkRulesBody({ attempt, onCount }: { attempt: number; onCount?:
   );
 }
 
-function PersonRow({ p, report, canEdit, onEdit }: { p: Person; report: WorkReport; canEdit: boolean; onEdit: () => void }) {
+function PersonRow({ p, report, canEdit, onEdit, onPreview }: { p: Person; report: WorkReport; canEdit: boolean; onEdit: () => void; onPreview: () => void }) {
   const [showPast, setShowPast] = useState(false);
   const mine = report.issues.filter((x) => x.pid === p.id);
   const open = mine.filter((x) => !x.past), past = mine.filter((x) => x.past);
@@ -96,6 +99,7 @@ function PersonRow({ p, report, canEdit, onEdit }: { p: Person; report: WorkRepo
         {canEdit ? (
           <button type="button" onClick={onEdit} className="cursor-pointer text-xs font-semibold text-primary underline pointer-coarse:py-1">ตั้งเกณฑ์</button>
         ) : null}
+        <button type="button" onClick={onPreview} className="cursor-pointer text-xs font-semibold text-primary underline pointer-coarse:py-1">ดูแบบที่น้องเห็น</button>
       </div>
       {/* ชั่วโมง / slot ต่อเดือน เทียบเกณฑ์ */}
       <div className="mt-1 flex flex-wrap gap-1.5">
@@ -144,6 +148,24 @@ function PersonRow({ p, report, canEdit, onEdit }: { p: Person; report: WorkRepo
         )
       ) : null}
     </li>
+  );
+}
+
+// ---------- การ์ดที่น้องเห็นในตารางของฉัน ----------
+
+function PreviewDialog({ person, onClose }: { person: Person | null; onClose: () => void }) {
+  const [month, setMonth] = useState(() => monthKey());
+  return (
+    <AppDialog open={!!person} onClose={onClose} title={person ? `แบบที่ ${who(person)} เห็น` : "แบบที่น้องเห็น"}
+      description={'การ์ด "เกณฑ์การทำงานของฉัน" ในตารางของฉัน (น้องเห็นเฉพาะของตัวเอง)'}>
+      <MonthNav label={monthLabel(month)} onPrev={() => setMonth(monthKey(-1, month))} onNext={() => setMonth(monthKey(1, month))} />
+      <DialogBody>
+        {person ? <MyWorkRules key={person.id} open role={person.role} month={month} staffId={person.id} calendarOpen /> : null}
+      </DialogBody>
+      <DialogActions>
+        <Button variant="outline" onClick={onClose}>ปิด</Button>
+      </DialogActions>
+    </AppDialog>
   );
 }
 

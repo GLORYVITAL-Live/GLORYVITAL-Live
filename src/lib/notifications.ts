@@ -43,8 +43,8 @@ import { addDays, fmtDay, rangeText, type BookRange } from "@/lib/window";
  */
 
 export type NoteKind = "booked" | "cancelled" | "slot_open" | "changed" | "reminder" | "open_soon" | "proof" | "calendar" | "data" | "weekly" | "window" | "tawi" | "receipt" | "quota" | "loan" | "pay" | "training" | "work" | "test";
-/** หน้าที่เปิดเมื่อกด (guide = หน้าวิธีแชร์ปฏิทิน /guide · borrow = หน้าขอยืมของทีมอื่น) */
-export type NotePage = "home" | "owner" | "mc" | "admin" | "proof" | "guide" | "equipment" | "borrow" | "stats";
+/** หน้าที่เปิดเมื่อกด (guide = หน้าวิธีแชร์ปฏิทิน /guide · borrow = หน้าขอยืมของทีมอื่น · me = หน้าแรกของ Mc / Admin) */
+export type NotePage = "home" | "me" | "owner" | "mc" | "admin" | "proof" | "guide" | "equipment" | "borrow" | "stats";
 export type Note = { kind: NoteKind; title: string; body: string; page?: NotePage | null; dedupe?: string };
 type Side = "mc" | "admin";
 type Table = "mc_slots" | "admin_slots";

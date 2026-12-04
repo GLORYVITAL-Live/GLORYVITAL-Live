@@ -8,8 +8,8 @@ import { sheetsApi } from "@/lib/sheet";
 import { isTestAccount } from "@/lib/staff-check";
 import { createAdminClient } from "@/lib/supabase/server";
 import {
-  ISSUE_LABEL, assignWorkIssues, campaignDays, checkWork, leaveFromGrid, ruleOf, ruleText, workRange,
-  type WorkPerson, type WorkPersonRow, type WorkReport, type WorkRole, type WorkRule, type WorkSlot,
+  ISSUE_LABEL, OVERLOAD_KINDS, assignWorkIssues, campaignDays, checkWork, leaveFromGrid, ruleOf, ruleText, workRange,
+  type MyWork, type WorkPerson, type WorkPersonRow, type WorkReport, type WorkRole, type WorkRule, type WorkSlot,
 } from "@/lib/work-rules";
 
 // เกณฑ์ทำงานของ Mc / Admin ประจำ: โหลดคิว + วันแคมเปญ + วันลา แล้วตรวจด้วย src/lib/work-rules.ts
@@ -148,6 +148,54 @@ export async function workAssignWarnings(role: WorkRole, pid: number, target: { 
     .map((x) => `เกณฑ์${role === "mc" ? " Mc" : " Admin"} ประจำ: ${x.text}`);
 }
 
+// ---------- ของพนักงานประจำเอง (ตารางของฉัน + ตอนจองคิว) ----------
+
+/** การ์ดเกณฑ์ทำงานของตัวเอง เดือนที่เลือก · ไม่ใช่พนักงานประจำ = null */
+export async function myWork(role: WorkRole, pid: number, month: string, today = bkkToday()): Promise<MyWork | null> {
+  const db = createAdminClient();
+  const { people } = await salaried(db, [role], [pid]);
+  const p = people[0];
+  if (!p) return null;
+  const range = workRange([month]);
+  // วันลาใช้หักเป้าชั่วโมง + บอกวันหยุดในปฏิทินของการ์ด · อ่านชีตไม่ได้ = ยังแสดงอย่างอื่นได้
+  const [slots, campaign, leaveRes] = await Promise.all([
+    workSlots(db, people, range), loadCampaign(db, range),
+    leaveOf([month]).catch((err) => ({ data: new Map<string, Map<string, string>>(), error: String((err as Error)?.message ?? err) })),
+  ]);
+  const leave = leaveRes.data.get(nameKey(p.name)) ?? new Map<string, string>();
+  const { issues, usage } = checkWork({ people, slots, months: [month], campaign, leave: new Map([[p.id, leave]]), range });
+  const days = new Map<string, { date: string; hours: number; slots: number }>();
+  for (const s of slots) {
+    const d = days.get(s.date) ?? { date: s.date, hours: 0, slots: 0 };
+    d.hours += s.hours;
+    d.slots++;
+    days.set(s.date, d);
+  }
+  return {
+    today, month, role, rule: p.rule, usage: usage.get(p.id)?.[0] ?? null,
+    days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)),
+    leave: [...leave].filter(([d]) => d.startsWith(`${month}-`)).sort().map(([date, text]) => ({ date, text })),
+    campaign: [...campaign].filter(([d]) => d >= range.from && d <= range.to).sort().map(([date, name]) => ({ date, name })),
+    issues: issues.map((x) => ({ ...x, past: x.to < today })),
+    leaveError: leaveRes.error,
+  };
+}
+
+/**
+ * ตอนพนักงานประจำจองคิวเอง: จองคิวเหล่านี้แล้วจะผิดเกณฑ์เรื่องไหน (เตือน ไม่ห้ามจอง) · ไม่ใช่พนักงานประจำ = []
+ *   targets = วัน + ชั่วโมงของคิวที่เลือก
+ */
+export async function myBookWarnings(role: WorkRole, pid: number, targets: { date: string; hours: number }[]) {
+  if (!targets.length) return [];
+  const db = createAdminClient();
+  const { people } = await salaried(db, [role], [pid]);
+  if (!people.length) return [];
+  const months = [...new Set(targets.map((t) => t.date.slice(0, 7)))].sort();
+  const range = workRange(months);
+  const [slots, campaign] = await Promise.all([workSlots(db, people, range), loadCampaign(db, range)]);
+  return assignWorkIssues({ people, slots, months, campaign, range }, targets.map((t) => ({ pid, ...t }))).map((x) => x.text);
+}
+
 /** เกณฑ์ที่ตั้งไว้ของคนนี้ (ไว้บันทึกประวัติตอนแก้) */
 export async function workRuleOf(id: number): Promise<{ role: WorkRole; name: string; salaried: boolean; rule: WorkRule; raw: unknown } | null> {
   const { data, error } = await createAdminClient().from("staff").select("role, name, is_salaried, work_rule").eq("id", id).maybeSingle();
@@ -174,6 +222,9 @@ export async function sendWorkAlerts(now = Date.now(), dryRun = false) {
   const report = await workReport(["mc", "admin"], today);
   if (!report.issues.length) return { sent: 0, items: [] };
   const owners = { mc: await ownerEmails("mc"), admin: await ownerEmails("admin") };
+  // อีเมลของพนักงานประจำเอง: แจ้งเรื่องที่เกินเกณฑ์ (ไม่แจ้ง "ขาดเป้า") — ผู้ใช้ขอ 2026-12-04 · ใช้คำว่า "เกณฑ์" ไม่ใช่ "สุขภาพ"
+  const { data: staffRows } = await createAdminClient().from("staff").select("id, email").in("id", report.people.map((p) => p.id));
+  const selfEmail = new Map((staffRows ?? []).filter((s) => s.email).map((s) => [Number(s.id), String(s.email).trim().toLowerCase()]));
   const items: (Note & { email: string })[] = [];
   for (const x of report.issues) {
     if (x.past || (x.kind === "month_under" && !x.from.startsWith(today.slice(0, 7)))) continue;
@@ -184,6 +235,15 @@ export async function sendWorkAlerts(now = Date.now(), dryRun = false) {
       items.push({
         email, kind: "work", page: "home", dedupe: `work:${x.key}:${x.text}`,
         title: `${ISSUE_LABEL[x.kind]}: ${who}`, body: `${x.text}\nเกณฑ์ ${ruleText(p.rule)}`,
+      });
+    }
+    const self = selfEmail.get(p.id);
+    if (self && OVERLOAD_KINDS.includes(x.kind) && !owners[p.role].includes(self)) {
+      items.push({
+        // กดแล้วเปิดหน้าแรกของน้อง (มีการ์ดเกณฑ์การทำงานของฉัน)
+        email: self, kind: "work", page: "me", dedupe: `workself:${x.key}:${x.text}`,
+        title: `เกินเกณฑ์การทำงานของคุณ: ${ISSUE_LABEL[x.kind]}`,
+        body: `${x.text}\nเกณฑ์ของคุณ ${ruleText(p.rule)}\nถ้าคิวนี้ไม่ได้ตั้งใจ แจ้งทีมงานได้เลย`,
       });
     }
   }

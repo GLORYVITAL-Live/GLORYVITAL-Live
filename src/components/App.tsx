@@ -25,6 +25,7 @@ const Nothing = () => null;
 const CeoLive = dynamic(() => import("@/components/CeoLive").then((m) => m.CeoLive), { loading: Loading });
 const EquipmentPage = dynamic(() => import("@/components/EquipmentPage").then((m) => m.EquipmentPage), { loading: Loading });
 const HomeView = dynamic(() => import("@/components/HomeView").then((m) => m.HomeView), { loading: Loading });
+const StaffHome = dynamic(() => import("@/components/StaffHome").then((m) => m.StaffHome), { loading: Loading });
 const LiveStats = dynamic(() => import("@/components/LiveStats").then((m) => m.LiveStats), { loading: Loading });
 const OwnerView = dynamic(() => import("@/components/OwnerView").then((m) => m.OwnerView), { loading: Loading });
 const PerformanceView = dynamic(() => import("@/components/PerformanceView").then((m) => m.PerformanceView), { loading: Loading });
@@ -69,6 +70,12 @@ export const MODES = {
     hint: "งานที่ต้องทำในหน้าเดียว: ไลฟ์วันนี้ · slot ที่ยังไม่มีคน · หลักฐานและ GMV ที่ค้าง · แคมเปญถัดไป · ข้อมูลที่ควรแก้",
     rule: "",
   },
+  // หน้าแรกของ Mc / Admin (StaffHome · ผู้ใช้ขอ 2026-12-04)
+  me: {
+    sub: "Home", title: "หน้าแรก", label: "หน้าแรก",
+    hint: "คิวของฉันวันนี้ / พรุ่งนี้ · สรุปเดือนนี้ · งานที่ต้องทำ",
+    rule: "",
+  },
   proof: {
     sub: "Live proof", title: "หลักฐานไลฟ์", label: "หลักฐานไลฟ์",
     hint: "แนบรูปแดชบอร์ด TikTok LIVE พร้อมเวลาเริ่ม–จบไลฟ์จริงของแต่ละ slot ใช้เป็นหลักฐานทำเบิก",
@@ -110,21 +117,21 @@ export const MODES = {
  * หน้าที่เลือกได้จากเมนู = บทบาท + หน้าหลักฐานไลฟ์ (Admin ทุกคน / Owner ฝั่ง Mc) + สถิติไลฟ์ / Plan Slot Live (Owner ที่ติ๊กสิทธิ์)
  *   + CEO Live (บัญชี Marketing — Owner ดูได้ที่แท็บ CEO Live ในหน้าสถิติไลฟ์) + เทรนนิ่ง (ทุกคน)
  */
-type Page = Role | "home" | "proof" | "stats" | "plan" | "ceo" | "equipment" | "training" | "borrow";
+type Page = Role | "home" | "me" | "proof" | "stats" | "plan" | "ceo" | "equipment" | "training" | "borrow";
 /** ลำดับในเมนูเลือกหน้า */
-const PAGE_ORDER: Page[] = ["home", "owner", "stats", "ceo", "plan", "mc", "admin", "proof", "equipment", "borrow", "training"];
+const PAGE_ORDER: Page[] = ["home", "me", "owner", "stats", "ceo", "plan", "mc", "admin", "proof", "equipment", "borrow", "training"];
 /** ชื่อสั้น + ไอคอนในแถบเมนู */
 const PAGE_SHORT: Record<Page, string> = {
-  home: "หน้าแรก", owner: "เจ้าของ", stats: "Analytics", ceo: "CEO Live", plan: "แพลน slot", mc: "Mc", admin: "Admin", proof: "หลักฐานไลฟ์", equipment: "อุปกรณ์",
+  home: "หน้าแรก", me: "หน้าแรก", owner: "เจ้าของ", stats: "Analytics", ceo: "CEO Live", plan: "แพลน slot", mc: "Mc", admin: "Admin", proof: "หลักฐานไลฟ์", equipment: "อุปกรณ์",
   training: "เทรนนิ่ง", borrow: "ขอยืม",
 };
 const PAGE_ICON: Record<Page, LucideIcon> = {
-  home: HouseIcon, owner: BriefcaseIcon, stats: ChartColumnIcon, ceo: CrownIcon, plan: CalendarRangeIcon, mc: MicIcon, admin: HeadsetIcon, proof: CameraIcon, equipment: PackageIcon,
+  home: HouseIcon, me: HouseIcon, owner: BriefcaseIcon, stats: ChartColumnIcon, ceo: CrownIcon, plan: CalendarRangeIcon, mc: MicIcon, admin: HeadsetIcon, proof: CameraIcon, equipment: PackageIcon,
   training: GraduationCapIcon, borrow: PackageOpenIcon,
 };
 /** กลุ่มในเมนูด้านซ้าย (จอคอม) */
 const PAGE_GROUP: Record<Page, string> = {
-  home: "ภาพรวม", stats: "ภาพรวม", ceo: "ภาพรวม",
+  home: "ภาพรวม", me: "ภาพรวม", stats: "ภาพรวม", ceo: "ภาพรวม",
   owner: "งานไลฟ์", plan: "งานไลฟ์", mc: "งานไลฟ์", admin: "งานไลฟ์", proof: "งานไลฟ์",
   equipment: "อื่นๆ", borrow: "อื่นๆ", training: "อื่นๆ",
 };
@@ -169,9 +176,12 @@ function useLiveCount(live: [number, number][] | undefined) {
 }
 
 /** หน้าที่เป็นข้อมูล / กราฟ: เปลี่ยนหน้าแล้วเบลอแล้วค่อยชัด (globals.css .page-blur) */
-const DATA_PAGES: Page[] = ["home", "stats", "ceo"];
+const DATA_PAGES: Page[] = ["home", "me", "stats", "ceo"];
 
 const ROLE_KEY = PAGE_KEY;
+/** หน้าแรกของ Mc / Admin: บทบาทที่ดูอยู่ (บัญชีที่เป็นทั้งสองบทบาท) + พาไปหน้าแรกครั้งแรกหลังมีหน้านี้ (ครั้งเดียวต่อเครื่อง) */
+const HOME_ROLE_KEY = "glory_home_role";
+const HOME_INTRO_KEY = "glory_home_intro";
 const THEME_KEY = "glory_booking_theme";
 /** แท็บที่เปิดค้างในหน้า Analytics (คีย์เดียวกับ TAB_KEY ใน LiveStats) */
 const STATS_TAB_KEY = "glory_live_stats_tab";
@@ -213,8 +223,9 @@ function Shell({ me }: { me: Me | null }) {
   const costAccess = !!me?.owner && (me.owner.mc || me.owner.admin || me.owner.plan);
   const roles = rolesOf(me).filter((r) => !(ownerPage && isPreview(me, r)));
   const pages: Page[] = [
-    // หน้าแรก (งานค้าง): Owner ที่จัดการ Mc หรือ Admin
+    // หน้าแรก (งานค้าง): Owner ที่จัดการ Mc หรือ Admin · หน้าแรกของตัวเอง: Mc / Admin (เป็น Owner ด้วย = เมนู "งานของฉัน")
     ...(ownerPage ? ["home" as const] : []),
+    ...(me?.mc || me?.admin ? ["me" as const] : []),
     ...roles,
     ...(me && (me.admin || me.owner?.see.mc || me.owner?.see.proofs) ? ["proof" as const] : []),
     // Analytics = สถิติไลฟ์ (Owner ที่ติ๊ก Data analytics) + แท็บ Cost / ROI (Owner ที่เห็นตัวเลขเงินอย่างน้อยหนึ่งส่วน) — มีอย่างใดอย่างหนึ่งก็เข้าได้
@@ -259,6 +270,26 @@ function Shell({ me }: { me: Me | null }) {
   const savedBoard = useLocal(BOARD_KEY);
   const board: Board | null = boards.find((b) => b === savedBoard) ?? boards[0] ?? null;
   const noBoard = (role === "mc" || role === "admin") && !board;
+  // หน้าแรกของ Mc / Admin: บทบาทที่ดูอยู่ (บัญชีที่เป็นทั้งสองบทบาท = สลับได้ จำไว้ในเครื่อง)
+  const homeRoles = (["mc", "admin"] as const).filter((r) => !!me?.[r]);
+  const savedHomeRole = useLocal(HOME_ROLE_KEY);
+  const homeRole = homeRoles.find((r) => r === savedHomeRole) ?? homeRoles[0] ?? null;
+  // ตารางของฉัน / เอกสารทำเบิก / กฎ ใช้บทบาทของหน้าที่เปิดอยู่ (หน้าแรกของตัวเอง = บทบาทที่ดูอยู่)
+  const mineRole: "mc" | "admin" | null = (role === "mc" || role === "admin") && !preview ? role : page === "me" ? homeRole : null;
+  // จอง / รับคิวผ่านเว็บได้: มีหน้าจอง และ (Mc หรือ Admin เสริม — Admin ประจำคิวจัดโดยทีมงาน)
+  const homeCanBook = !!homeRole && boardsOf(me, homeRole).length > 0 && (homeRole === "mc" || !!me?.admin?.isExtra);
+  useEffect(() => {
+    // ครั้งแรกหลังมีหน้าแรกของ Mc / Admin: พาไปหน้าแรกหนึ่งครั้ง (ต่อจากนั้นเปิดหน้าที่ใช้ล่าสุดตามเดิม)
+    // เป็น Owner ด้วย (มีหน้าแรกของเจ้าของ) = เปิดหน้าเดิมตามปกติ
+    if (!pageKey.split(",").includes("me") || pageKey.split(",").includes("home")) return;
+    try {
+      if (localStorage.getItem(HOME_INTRO_KEY)) return;
+      localStorage.setItem(HOME_INTRO_KEY, "1");
+    } catch {
+      return;
+    }
+    writeLocal(ROLE_KEY, "me");
+  }, [pageKey]);
   const [myOpen, setMyOpen] = useState(false);
   const [docsOpen, setDocsOpen] = useState(false);
   const [rulesManual, setRulesManual] = useState(false);
@@ -296,7 +327,7 @@ function Shell({ me }: { me: Me | null }) {
 
   function setRole(next: Page) {
     writeLocal(ROLE_KEY, next);
-    toast(`ไปที่ ${MODES[next].label} แล้ว`);
+    toast(`ไปที่ ${next === "me" ? mineTitle : MODES[next].label} แล้ว`);
   }
 
   // จากหน้าแรก: ไปหน้าที่เกี่ยวข้อง (หน้าเจ้าของ เปิดแท็บที่ต้องการ)
@@ -349,6 +380,7 @@ function Shell({ me }: { me: Me | null }) {
   // ลงทะเบียนแล้ว = มีหน้าที่เปิดได้อย่างน้อยหนึ่งหน้า (รวม Owner ที่ติ๊กแค่ Data analytics / หลักฐานไลฟ์ ซึ่งไม่มีหน้าเจ้าของ)
   const registered = pages.length > 0;
   const name = me && role ? displayName(me, role)
+    : me && page === "me" && homeRole ? displayName(me, homeRole)
     : me && page === "proof" ? me.owner?.name || me.admin?.name || ""
       : me && (page === "home" || page === "stats" || page === "plan") ? me.owner?.name || ""
         : me && page === "ceo" ? me.marketing?.name || ""
@@ -359,7 +391,9 @@ function Shell({ me }: { me: Me | null }) {
   // เมนูหน้า: จอกว้าง = แถบปุ่มใต้หัวเว็บ / มือถือ = แถบล่าง (หน้าจองคิวมีแถบจองอยู่ล่างแล้ว จึงใช้แถบบนแทน)
   const showNav = pages.length > 1 && !!page;
   const bottomNav = showNav && role !== "mc" && role !== "admin";
-  const navLabel = (p: Page) => `${PAGE_SHORT[p]}${(p === "mc" || p === "admin") && isPreview(me, p) ? " (ดู)" : ""}`;
+  // หน้าแรกของ Mc / Admin ที่เป็น Owner ด้วย (มีหน้าแรกของเจ้าของอยู่แล้ว) = "งานของฉัน"
+  const mineTitle = pages.includes("home") ? "งานของฉัน" : MODES.me.title;
+  const navLabel = (p: Page) => p === "me" ? mineTitle : `${PAGE_SHORT[p]}${(p === "mc" || p === "admin") && isPreview(me, p) ? " (ดู)" : ""}`;
 
   // ป้ายตัวเลขงานค้างบนเมนู + เมนูด้านซ้ายบนจอคอม (ตั้งแต่ 1024px · ย่อได้ จำไว้ในเครื่อง)
   const { badges, live } = useBadges(registered && showNav, page);
@@ -372,8 +406,8 @@ function Shell({ me }: { me: Me | null }) {
   const sideCollapsed = useLocal(SIDE_KEY) === "1";
   const sideW = showNav ? (sideCollapsed ? SIDE_W.closed : SIDE_W.open) : 0;
 
-  // หน้าหลักฐานไลฟ์ไม่มีบทบาท (role = null) จึงเปิดตารางของฉันไม่ได้
-  const canOpenMine = registered && !!role && role !== "owner" && !preview;
+  // หน้าหลักฐานไลฟ์ไม่มีบทบาท (role = null) จึงเปิดตารางของฉันไม่ได้ · หน้าแรกของตัวเอง = บทบาทที่ดูอยู่
+  const canOpenMine = registered && !!mineRole;
   return (
     // --side-w = ความกว้างเมนูด้านซ้าย: เนื้อหาเว้นที่ให้ + แถบล่างที่ fixed (globals.css .app-bar) ไม่ไปทับเมนู
     <div
@@ -480,7 +514,7 @@ function Shell({ me }: { me: Me | null }) {
       ) : null}
 
       <section className="pt-4 pb-3">
-        <h1 className="text-2xl font-bold sm:text-[28px]">{mode?.title ?? "ตารางไลฟ์ GLORY VITAL"}</h1>
+        <h1 className="text-2xl font-bold sm:text-[28px]">{page === "me" ? mineTitle : mode?.title ?? "ตารางไลฟ์ GLORY VITAL"}</h1>
         {/* หน้าจอง (Mc / Admin) บนมือถือ: ซ่อนคำอธิบายวิธีใช้ ให้ slot ขึ้นมาในจอแรก (กฎดูได้ที่ "กฎการทำงาน") */}
         <p className={cn("mt-1 text-sm text-muted-foreground", (role === "mc" || role === "admin") && !noBoard && "max-sm:hidden")}>
           {noBoard
@@ -509,7 +543,7 @@ function Shell({ me }: { me: Me | null }) {
       {mode?.rule ? <Notice>{mode.rule}</Notice> : null}
 
       {/* เอกสารทำเบิก: ป้ายเตือนถ้ายังไม่ส่ง + หน้าต่างส่ง / แก้ (เปิดจาก "ตารางของฉัน" ได้ด้วย) · อยู่นอกกล่องเปลี่ยนหน้า สลับ Mc ↔ Admin ไม่ต้องโหลดใหม่ */}
-      {me && (role === "mc" || role === "admin") && !preview ? <PayDocs open={docsOpen} onOpenChange={setDocsOpen} /> : null}
+      {me && mineRole ? <PayDocs open={docsOpen} onOpenChange={setDocsOpen} /> : null}
       {/* เปลี่ยนหน้า = เนื้อหาจางเข้า (globals.css .page-in) */}
       <div key={page ?? "none"} className={cn("page-in", page && DATA_PAGES.includes(page) && "page-blur")}>
       {me?.owner && role === "owner" ? <OwnerTabs me={me} /> : null}
@@ -521,6 +555,14 @@ function Shell({ me }: { me: Me | null }) {
         </>
       ) : null}
       {me && registered && page === "home" ? <HomeView go={goTo} /> : null}
+      {me && registered && page === "me" && homeRole ? (
+        <StaffHome
+          role={homeRole} roles={homeRoles} onRole={(r) => writeLocal(HOME_ROLE_KEY, r)}
+          onOpenMine={() => setMyOpen(true)} onOpenRules={() => setRulesManual(true)}
+          onGo={(p) => { writeLocal(ROLE_KEY, p); window.scrollTo({ top: 0 }); }}
+          canBook={homeCanBook} proofCount={badges.proof ?? 0}
+        />
+      ) : null}
       {me && registered && page === "proof" ? <ProofPage /> : null}
       {me && registered && page === "stats" ? <LiveStats readOnly={!me.owner?.analytics} analytics={!!me.owner?.see.analytics} cost={costAccess} only={me.owner?.analyticsPlatform ?? null} /> : null}
       {me && registered && page === "plan" ? <PlanSlots readOnly={!me.owner?.plan} release={{ mc: !!me.owner?.mc, admin: !!me.owner?.admin }} /> : null}
@@ -533,18 +575,18 @@ function Shell({ me }: { me: Me | null }) {
       ) : null}
       </div>
 
-      {me && (role === "mc" || role === "admin") && !preview ? (
+      {me && mineRole ? (
         <>
           <MySchedule
             open={myOpen}
             onClose={() => setMyOpen(false)}
-            role={role}
-            who={displayName(me, role)}
+            role={mineRole}
+            who={displayName(me, mineRole)}
             onOpenRules={() => setRulesManual(true)}
             onOpenPayDocs={() => { setMyOpen(false); setDocsOpen(true); }}
-            canBook={!noBoard}
+            canBook={page === "me" ? homeCanBook : !noBoard}
           />
-          <RulesDialog open={rulesOpen} onClose={closeRules} role={role} who={displayName(me, role)} />
+          <RulesDialog open={rulesOpen} onClose={closeRules} role={mineRole} who={displayName(me, mineRole)} />
         </>
       ) : null}
       <ToTop raised={bottomNav} />

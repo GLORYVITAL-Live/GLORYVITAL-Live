@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
-  DEFAULT_RULE, assignWorkIssues, campaignDays, checkWork, cleanRule, leaveFromGrid, ruleOf, ruleText, workRange,
+  DEFAULT_RULE, assignWorkIssues, campaignDays, campaignWeekLimit, campaignWeeks, checkWork, cleanRule, leaveFromGrid, ruleOf, ruleText,
+  workHealth, workRange,
   type WorkPerson, type WorkSlot,
 } from "@/lib/work-rules";
 
@@ -26,7 +27,23 @@ describe("เกณฑ์ต่อคน", () => {
   });
   test("ข้อความสรุปเกณฑ์", () => {
     expect(ruleText(DEFAULT_RULE.mc)).toBe("≤ 6 ชม./วัน · 120 ชม./เดือน");
-    expect(ruleText(ruleOf("admin", { dayHours: 4, daySlots: 2, monthHours: 80 }))).toBe("≤ 4 ชม. · 2 slot/วัน · ≤ 80 ชม./เดือน · ทำ ≤ 5 วัน/สัปดาห์ (แคมเปญ 6) · หยุดติดกัน");
+    expect(ruleText(ruleOf("admin", { dayHours: 4, daySlots: 2, monthHours: 80 })))
+      .toBe("≤ 4 ชม. · 2 slot/วัน · ≤ 80 ชม./เดือน · ทำ ≤ 5 วัน/สัปดาห์ (ช่วงแคมเปญ D-Day / PayDay 6 วัน) · หยุดติดกัน");
+    // ปกติกับช่วงแคมเปญเท่ากัน = ไม่ต้องบอกแยก
+    expect(ruleText(ruleOf("admin", { weekDays: 6, campaignWeekDays: 6, restTogether: false }))).toBe("≤ 6 ชม./วัน · ทำ ≤ 6 วัน/สัปดาห์");
+    expect(campaignWeekLimit(DEFAULT_RULE.admin)).toBe(6);
+    expect(campaignWeekLimit(DEFAULT_RULE.mc)).toBeNull();
+  });
+  test("สัปดาห์ช่วงแคมเปญของเดือน (จันทร์–อาทิตย์ · สัปดาห์คาบเดือนนับด้วย)", () => {
+    const camp = [
+      { date: "2026-12-12", name: "12.12" }, { date: "2026-12-25", name: "PayDay" }, { date: "2026-12-26", name: "PayDay" },
+      { date: "2026-11-30", name: "PayDay" }, { date: "2026-11-11", name: "11.11" },
+    ];
+    expect(campaignWeeks(camp, "2026-12")).toEqual([
+      { from: "2026-11-30", to: "2026-12-06", text: "30 พ.ย.–6 ธ.ค.", names: ["PayDay"] },
+      { from: "2026-12-07", to: "2026-12-13", text: "7–13 ธ.ค.", names: ["12.12"] },
+      { from: "2026-12-21", to: "2026-12-27", text: "21–27 ธ.ค.", names: ["PayDay"] },
+    ]);
   });
 });
 
@@ -92,6 +109,38 @@ describe("ตรวจตารางคิว", () => {
     expect(assignWorkIssues({ ...base, slots }, { pid: 1, date: "2026-12-12", hours: 2 }).map((x) => x.kind)).toEqual(["week_days"]);
     // เพิ่มวันที่ 11 อีก slot = ชั่วโมงวันนั้นเพิ่ม (ข้อความเปลี่ยน) → บอก
     expect(assignWorkIssues({ ...base, slots }, { pid: 1, date: "2026-12-11", hours: 2 }).map((x) => x.text)).toEqual(["ศ. 11 ธ.ค. 6 ชม. 3 slot (เกิน 4 ชม./วัน)"]);
+  });
+
+  test("จองหลายคิวพร้อมกัน: รวมทุกคิวที่เลือกก่อนตรวจ", () => {
+    const base = { people: [mc(1)], months: DEC, campaign: new Map<string, string>(), range: workRange(DEC) };
+    const slots = days(1, { 2: 1 }, 4);
+    // คิวละ 2 ชม. ทีละคิวไม่เกิน 6 ชม. แต่ 2 คิวในวันเดียวกัน = 8 ชม.
+    const two = [{ pid: 1, date: "2026-12-02", hours: 2 }, { pid: 1, date: "2026-12-02", hours: 2 }];
+    expect(assignWorkIssues({ ...base, slots }, two[0])).toEqual([]);
+    expect(assignWorkIssues({ ...base, slots }, two).map((x) => x.text)).toEqual(["พ. 2 ธ.ค. 8 ชม. 3 slot (เกิน 6 ชม./วัน)"]);
+  });
+});
+
+describe("เทียบเกณฑ์ของตัวเอง (การ์ดเกณฑ์การทำงานของฉัน)", () => {
+  const month = (hours: number, slots: number, target: number | null = null) => ({ month: "2026-12", hours, slots, days: 10, sick: 0, target });
+  test("เพดานต่อเดือน: อยู่ในเกณฑ์ / ใกล้ถึง (≥ 90%) / เกิน", () => {
+    const rule = ruleOf("admin", { monthHours: 80, monthSlots: 60 });
+    expect(workHealth(rule, month(40, 20), [])).toMatchObject({ level: "ok" });
+    const near = workHealth(rule, month(72, 20), []);
+    expect(near.level).toBe("near");
+    expect(near.meters.map((m) => m.state)).toEqual(["near", "ok"]);
+    expect(workHealth(rule, month(70, 61), []).level).toBe("over");
+  });
+  test("เป้าชั่วโมง (Mc ประจำ): ยังไม่ถึงเป้า ≠ ปัญหา · เกินเป้าเต็ม = เกิน · มีเรื่องเกินต่อวัน = เกิน", () => {
+    const rule = ruleOf("mc", null);
+    expect(workHealth(rule, month(96, 30, 120), [])).toMatchObject({ level: "ok", meters: [{ key: "hours", state: "under", limit: 120, target: true }] });
+    // ลาป่วย 1 วัน เป้าเหลือ 114 → ทำ 116 = ครบเป้า (ยังไม่เกิน 120)
+    expect(workHealth(rule, month(116, 30, 114), []).meters[0].state).toBe("done");
+    expect(workHealth(rule, month(126, 30, 120), []).level).toBe("over");
+    expect(workHealth(rule, month(60, 20, 120), [{ kind: "day" }]).level).toBe("over");
+    // ขาดเป้าอย่างเดียว ไม่นับว่าเกินเกณฑ์
+    expect(workHealth(rule, month(60, 20, 120), [{ kind: "month_under" }]).level).toBe("ok");
+    expect(workHealth(rule, null, []).meters).toEqual([]);
   });
 });
 

@@ -1,7 +1,7 @@
-import { fail, ok, requireOwner } from "@/lib/api";
+import { fail, monthRange, ok, requireOwner } from "@/lib/api";
 import { createAdminClient } from "@/lib/supabase/server";
 import { DEFAULT_RULE, cleanRule, ruleText, type WorkRole } from "@/lib/work-rules";
-import { WORK_RULE_SQL, workReport, workRuleOf } from "@/lib/work-rules-db";
+import { WORK_RULE_SQL, myWork, workReport, workRuleOf } from "@/lib/work-rules-db";
 
 // เกณฑ์ทำงานของ Mc / Admin ประจำ (การ์ดในหน้าแรกของเจ้าของ)
 //   GET    รายงาน เดือนนี้ + เดือนหน้า: ชั่วโมง / slot ต่อเดือนของแต่ละคน + เรื่องที่ผิดเกณฑ์ (เฉพาะฝั่งที่ดูได้)
@@ -9,11 +9,23 @@ import { WORK_RULE_SQL, workReport, workRuleOf } from "@/lib/work-rules-db";
 
 export const maxDuration = 60;
 
-export async function GET() {
+export async function GET(request: Request) {
   const r = await requireOwner("บัญชีนี้ไม่มีสิทธิ์ดูเกณฑ์ทำงาน", "read");
   if ("res" in r) return r.res;
   const see = r.me.owner!.see;
   const roles: WorkRole[] = [...(see.mc ? ["mc" as const] : []), ...(see.admin ? ["admin" as const] : [])];
+  const params = new URL(request.url).searchParams;
+  // ?id=&month= → การ์ด "เกณฑ์การทำงานของฉัน" ของคนนี้ แบบที่น้องเห็นในตารางของฉัน (ปุ่ม "ดูแบบที่น้องเห็น")
+  if (params.has("id")) {
+    const id = Number(params.get("id"));
+    try {
+      const cur = Number.isInteger(id) && id > 0 ? await workRuleOf(id) : null;
+      if (!cur || !roles.includes(cur.role)) return fail("ไม่พบรายชื่อนี้ หรือบัญชีนี้ไม่มีสิทธิ์ดูฝั่งนี้", 404);
+      return ok({ work: await myWork(cur.role, id, monthRange(params.get("month")).key) });
+    } catch (err) {
+      return fail((err as Error).message, 500);
+    }
+  }
   try {
     const report = await workReport(roles);
     return ok({ report, canEdit: r.scope.edit, defaults: DEFAULT_RULE });

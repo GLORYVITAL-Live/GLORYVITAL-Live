@@ -76,16 +76,19 @@ export function ruleOf(role: WorkRole, raw: unknown): WorkRule {
 
 const hrs = (h: number) => (Number.isInteger(h) ? String(h) : h.toFixed(1).replace(/\.0$/, ""));
 
-/** สรุปเกณฑ์เป็นข้อความสั้น เช่น "≤ 4 ชม. · 2 slot/วัน · ≤ 80 ชม./เดือน · ทำ ≤ 5 วัน/สัปดาห์ (แคมเปญ 6) หยุดติดกัน" */
+/** สัปดาห์ที่มีวันแคมเปญทำได้ต่างจากสัปดาห์ปกติไหม (เช่น Admin ประจำ ปกติ 5 วัน · ช่วงแคมเปญ 6 วัน) · null = ไม่ต่าง */
+export const campaignWeekLimit = (r: WorkRule) =>
+  r.weekDays && r.campaignWeekDays && r.campaignWeekDays !== r.weekDays ? r.campaignWeekDays : null;
+
+/** สรุปเกณฑ์เป็นข้อความสั้น เช่น "≤ 4 ชม. · 2 slot/วัน · ≤ 80 ชม./เดือน · ทำ ≤ 5 วัน/สัปดาห์ (ช่วงแคมเปญ D-Day / PayDay 6 วัน) · หยุดติดกัน" */
 export function ruleText(r: WorkRule) {
   const day = [r.dayHours ? `${hrs(r.dayHours)} ชม.` : "", r.daySlots ? `${r.daySlots} slot` : ""].filter(Boolean).join(" · ");
   const month = [
     r.monthHours ? (r.monthTarget ? `${hrs(r.monthHours)} ชม.` : `≤ ${hrs(r.monthHours)} ชม.`) : "",
     r.monthSlots ? `≤ ${r.monthSlots} slot` : "",
   ].filter(Boolean).join(" · ");
-  const week = r.weekDays
-    ? `ทำ ≤ ${r.weekDays} วัน/สัปดาห์${r.campaignWeekDays && r.campaignWeekDays !== r.weekDays ? ` (แคมเปญ ${r.campaignWeekDays})` : ""}`
-    : "";
+  const camp = campaignWeekLimit(r);
+  const week = r.weekDays ? `ทำ ≤ ${r.weekDays} วัน/สัปดาห์${camp ? ` (ช่วงแคมเปญ D-Day / PayDay ${camp} วัน)` : ""}` : "";
   return [
     day ? `≤ ${day}/วัน` : "",
     month ? `${month}/เดือน` : "",
@@ -191,6 +194,24 @@ export function weekText(from: string, to: string) {
   return from.slice(0, 7) === to.slice(0, 7)
     ? `${Number(from.slice(8))}–${fmtDayMonth.format(parseKey(to))}`
     : `${fmtDayMonth.format(parseKey(from))}–${fmtDayMonth.format(parseKey(to))}`;
+}
+
+/**
+ * สัปดาห์ (จันทร์–อาทิตย์) ที่มีวันแคมเปญและคาบเดือนนี้ = สัปดาห์ที่ทำงานได้ campaignWeekDays วัน
+ *   คืน [{ from: จันทร์, to: อาทิตย์, text: "7–13 ธ.ค.", names: ["12.12"] }] เรียงตามวัน
+ */
+export function campaignWeeks(campaign: { date: string; name: string }[], month: string) {
+  const first = `${month}-01`, last = lastDay(month);
+  const weeks = new Map<string, string[]>();
+  for (const c of [...campaign].sort((a, b) => a.date.localeCompare(b.date))) {
+    const mon = weekStart(c.date), sun = addDays(mon, 6);
+    if (sun < first || mon > last) continue;
+    const names = weeks.get(mon) ?? [];
+    if (!names.includes(c.name)) names.push(c.name);
+    weeks.set(mon, names);
+  }
+  return [...weeks].sort(([a], [b]) => a.localeCompare(b))
+    .map(([mon, names]) => ({ from: mon, to: addDays(mon, 6), text: weekText(mon, addDays(mon, 6)), names }));
 }
 
 /** ช่วงวันที่ต้องโหลดคิวมาตรวจเดือนเหล่านี้: ตั้งแต่วันก่อนจันทร์แรก ถึงวันหลังอาทิตย์สุดท้าย (ดูวันหยุดติดกันข้ามสัปดาห์) */
@@ -303,15 +324,71 @@ export function checkWork(input: {
 }
 
 /**
- * ตอนจะใส่คนนี้ในคิวใหม่: เรื่องที่จะเกิดขึ้นใหม่ / แย่ลง (ข้อความเปลี่ยน) ที่เกี่ยวกับวัน / สัปดาห์ / เดือนของคิวนั้น
- *   ไม่รวม "ขาดเป้า" (ใส่คิวเพิ่มไม่ทำให้ขาด)
+ * ตอนจะใส่คนนี้ในคิวใหม่ (คิวเดียว หรือหลายคิวพร้อมกันตอน Mc จองเอง): เรื่องที่จะเกิดขึ้นใหม่ / แย่ลง (ข้อความเปลี่ยน)
+ *   ที่เกี่ยวกับวัน / สัปดาห์ / เดือนของคิวเหล่านั้น · ไม่รวม "ขาดเป้า" (ใส่คิวเพิ่มไม่ทำให้ขาด)
  */
-export function assignWorkIssues(input: Parameters<typeof checkWork>[0], target: WorkSlot) {
+export function assignWorkIssues(input: Parameters<typeof checkWork>[0], target: WorkSlot | WorkSlot[]) {
+  const list = Array.isArray(target) ? target : [target];
   const before = new Map(checkWork(input).issues.map((x) => [x.key, x.text]));
-  const after = checkWork({ ...input, slots: [...input.slots, target] }).issues;
-  return after.filter((x) => x.pid === target.pid && x.kind !== "month_under" && x.from <= target.date && x.to >= target.date
+  const after = checkWork({ ...input, slots: [...input.slots, ...list] }).issues;
+  return after.filter((x) => x.kind !== "month_under" && list.some((t) => x.pid === t.pid && x.from <= t.date && x.to >= t.date)
     && before.get(x.key) !== x.text);
 }
+
+// ---------- เทียบเกณฑ์ของตัวเอง (การ์ด "เกณฑ์การทำงานของฉัน" ของพนักงานประจำ · ผู้ใช้ขอ 2026-12-04 "แจ้งเตือน ไม่ overload")
+//   คำที่แสดงใช้ "อยู่ในเกณฑ์ / ใกล้ถึงเกณฑ์ / เกินเกณฑ์" (ผู้ใช้ไม่เอาคำว่า "สุขภาพการทำงาน") ----------
+
+/** เรื่องที่แปลว่าทำงานหนักเกิน (แจ้งพนักงานเอง) — "ขาดเป้า" ไม่ใช่ */
+export const OVERLOAD_KINDS: WorkIssueKind[] = ["day", "week_days", "rest_split", "month_over"];
+/** ใช้ไปตั้งแต่สัดส่วนนี้ของเพดานต่อเดือน = ใกล้เต็ม */
+export const NEAR_RATIO = 0.9;
+
+export type HealthLevel = "ok" | "near" | "over";
+/** แถบเทียบเกณฑ์ต่อเดือน: under = ยังไม่ถึงเป้า (ข้อมูล ไม่ใช่ปัญหาสุขภาพ) · done = ถึงเป้าแล้ว */
+export type HealthMeter = { key: "hours" | "slots"; value: number; limit: number; target: boolean; state: "ok" | "near" | "over" | "under" | "done" };
+
+/**
+ * เดือนนี้เทียบเกณฑ์ของตัวเอง
+ *   over = เกินเกณฑ์ (มีเรื่องทำงานหนักเกินที่ยังไม่ผ่านไป) · near = ใกล้ถึงเกณฑ์ (ชั่วโมง / slot ต่อเดือน ≥ 90% ของเพดาน) · ok = อยู่ในเกณฑ์
+ *   เป้าชั่วโมง (Mc ประจำ): เกิน "เป้าเต็ม" (ไม่หักลาป่วย) = over แบบเดียวกับ checkWork · ยังไม่ถึงเป้า = under (ไม่ลดระดับ)
+ */
+export function workHealth(rule: WorkRule, month: WorkMonth | null, openIssues: Pick<WorkIssue, "kind">[]) {
+  const meters: HealthMeter[] = [];
+  const cap = (key: HealthMeter["key"], value: number, limit: number): HealthMeter => ({
+    key, value, limit, target: false, state: value > limit + EPS ? "over" : value >= limit * NEAR_RATIO - EPS ? "near" : "ok",
+  });
+  if (month && rule.monthHours !== null) {
+    if (rule.monthTarget) {
+      const goal = month.target ?? rule.monthHours;
+      meters.push({
+        key: "hours", value: month.hours, limit: goal, target: true,
+        state: month.hours > rule.monthHours + EPS ? "over" : month.hours >= goal - EPS ? "done" : "under",
+      });
+    } else meters.push(cap("hours", month.hours, rule.monthHours));
+  }
+  if (month && rule.monthSlots !== null) meters.push(cap("slots", month.slots, rule.monthSlots));
+  const level: HealthLevel = openIssues.some((x) => OVERLOAD_KINDS.includes(x.kind)) || meters.some((m) => m.state === "over") ? "over"
+    : meters.some((m) => m.state === "near") ? "near" : "ok";
+  return { level, meters };
+}
+
+/** การ์ดเกณฑ์ทำงานของตัวเอง (/api/my/work) */
+export type MyWork = {
+  today: string;
+  month: string;
+  role: WorkRole;
+  rule: WorkRule;
+  usage: WorkMonth | null;
+  /** วันที่มีคิวในช่วงที่โหลด (ตั้งแต่จันทร์ก่อนวันที่ 1 ถึงอาทิตย์หลังสิ้นเดือน) */
+  days: { date: string; hours: number; slots: number }[];
+  /** ข้อความที่ทีมพิมพ์ในสรุปวันหยุดใต้ตารางห้องไลฟ์ (off / AL / Holiday / Sick leave ...) */
+  leave: { date: string; text: string }[];
+  /** วันแคมเปญ (สัปดาห์นั้น Admin ประจำทำได้มากกว่าปกติ) */
+  campaign: { date: string; name: string }[];
+  /** เรื่องที่ผิดเกณฑ์ของเดือนนี้ · past = ผ่านไปแล้วทั้งช่วง */
+  issues: (WorkIssue & { past: boolean })[];
+  leaveError: string | null;
+};
 
 /** คนในรายงาน: custom = ตั้งเกณฑ์ของตัวเองไว้ (ไม่ใช่ค่าตั้งต้น) */
 export type WorkPersonRow = WorkPerson & { custom: boolean };

@@ -450,8 +450,9 @@ export type MyResponse = {
    * commitTiers = เทียร์ Commit (ว่าง = ไม่มี) จองถึงเทียร์ไหน ทุกชั่วโมงของเดือนคิดราคาเทียร์นั้น
    * shopeeRate = ค่าจ้างคิว Shopee ที่ตั้งแยก (null = เท่ากับ TikTok) — src/lib/pay.ts platformRates
    * ownGmv = Mc ประจำ ดูยอดขาย (GMV) ของตัวเองได้ (src/lib/my-gmv-db.ts)
+   * workRule = พนักงานประจำ: การ์ด "เกณฑ์การทำงานของฉัน" (/api/my/work)
    */
-  profile: { name: string; email: string; phone: string; rate: number; commitTiers: CommitTier[]; shopeeRate?: number | null; ownGmv?: boolean };
+  profile: { name: string; email: string; phone: string; rate: number; commitTiers: CommitTier[]; shopeeRate?: number | null; ownGmv?: boolean; workRule?: boolean };
   /** การโอนค่าจ้างของเดือนนี้ (ยังไม่มี / ยังไม่ได้รัน SQL = ว่าง) */
   payments?: { amount: number; paidOn: string }[];
   /** Mc ในเครือที่จ่ายค่าตัวผ่านคนนี้: ยอดของเดือนนี้ (รวมอยู่ในยอดที่ต้องได้ / การโอน) */

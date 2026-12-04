@@ -18,6 +18,7 @@ import {
 import { MyGmv } from "@/components/MyGmv";
 import { MyRank, RankChip, useMyRank } from "@/components/MyRank";
 import { MyTawi } from "@/components/MyTawi";
+import { MyWorkRules } from "@/components/MyWorkRules";
 import { WorkLocationLink, useWorkLocation } from "@/components/WorkLocation";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -210,7 +211,8 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
                 </div>
               ) : null}
             </div>
-          ) : (
+          ) : profile.workRule ? null : (
+            // พนักงานประจำ (เงินเดือน) ไม่มีค่าจ้างรายชั่วโมง = ไม่ต้องเตือน
             <p className="rounded-xl border border-warning-border bg-warning px-3 py-2 text-xs text-warning-foreground">ยังไม่ได้ตั้งค่าจ้างต่อชั่วโมง ติดต่อทีมงานเพื่อดูยอดเงิน</p>
           )
         ) : null}
@@ -237,6 +239,8 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
             </Button>
             <WorkLocationLink />
           </div>
+          {/* เกณฑ์การทำงานของ Mc / Admin ประจำ (เดือนที่เลือก) */}
+          {profile?.workRule ? <MyWorkRules open={open} role={role} month={month} /> : null}
           <div className="mb-3 empty:hidden"><MyTawi open={open} /></div>
           {/* สลิปโอนเงินจากฝ่ายบัญชี (ทุกรอบ ไม่ขึ้นกับเดือนที่เลือก) */}
           {data?.slips?.length ? <MySlips slips={data.slips} /> : null}

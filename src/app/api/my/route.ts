@@ -118,6 +118,8 @@ export async function GET(request: Request) {
       shopeeRate: salaried || role !== "mc" ? null : lock ? lock.shopeeRate : Number(extraRow.data?.shopee_rate) || null,
       // Mc ประจำ ดูยอดขายของตัวเองได้ (ปุ่ม "ยอดขายของฉัน" · /api/my/gmv ตรวจสิทธิ์ซ้ำ)
       ...(role === "mc" && staff.data.is_salaried ? { ownGmv: true } : {}),
+      // Mc / Admin ประจำ: การ์ด "เกณฑ์การทำงานของฉัน" (/api/my/work ตรวจสิทธิ์ซ้ำ)
+      ...(staff.data.is_salaried ? { workRule: true } : {}),
     },
     payments: (paid.map.get(person.id) ?? []).map((p) => ({ amount: p.amount, paidOn: p.paidOn })),
     // ชื่อช่องในรายการคิวของ Mc ในเครือ = ชื่อที่แสดง (เหมือน items)
