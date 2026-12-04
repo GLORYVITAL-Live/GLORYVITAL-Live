@@ -1,6 +1,7 @@
 import "server-only";
 import { bkkToday, fetchAll } from "@/lib/data";
 import { monthKey } from "@/lib/format";
+import { companyHolidays, type CompanyHoliday } from "@/lib/holidays";
 import { notifyMany, ownerEmails, type Note } from "@/lib/notifications";
 import { nameKey, roomTabTitle } from "@/lib/room-sheet";
 import { roomSheetId } from "@/lib/room-sheet-sync";
@@ -8,7 +9,8 @@ import { sheetsApi } from "@/lib/sheet";
 import { isTestAccount } from "@/lib/staff-check";
 import { createAdminClient } from "@/lib/supabase/server";
 import {
-  ISSUE_LABEL, OVERLOAD_KINDS, assignWorkIssues, campaignDays, checkWork, leaveFromGrid, ruleOf, ruleText, workRange,
+  ISSUE_LABEL, LATE_END, OVERLOAD_KINDS, UNDER_KINDS, assignWorkIssues, campaignDays, checkWork, holidayDoneText, isCustomRule, isLateEnd,
+  lateDoneText, lateTargetText, leaveFromGrid, ruleOf, ruleText, workRange,
   type MyWork, type WorkPerson, type WorkPersonRow, type WorkReport, type WorkRole, type WorkRule, type WorkSlot,
 } from "@/lib/work-rules";
 
@@ -32,7 +34,7 @@ async function salaried(db: Db, roles: WorkRole[], ids?: number[]) {
   if (!ruleReady) res = await query("id, name, role");
   if (res.error) throw new Error(res.error.message);
   const people: WorkPersonRow[] = (res.data ?? []).filter((p) => !isTestAccount(p.name)).map((p) => ({
-    id: Number(p.id), name: String(p.name), role: p.role, rule: ruleOf(p.role, p.work_rule ?? null), custom: p.work_rule != null,
+    id: Number(p.id), name: String(p.name), role: p.role, rule: ruleOf(p.role, p.work_rule ?? null), custom: isCustomRule(p.work_rule),
   }));
   return { people, ruleReady };
 }
@@ -50,7 +52,9 @@ async function workSlots(db: Db, people: WorkPerson[], range: { from: string; to
       .gte("live_date", range.from).lte("live_date", range.to).order("id").range(a, b) as never);
     for (const r of rows) {
       if (r.confirmed === false) continue;
-      out.push({ pid: Number(r.pid), date: r.live_date, hours: (Date.parse(r.ends_at) - Date.parse(r.starts_at)) / 3600_000 });
+      out.push({
+        pid: Number(r.pid), date: r.live_date, hours: (Date.parse(r.ends_at) - Date.parse(r.starts_at)) / 3600_000, late: isLateEnd(r.ends_at),
+      });
     }
   }
   return out;
@@ -104,6 +108,10 @@ async function leaveOf(months: string[]) {
   return { data, error };
 }
 
+/** วันหยุดบริษัทของเดือนที่ตรวจ Holiday ได้ (มีปฏิทินของปีนั้น) · อ่านวันลาจากชีตไม่ได้ = ไม่ตรวจ (ไม่รู้ว่าจัด Holiday ไว้วันไหน) */
+const holidayMap = (holidays: Record<string, CompanyHoliday[] | null>, leaveError: string | null) =>
+  leaveError ? new Map<string, CompanyHoliday[]>() : new Map(Object.entries(holidays).flatMap(([m, list]) => (list ? [[m, list] as const] : [])));
+
 // ---------- รายงาน (การ์ดหน้าแรก) ----------
 
 /** ตรวจพนักงานประจำของบทบาทเหล่านี้ เดือนนี้ + เดือนหน้า */
@@ -111,10 +119,11 @@ export async function workReport(roles: WorkRole[], today = bkkToday()): Promise
   const db = createAdminClient();
   const months = [today.slice(0, 7), monthKey(1, today.slice(0, 7))];
   const range = workRange(months);
+  const holidays = Object.fromEntries(months.map((m) => [m, companyHolidays(m)]));
   const { people, ruleReady } = await salaried(db, roles);
-  if (!people.length) return { today, months, ruleReady, leaveError: null, people: [], issues: [] };
-  // วันลาใช้เฉพาะเป้าชั่วโมง (หักลาป่วย) — ไม่มีใครมีเป้า = ไม่ต้องอ่านชีต
-  const needLeave = people.some((p) => p.rule.monthTarget && p.rule.monthHours !== null);
+  if (!people.length) return { today, months, ruleReady, leaveError: null, holidays, people: [], issues: [] };
+  // วันลาใช้กับเป้าชั่วโมง (หักลาป่วย) + Holiday — ไม่มีใครมีเป้าและไม่มีปฏิทินวันหยุดบริษัท = ไม่ต้องอ่านชีต
+  const needLeave = people.some((p) => p.rule.monthTarget && p.rule.monthHours !== null) || months.some((m) => holidays[m] !== null);
   const [slots, campaign, leaveRes] = await Promise.all([
     workSlots(db, people, range), loadCampaign(db, range),
     needLeave ? leaveOf(months).catch((err) => ({ data: new Map<string, Map<string, string>>(), error: String((err as Error)?.message ?? err) }))
@@ -125,9 +134,9 @@ export async function workReport(roles: WorkRole[], today = bkkToday()): Promise
     const m = leaveRes.data.get(nameKey(p.name));
     if (m) leave.set(p.id, m);
   }
-  const { issues, usage } = checkWork({ people, slots, months, campaign, leave, range });
+  const { issues, usage } = checkWork({ people, slots, months, campaign, leave, range, holidays: holidayMap(holidays, leaveRes.error) });
   return {
-    today, months, ruleReady, leaveError: leaveRes.error,
+    today, months, ruleReady, leaveError: leaveRes.error, holidays,
     people: people.map((p) => ({
       ...p, months: usage.get(p.id) ?? [],
       leave: [...(leave.get(p.id) ?? [])].filter(([d]) => months.some((m) => d.startsWith(`${m}-`))).sort().map(([date, text]) => ({ date, text })),
@@ -163,12 +172,16 @@ export async function myWork(role: WorkRole, pid: number, month: string, today =
     leaveOf([month]).catch((err) => ({ data: new Map<string, Map<string, string>>(), error: String((err as Error)?.message ?? err) })),
   ]);
   const leave = leaveRes.data.get(nameKey(p.name)) ?? new Map<string, string>();
-  const { issues, usage } = checkWork({ people, slots, months: [month], campaign, leave: new Map([[p.id, leave]]), range });
-  const days = new Map<string, { date: string; hours: number; slots: number }>();
+  const holidays = companyHolidays(month);
+  const { issues, usage } = checkWork({
+    people, slots, months: [month], campaign, leave: new Map([[p.id, leave]]), range, holidays: holidayMap({ [month]: holidays }, leaveRes.error),
+  });
+  const days = new Map<string, MyWork["days"][number]>();
   for (const s of slots) {
-    const d = days.get(s.date) ?? { date: s.date, hours: 0, slots: 0 };
+    const d = days.get(s.date) ?? { date: s.date, hours: 0, slots: 0, late: false };
     d.hours += s.hours;
     d.slots++;
+    if (s.late) d.late = true;
     days.set(s.date, d);
   }
   return {
@@ -176,6 +189,7 @@ export async function myWork(role: WorkRole, pid: number, month: string, today =
     days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)),
     leave: [...leave].filter(([d]) => d.startsWith(`${month}-`)).sort().map(([date, text]) => ({ date, text })),
     campaign: [...campaign].filter(([d]) => d >= range.from && d <= range.to).sort().map(([date, name]) => ({ date, name })),
+    holidays,
     issues: issues.map((x) => ({ ...x, past: x.to < today })),
     leaveError: leaveRes.error,
   };
@@ -212,38 +226,100 @@ const ALERT_HOURS = [9, 21] as const;
 
 /**
  * กระดิ่ง + เด้ง: เรื่องที่ยังไม่ผ่านไป → Owner ฝั่งนั้น (Mc ประจำ → Owner ฝั่ง Mc · Admin ประจำ → Owner ฝั่ง Admin)
- *   ขาดเป้าชั่วโมง = เฉพาะเดือนนี้ (เดือนหน้ายังจัดคิวไม่เสร็จ แจ้งไปก็ยังไม่ครบ)
+ *   เรื่องที่ "ยังไม่ครบ" (ขาดเป้าชั่วโมง / เลิกดึกไม่ครบ) = เฉพาะเดือนนี้ (เดือนหน้ายังจัดคิวไม่เสร็จ แจ้งไปก็ยังไม่ครบ)
+ *   เลิกดึกครบเกณฑ์ของเดือนนี้ = แจ้งครั้งเดียวต่อเดือน (ทั้ง Owner และตัวน้อง · ผู้ใช้ขอ 2026-12-04 "ถ้าครบก็มีแจ้ง")
+ *   Holiday ครบ (เท่าวันหยุดบริษัทของเดือน) = แจ้งแบบเดียวกัน · ขาด / เกิน = เตือนทั้ง Owner และตัวน้อง
  *   dedupe = เรื่อง + ข้อความ: เรื่องเดิมไม่แจ้งซ้ำ ตัวเลขเปลี่ยน (เช่น ชั่วโมงเพิ่ม) = แจ้งใหม่ · หลายเรื่องในรอบเดียว = เด้งข้อความเดียว
  */
 export async function sendWorkAlerts(now = Date.now(), dryRun = false) {
   const hour = new Date(now + 7 * 3600_000).getUTCHours();
   if (hour < ALERT_HOURS[0] || hour > ALERT_HOURS[1]) return { sent: 0, items: [] as (Note & { email: string })[] };
   const today = new Date(now + 7 * 3600_000).toISOString().slice(0, 10);
+  const thisMonth = today.slice(0, 7);
   const report = await workReport(["mc", "admin"], today);
-  if (!report.issues.length) return { sent: 0, items: [] };
+  // เลิกดึกครบพอดีแล้วของเดือนนี้ (คนที่มีเกณฑ์เลิกดึก · เกิน = เรื่อง late_over แทน)
+  const lateDone = report.people.flatMap((p) => {
+    const m = p.months.find((x) => x.month === thisMonth);
+    return m && m.lateTarget && m.lateDates.length === m.lateTarget
+      ? [{ p, target: m.lateTarget, text: lateDoneText(p.rule, thisMonth, m.lateDates) }] : [];
+  });
+  // Holiday ครบพอดีแล้วของเดือนนี้ (เดือนที่มีวันหยุดบริษัท · เกิน = เรื่อง holiday_over แทน)
+  const company = report.holidays[thisMonth] ?? [];
+  const holidayDone = report.people.flatMap((p) => {
+    const m = p.months.find((x) => x.month === thisMonth);
+    return m && m.holidayTarget && m.holidayDates.length === m.holidayTarget
+      ? [{ p, target: m.holidayTarget, text: holidayDoneText(thisMonth, m.holidayDates, company) }] : [];
+  });
+  if (!report.issues.length && !lateDone.length && !holidayDone.length) return { sent: 0, items: [] };
   const owners = { mc: await ownerEmails("mc"), admin: await ownerEmails("admin") };
-  // อีเมลของพนักงานประจำเอง: แจ้งเรื่องที่เกินเกณฑ์ (ไม่แจ้ง "ขาดเป้า") — ผู้ใช้ขอ 2026-12-04 · ใช้คำว่า "เกณฑ์" ไม่ใช่ "สุขภาพ"
+  // อีเมลของพนักงานประจำเอง: แจ้งเรื่องที่เกินเกณฑ์ + เลิกดึก / Holiday ไม่ครบ / ครบ / เกิน (ไม่แจ้ง "ขาดเป้าชั่วโมง") — ผู้ใช้ขอ 2026-12-04 · ใช้คำว่า "เกณฑ์" ไม่ใช่ "สุขภาพ"
   const { data: staffRows } = await createAdminClient().from("staff").select("id, email").in("id", report.people.map((p) => p.id));
   const selfEmail = new Map((staffRows ?? []).filter((s) => s.email).map((s) => [Number(s.id), String(s.email).trim().toLowerCase()]));
+  /** อีเมลของน้องเอง (ไม่ใช่ Owner ฝั่งนั้นที่ได้แจ้งแบบ Owner อยู่แล้ว) */
+  const selfOf = (p: WorkPerson) => {
+    const self = selfEmail.get(p.id);
+    return self && !owners[p.role].includes(self) ? self : null;
+  };
   const items: (Note & { email: string })[] = [];
   for (const x of report.issues) {
-    if (x.past || (x.kind === "month_under" && !x.from.startsWith(today.slice(0, 7)))) continue;
+    if (x.past || (UNDER_KINDS.includes(x.kind) && !x.from.startsWith(thisMonth))) continue;
     const p = report.people.find((y) => y.id === x.pid);
     if (!p) continue;
     const who = p.role === "mc" ? `Mc ${p.name}` : p.name;
+    const holiday = x.kind === "holiday_under" || x.kind === "holiday_over";
     for (const email of owners[p.role]) {
       items.push({
         email, kind: "work", page: "home", dedupe: `work:${x.key}:${x.text}`,
-        title: `${ISSUE_LABEL[x.kind]}: ${who}`, body: `${x.text}\nเกณฑ์ ${ruleText(p.rule)}`,
+        title: `${ISSUE_LABEL[x.kind]}: ${who}`,
+        body: `${x.text}\n${holiday ? "จัดที่สรุปวันหยุดใต้ตารางห้องไลฟ์ (พิมพ์ Holiday ในช่องวัน)" : `เกณฑ์ ${ruleText(p.rule)}`}`,
       });
     }
-    const self = selfEmail.get(p.id);
-    if (self && OVERLOAD_KINDS.includes(x.kind) && !owners[p.role].includes(self)) {
+    const self = selfOf(p);
+    if (self && OVERLOAD_KINDS.includes(x.kind)) {
       items.push({
         // กดแล้วเปิดหน้าแรกของน้อง (มีการ์ดเกณฑ์การทำงานของฉัน)
         email: self, kind: "work", page: "me", dedupe: `workself:${x.key}:${x.text}`,
         title: `เกินเกณฑ์การทำงานของคุณ: ${ISSUE_LABEL[x.kind]}`,
         body: `${x.text}\nเกณฑ์ของคุณ ${ruleText(p.rule)}\nถ้าคิวนี้ไม่ได้ตั้งใจ แจ้งทีมงานได้เลย`,
+      });
+    }
+    if (self && x.kind === "late_under") {
+      items.push({
+        email: self, kind: "work", page: "me", dedupe: `workself:${x.key}:${x.text}`,
+        title: "เลิกดึกเดือนนี้ยังไม่ครบเกณฑ์ของคุณ",
+        body: `${x.text}\nเกณฑ์ของคุณ: เลิกดึก (คิวจบ ${LATE_END}) ${lateTargetText(p.rule, thisMonth)}/เดือน\nคุยกับทีมงานเรื่องวันเลิกดึกได้เลย`,
+      });
+    }
+    if (self && holiday) {
+      items.push({
+        email: self, kind: "work", page: "me", dedupe: `workself:${x.key}:${x.text}`,
+        title: x.kind === "holiday_under" ? "Holiday เดือนนี้ของคุณยังจัดไม่ครบ" : "Holiday เดือนนี้ของคุณเกินวันหยุดบริษัท",
+        body: `${x.text}\nได้ Holiday เท่าวันหยุดบริษัทของเดือน หยุดวันไหนก็ได้ในเดือนนั้น\nคุยกับทีมงานเรื่องวัน Holiday ได้เลย`,
+      });
+    }
+  }
+  // dedupe มีจำนวนวันด้วย: Owner ปรับเดือนนี้ (เช่น 2 → 3) แล้วครบใหม่ = แจ้งอีกครั้ง
+  for (const { p, target, text } of lateDone) {
+    const who = p.role === "mc" ? `Mc ${p.name}` : p.name;
+    for (const email of owners[p.role]) {
+      items.push({ email, kind: "work", page: "home", dedupe: `latedone:${p.id}:${thisMonth}:${target}`, title: `เลิกดึกครบเกณฑ์: ${who}`, body: text });
+    }
+    const self = selfOf(p);
+    if (self) {
+      items.push({
+        email: self, kind: "work", page: "me", dedupe: `latedoneself:${p.id}:${thisMonth}:${target}`, title: "เลิกดึกครบเกณฑ์ของเดือนนี้แล้ว", body: text,
+      });
+    }
+  }
+  for (const { p, target, text } of holidayDone) {
+    const who = p.role === "mc" ? `Mc ${p.name}` : p.name;
+    for (const email of owners[p.role]) {
+      items.push({ email, kind: "work", page: "home", dedupe: `holidaydone:${p.id}:${thisMonth}:${target}`, title: `Holiday ครบแล้ว: ${who}`, body: text });
+    }
+    const self = selfOf(p);
+    if (self) {
+      items.push({
+        email: self, kind: "work", page: "me", dedupe: `holidaydoneself:${p.id}:${thisMonth}:${target}`, title: "Holiday ของเดือนนี้จัดครบแล้ว", body: text,
       });
     }
   }

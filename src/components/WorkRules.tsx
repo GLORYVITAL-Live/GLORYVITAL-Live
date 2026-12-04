@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2Icon } from "lucide-react";
 import { fmtMonthShort, monthKey, monthLabel, num, parseKey } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { DEFAULT_RULE, RULE_FIELDS, ruleText, type WorkReport, type WorkRole, type WorkRule } from "@/lib/work-rules";
+import { DEFAULT_RULE, LATE_END, RULE_FIELDS, datesText, ruleText, type WorkReport, type WorkRole, type WorkRule } from "@/lib/work-rules";
 import { MyWorkRules } from "@/components/MyWorkRules";
 import { AppDialog, DialogActions, DialogBody, MonthNav, api, useToast } from "@/components/shared";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,7 @@ export function WorkRulesBody({ attempt, onCount }: { attempt: number; onCount?:
   const [retry, setRetry] = useState(0);
   const [editing, setEditing] = useState<Person | null>(null);
   const [preview, setPreview] = useState<Person | null>(null);
+  const [late, setLate] = useState<{ person: Person; month: string } | null>(null);
   useEffect(() => {
     let alive = true;
     api<Data>("/api/owner/work-rules")
@@ -60,25 +61,30 @@ export function WorkRulesBody({ attempt, onCount }: { attempt: number; onCount?:
 
   const { report, canEdit } = data;
   if (!report.people.length) return <p className="py-1 text-sm text-muted-foreground">ยังไม่มีพนักงานประจำ (ติ๊ก &quot;พนักงานประจำ&quot; ที่หน้าพนักงาน)</p>;
+  const holidays = holidayNote(report);
   return (
     <div>
       {report.leaveError ? (
         <p className="mb-2 rounded-lg border border-warning-border bg-warning px-2.5 py-1.5 text-xs text-warning-foreground">
-          {report.leaveError} — ยังไม่หักวันลาป่วยออกจากเป้าชั่วโมง
+          {report.leaveError} — ยังไม่หักวันลาป่วย / Holiday ออกจากเป้าชั่วโมง
         </p>
       ) : null}
       <ul className="divide-y">
         {report.people.map((p) => (
           <PersonRow
             key={p.id} p={p} report={report} canEdit={canEdit[p.role] && report.ruleReady}
-            onEdit={() => setEditing(p)} onPreview={() => setPreview(p)}
+            onEdit={() => setEditing(p)} onPreview={() => setPreview(p)} onLate={(month) => setLate({ person: p, month })}
           />
         ))}
       </ul>
       <PreviewDialog person={preview} onClose={() => setPreview(null)} />
+      <LateDialog edit={late} onClose={() => setLate(null)} onSaved={() => { setLate(null); setRetry((n) => n + 1); }} />
       <p className="mt-2 text-xs text-muted-foreground">
         สัปดาห์ = จันทร์–อาทิตย์ · วันทำงาน = วันที่มีคิว · วันแคมเปญ = D-Day / PayDay (ป้ายวันจากชีตของทีม + ชื่อแคมเปญใน slot)
-        · ลาป่วยของ Mc อ่านจากสรุปวันหยุดใต้ตารางห้องไลฟ์ (ช่อง Sick leave) แล้วลดเป้าวันละชั่วโมงต่อวัน
+        · ลาป่วย / Holiday ของ Mc อ่านจากสรุปวันหยุดใต้ตารางห้องไลฟ์ (ช่อง Sick leave / Holiday) แล้วลดเป้าวันละชั่วโมงต่อวัน
+        · เลิกดึก = วันที่มีคิวจบ {LATE_END} (นับคิวที่จัดไว้ทั้งเดือน · ครบ = แจ้ง · ขาด / เกิน = เตือน · กดตัวเลขเลิกดึกเพื่อปรับเดือนนั้นเคสบายเคส)
+        · Holiday = พนักงานประจำได้เท่าวันหยุดบริษัทของเดือน หยุดวันไหนก็ได้ในเดือน นับช่องที่พิมพ์ Holiday ในสรุปวันหยุดใต้ตารางห้องไลฟ์
+        (ครบ = แจ้ง · ขาด / เกิน = เตือน){holidays ? ` · วันหยุดบริษัท ${holidays}` : ""}
         {!report.ruleReady ? " · ต้องรัน SQL 20261208000000_work_rule ก่อน ถึงจะตั้งเกณฑ์ต่อคนได้ (ตอนนี้ใช้ค่าตั้งต้นทุกคน)" : ""}
       </p>
       <RuleDialog person={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); setRetry((n) => n + 1); }} />
@@ -86,7 +92,28 @@ export function WorkRulesBody({ attempt, onCount }: { attempt: number; onCount?:
   );
 }
 
-function PersonRow({ p, report, canEdit, onEdit, onPreview }: { p: Person; report: WorkReport; canEdit: boolean; onEdit: () => void; onPreview: () => void }) {
+/** วันหยุดบริษัทของเดือนนี้ + เดือนหน้า: "ธ.ค. 2 วัน (6, 31)" · เดือนที่ยังไม่มีปฏิทิน = ไม่แสดง */
+function holidayNote(report: WorkReport) {
+  const parts = report.months.flatMap((m) => {
+    const list = report.holidays?.[m];
+    if (!list) return [];
+    return [`${monthShort(m)} ${list.length} วัน${list.length ? ` (${list.map((h) => Number(h.date.slice(8))).join(", ")})` : ""}`];
+  });
+  return parts.length ? parts.join(" · ") : null;
+}
+
+/** วันเลิกดึกของเดือน: ขาด / เกิน = สีเตือน · กดได้ = ปรับจำนวนวันของเดือนนั้น (เคสบายเคส) */
+function LateChip({ count, target, adjusted, title, onClick }: { count: number; target: number; adjusted: boolean; title?: string; onClick?: () => void }) {
+  const text = <>· เลิกดึก {count}/{target} วัน{adjusted ? " (ปรับเดือนนี้)" : ""}</>;
+  const cls = cn(count !== target ? "font-semibold text-warning-foreground" : "text-muted-foreground");
+  return onClick ? (
+    <>{" "}<button type="button" title={title} onClick={onClick} className={cn(cls, "cursor-pointer underline decoration-dotted underline-offset-2")}>{text}</button></>
+  ) : <span title={title} className={cls}> {text}</span>;
+}
+
+function PersonRow({ p, report, canEdit, onEdit, onPreview, onLate }: {
+  p: Person; report: WorkReport; canEdit: boolean; onEdit: () => void; onPreview: () => void; onLate: (month: string) => void;
+}) {
   const [showPast, setShowPast] = useState(false);
   const mine = report.issues.filter((x) => x.pid === p.id);
   const open = mine.filter((x) => !x.past), past = mine.filter((x) => x.past);
@@ -119,6 +146,21 @@ function PersonRow({ p, report, canEdit, onEdit, onPreview }: { p: Person; repor
                   <span className="text-muted-foreground"> · </span>
                   <span className={cn(overS && "font-semibold text-warning-foreground")}>{m.slots}{r.monthSlots !== null ? `/${r.monthSlots}` : ""} slot</span>
                   <span className="text-muted-foreground"> · {m.days} วัน{m.sick ? ` · ลาป่วย ${m.sick} วัน` : ""}</span>
+                  {m.lateTarget !== null ? (
+                    <LateChip
+                      count={m.lateDates.length} target={m.lateTarget} adjusted={m.lateTarget !== r.lateDays}
+                      title={m.lateDates.length ? `เลิกดึก ${datesText(m.lateDates)}` : undefined}
+                      onClick={canEdit ? () => onLate(m.month) : undefined}
+                    />
+                  ) : null}
+                  {m.holidayTarget !== null && (m.holidayTarget > 0 || m.holidayDates.length) ? (
+                    <span
+                      title={m.holidayDates.length ? `Holiday ${datesText(m.holidayDates)}` : "ยังไม่ได้พิมพ์ Holiday ในสรุปวันหยุดใต้ตารางห้องไลฟ์"}
+                      className={cn(m.holidayDates.length !== m.holidayTarget ? "font-semibold text-warning-foreground" : "text-muted-foreground")}
+                    >
+                      {" "}· Holiday {m.holidayDates.length}/{m.holidayTarget} วัน
+                    </span>
+                  ) : null}
                 </>
               ) : <span className="text-muted-foreground">ยังไม่มีคิว</span>}
             </span>
@@ -130,6 +172,11 @@ function PersonRow({ p, report, canEdit, onEdit, onPreview }: { p: Person; repor
           {open.map((x) => (
             <li key={x.key} className="rounded-lg border bg-card px-2.5 py-1.5 before:mr-1.5 before:inline-block before:size-1.5 before:rounded-full before:bg-warning-foreground before:align-middle before:content-['']">
               {x.text}
+              {canEdit && (x.kind === "late_over" || x.kind === "late_under") ? (
+                <button type="button" onClick={() => onLate(x.from.slice(0, 7))} className="ml-1.5 cursor-pointer font-semibold text-primary underline pointer-coarse:py-1">
+                  ปรับจำนวนวันเดือนนี้
+                </button>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -166,6 +213,74 @@ function PreviewDialog({ person, onClose }: { person: Person | null; onClose: ()
         <Button variant="outline" onClick={onClose}>ปิด</Button>
       </DialogActions>
     </AppDialog>
+  );
+}
+
+// ---------- ปรับวันเลิกดึกของเดือนหนึ่ง (เคสบายเคส) ----------
+
+function LateDialog({ edit, onClose, onSaved }: { edit: { person: Person; month: string } | null; onClose: () => void; onSaved: () => void }) {
+  return (
+    <AppDialog
+      open={!!edit} onClose={onClose}
+      title={edit ? `เลิกดึก ${monthLabel(edit.month)} · ${who(edit.person)}` : "เลิกดึก"}
+      description={`เคสบายเคส: ปรับจำนวนวันที่มีคิวจบ ${LATE_END} ของเดือนนี้ของคนนี้ (เดือนอื่นใช้ค่าปกติ)`}
+    >
+      {edit ? <LateForm key={`${edit.person.id}:${edit.month}`} {...edit} onClose={onClose} onSaved={onSaved} /> : null}
+    </AppDialog>
+  );
+}
+
+function LateForm({ person, month, onClose, onSaved }: { person: Person; month: string; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const m = person.months.find((x) => x.month === month);
+  const count = m?.lateDates.length ?? 0;
+  const base = person.rule.lateDays ?? 0;
+  const target = m?.lateTarget ?? base;
+  // เกินอยู่ = ตั้งให้เท่าที่จัดไว้เลย (อนุมัติเพิ่ม) · ไม่เกิน = ค่าปัจจุบันของเดือนนี้
+  const [value, setValue] = useState(String(count > target ? count : target));
+
+  async function save(lateDays: number | null) {
+    setBusy(true);
+    try {
+      const res = await api<{ message: string }>("/api/owner/work-rules", { id: person.id, lateMonth: month, lateDays }, "PATCH");
+      if (!res.ok) throw new Error(res.message);
+      toast(res.message);
+      onSaved();
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const n = Number(value);
+  const valid = value.trim() !== "" && Number.isInteger(n) && n >= 0 && n <= 31;
+  return (
+    <>
+      <DialogBody>
+        <p className="text-sm">
+          จัดไว้แล้ว <b className="tabular-nums">{count}</b> วัน{count ? ` (${datesText(m!.lateDates)})` : ""} · ปกติ {base} วัน/เดือน
+        </p>
+        <label className="mt-3 flex flex-col gap-1 text-sm">
+          <span className="text-muted-foreground">เลิกดึกเดือนนี้</span>
+          <span className="flex items-center gap-2">
+            <Input
+              inputMode="numeric" value={value} aria-label="จำนวนวันเลิกดึกเดือนนี้" className="h-9 w-24 tabular-nums"
+              onChange={(e) => setValue(e.target.value.replace(/\D/g, "").slice(0, 2))}
+            />
+            <span className="text-xs text-muted-foreground">วัน</span>
+          </span>
+        </label>
+        <p className="mt-2 text-xs text-muted-foreground">ครบ = แจ้งเจ้าตัวและ Owner · ขาด / เกิน = เตือน (กระดิ่ง เฉพาะเดือนนี้)</p>
+      </DialogBody>
+      <DialogActions>
+        {target !== base ? (
+          <Button variant="outline" className="mr-auto" disabled={busy} onClick={() => save(null)}>กลับเป็นปกติ ({base} วัน)</Button>
+        ) : null}
+        <Button variant="outline" disabled={busy} onClick={onClose}>ยกเลิก</Button>
+        <Button disabled={busy || !valid} onClick={() => save(n)}>{busy ? "กำลังบันทึก..." : "บันทึก"}</Button>
+      </DialogActions>
+    </>
   );
 }
 
@@ -227,7 +342,7 @@ function RuleForm({ person, onClose, onSaved }: { person: Person; onClose: () =>
         </div>
         <Label className="mt-3 flex items-start gap-2 text-sm font-normal">
           <Checkbox checked={monthTarget} onCheckedChange={(v) => setMonthTarget(v === true)} className="mt-0.5 bg-card" />
-          <span>ชั่วโมงต่อเดือนเป็นเป้าที่ต้องทำให้ครบ (เตือนทั้งขาดและเกิน · ลาป่วยลดเป้าวันละ &quot;ชั่วโมงต่อวัน&quot;)</span>
+          <span>ชั่วโมงต่อเดือนเป็นเป้าที่ต้องทำให้ครบ (เตือนทั้งขาดและเกิน · ลาป่วย / Holiday ลดเป้าวันละ &quot;ชั่วโมงต่อวัน&quot;)</span>
         </Label>
         <Label className="mt-2 flex items-start gap-2 text-sm font-normal">
           <Checkbox checked={restTogether} onCheckedChange={(v) => setRestTogether(v === true)} className="mt-0.5 bg-card" />

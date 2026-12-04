@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CalendarDaysIcon, CheckCircle2Icon, ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
+import { CalendarDaysIcon, CheckCircle2Icon, ChevronDownIcon, MoonIcon, TreePalmIcon, TriangleAlertIcon } from "lucide-react";
 import { api } from "@/components/shared";
+import { isHolidayText } from "@/lib/holidays";
 import { cn } from "@/lib/utils";
 import { addDays, weekStart } from "@/lib/window";
 import {
-  campaignWeekLimit, campaignWeeks, ruleText, workHealth, type HealthLevel, type HealthMeter, type MyWork,
+  LATE_END, UNDER_KINDS, campaignWeekLimit, campaignWeeks, companyText, cutText, datesText, ruleText, workHealth,
+  type HealthLevel, type HealthMeter, type MyWork,
 } from "@/lib/work-rules";
 
 /**
@@ -65,7 +67,8 @@ export function MyWorkRules({ open, role, month, staffId, calendarOpen = false, 
   // เดือนที่ผ่านไปแล้ว = สรุปทั้งเดือน · เดือนนี้ / เดือนหน้า = เฉพาะเรื่องที่ยังไม่ผ่านไป
   const relevant = month < thisMonth ? work.issues : work.issues.filter((x) => !x.past);
   const past = month < thisMonth ? [] : work.issues.filter((x) => x.past);
-  const shown = relevant.filter((x) => x.kind !== "month_under");
+  // เรื่องที่ "ยังไม่ครบ" (ขาดเป้าชั่วโมง / เลิกดึก) แสดงในแถบด้านบนแล้ว ไม่ซ้ำในกล่องเตือน
+  const shown = relevant.filter((x) => !UNDER_KINDS.includes(x.kind));
   const { level, meters } = workHealth(work.rule, work.usage, relevant);
   const lv = LEVEL[level];
   const campLimit = campaignWeekLimit(work.rule);
@@ -97,8 +100,16 @@ export function MyWorkRules({ open, role, month, staffId, calendarOpen = false, 
 
       {meters.length ? (
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
-          {meters.map((m) => <Meter key={m.key} m={m} sick={work.usage?.sick ?? 0} />)}
+          {meters.map((m) => <Meter key={m.key} m={m} cut={work.usage ? cutText(work.usage) : ""} lateBase={work.rule.lateDays} />)}
         </div>
+      ) : null}
+      {work.holidays?.length ? (
+        // วันหยุดบริษัท: ไม่ได้หยุดตรงวัน แต่ได้ Holiday เท่าจำนวนนี้ หยุดวันไหนก็ได้ในเดือน (ผู้ใช้ขอ 2026-12-04)
+        <p className="mt-1.5 text-[11px] text-muted-foreground">
+          {companyText(work.holidays)} ({work.holidays.map((h) => h.name).filter((n, i, a) => a.indexOf(n) === i).join(", ")})
+          {" "}· ได้ Holiday {work.holidays.length} วัน หยุดวันไหนก็ได้ในเดือนนี้ ทีมงานจัดในตาราง
+          {work.rule.monthTarget && work.rule.monthHours !== null && work.rule.dayHours ? ` · วัน Holiday ลดเป้าชั่วโมงวันละ ${work.rule.dayHours} ชม.` : ""}
+        </p>
       ) : null}
 
       {shown.length ? (
@@ -139,35 +150,48 @@ export function MyWorkRules({ open, role, month, staffId, calendarOpen = false, 
         <ChevronDownIcon className={cn("size-3.5 transition-transform", showCal && "rotate-180")} aria-hidden />
       </button>
       {showCal ? <MonthGrid work={work} month={month} /> : null}
-      {work.leaveError ? <p className="mt-1 text-[11px] text-muted-foreground">อ่านวันลาจากตารางห้องไลฟ์ไม่ได้ (ยังไม่หักลาป่วยจากเป้า)</p> : null}
+      {work.leaveError ? <p className="mt-1 text-[11px] text-muted-foreground">อ่านวันลาจากตารางห้องไลฟ์ไม่ได้ (ยังไม่หักลาป่วย / Holiday จากเป้า)</p> : null}
     </section>
   );
 }
 
-function Meter({ m, sick }: { m: HealthMeter; sick: number }) {
-  const unit = m.key === "hours" ? "ชม." : "slot";
-  const label = m.key === "hours" ? (m.target ? "ชั่วโมงเดือนนี้ (เป้า)" : "ชั่วโมงเดือนนี้") : "slot เดือนนี้";
+/** cut = วันที่หักออกจากเป้าชั่วโมง ("หักลาป่วย 1 วัน + Holiday 2 วันแล้ว") */
+function Meter({ m, cut, lateBase }: { m: HealthMeter; cut: string; lateBase: number | null }) {
+  const late = m.key === "late", holiday = m.key === "holiday";
+  // เลิกดึก / Holiday = นับวัน ครบ / ขาด / เกิน
+  const dayCount = late || holiday;
+  const unit = m.key === "hours" ? "ชม." : dayCount ? "วัน" : "slot";
+  const label = m.key === "hours" ? (m.target ? "ชั่วโมงเดือนนี้ (เป้า)" : "ชั่วโมงเดือนนี้")
+    : late ? `เลิกดึก (คิวจบ ${LATE_END})` : holiday ? "Holiday เดือนนี้" : "slot เดือนนี้";
   const val = m.key === "hours" ? hrs(m.value) : String(m.value);
   const lim = m.key === "hours" ? hrs(m.limit) : String(m.limit);
   const left = m.limit - m.value;
-  const note = m.state === "over" ? `เกินเกณฑ์ ${m.key === "hours" ? hrs(-left) : -left} ${unit}`
-    : m.state === "done" ? "ครบเป้าแล้ว"
-      : m.state === "under" ? `อีก ${hrs(left)} ${unit} ถึงเป้า${sick ? ` (หักลาป่วย ${sick} วันแล้ว)` : ""}`
-        : `ทำได้อีก ${m.key === "hours" ? hrs(left) : left} ${unit}`;
+  // วันที่ + เลิกดึกที่ทีมปรับจำนวนวันให้เดือนนี้ (เคสบายเคส)
+  const days = dayCount && m.dates?.length ? ` · ${datesText(m.dates)}` : "";
+  const adjusted = late && lateBase !== null && m.limit !== lateBase ? ` · เดือนนี้ ${m.limit} วัน (ปกติ ${lateBase})` : "";
+  const note = dayCount
+    ? (m.state === "over" ? `${holiday ? "เกินวันหยุดบริษัท" : "เกินเกณฑ์"} ${-left} วัน` : m.state === "done" ? "ครบแล้ว"
+      : holiday && !m.value ? `ยังไม่ได้จัด (${m.limit} วัน)` : `ขาดอีก ${left} วัน`) + days + adjusted
+    : m.state === "over" ? `เกินเกณฑ์ ${m.key === "hours" ? hrs(-left) : -left} ${unit}`
+      : m.state === "done" ? "ครบเป้าแล้ว"
+        : m.state === "under" ? `อีก ${hrs(left)} ${unit} ถึงเป้า${m.key === "hours" && cut ? ` (${cut})` : ""}`
+          : `ทำได้อีก ${m.key === "hours" ? hrs(left) : left} ${unit}`;
   const pct = m.limit > 0 ? Math.min(100, (m.value / m.limit) * 100) : 0;
-  const bar = m.state === "over" ? "bg-destructive" : m.state === "near" ? "bg-warning-foreground" : m.state === "done" || m.state === "ok" ? "bg-success" : "bg-primary";
+  const bar = m.state === "over" ? "bg-destructive" : m.state === "near" || (dayCount && m.state === "under") ? "bg-warning-foreground"
+    : m.state === "done" || m.state === "ok" ? "bg-success" : "bg-primary";
+  const noteCls = m.state === "over" ? "font-semibold text-destructive"
+    : m.state === "near" || (dayCount && m.state === "under") ? "font-semibold text-warning-foreground" : "text-muted-foreground";
+  const Icon = late ? MoonIcon : holiday ? TreePalmIcon : null;
   return (
     <div>
       <div className="flex items-baseline justify-between gap-2 text-xs">
-        <span className="text-muted-foreground">{label}</span>
+        <span className="flex items-center gap-1 text-muted-foreground">{Icon ? <Icon className="size-3" aria-hidden /> : null}{label}</span>
         <span className="font-semibold tabular-nums">{val}/{lim} {unit}</span>
       </div>
       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted" role="meter" aria-valuemin={0} aria-valuemax={m.limit} aria-valuenow={m.value} aria-label={label}>
         <div className={cn("h-full rounded-full", bar)} style={{ width: `${pct}%` }} />
       </div>
-      <div className={cn("mt-0.5 text-[11px]", m.state === "over" ? "font-semibold text-destructive" : m.state === "near" ? "font-semibold text-warning-foreground" : "text-muted-foreground")}>
-        {note}
-      </div>
+      <div className={cn("mt-0.5 text-[11px]", noteCls)}>{note}</div>
     </div>
   );
 }
@@ -177,6 +201,7 @@ function MonthGrid({ work, month }: { work: MyWork; month: string }) {
   const days = new Map(work.days.map((d) => [d.date, d]));
   const leave = new Map(work.leave.map((d) => [d.date, d.text]));
   const camp = new Map(work.campaign.map((d) => [d.date, d.name]));
+  const company = new Map((work.holidays ?? []).map((h) => [h.date, h.name]));
   const overDay = new Set(work.issues.filter((x) => x.kind === "day").map((x) => x.from));
   const badWeek = new Map(work.issues.filter((x) => x.kind === "week_days" || x.kind === "rest_split").map((x) => [x.from, x.text]));
   const weekly = work.rule.weekDays !== null;
@@ -204,16 +229,25 @@ function MonthGrid({ work, month }: { work: MyWork; month: string }) {
               return (
                 <div
                   key={d}
-                  title={[camp.get(d) ? `วันแคมเปญ ${camp.get(d)}` : "", lv ?? ""].filter(Boolean).join(" · ") || undefined}
+                  title={[
+                    camp.get(d) ? `วันแคมเปญ ${camp.get(d)}` : "", company.get(d) ? `วันหยุดบริษัท ${company.get(d)} (หยุดวันอื่นในเดือนแทนได้)` : "",
+                    x?.late ? `เลิกดึก (คิวจบ ${LATE_END})` : "", lv ?? "",
+                  ].filter(Boolean).join(" · ") || undefined}
                   className={cn(
                     "relative flex min-h-10 flex-col items-center justify-center rounded-md border px-0.5 py-1 leading-tight tabular-nums",
                     !inMonth && "opacity-40",
-                    overDay.has(d) ? "border-warning-border bg-warning text-warning-foreground" : x ? "bg-secondary" : "border-dashed bg-card text-muted-foreground",
+                    overDay.has(d) ? "border-warning-border bg-warning text-warning-foreground" : x ? "bg-secondary"
+                      : lv && isHolidayText(lv) ? "border-success/30 bg-success/10 text-success" : "border-dashed bg-card text-muted-foreground",
                     d === work.today && "ring-2 ring-primary",
                   )}
                 >
                   {camp.has(d) ? <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" /> : null}
-                  <span className="text-[10px] text-muted-foreground">{Number(d.slice(8))}</span>
+                  {/* เลิกดึก / วันหยุดบริษัท: ไอคอนข้างเลขวัน (ไว้มุมช่อง = ทับเลขวัน / คำว่า "หยุด" ในจอมือถือ 360 px) */}
+                  <span className="flex items-center gap-0.5 text-[10px] text-muted-foreground">
+                    {Number(d.slice(8))}
+                    {x?.late ? <MoonIcon aria-label="เลิกดึก" className="size-2.5" /> : null}
+                    {company.has(d) ? <TreePalmIcon aria-label="วันหยุดบริษัท" className="size-2.5" /> : null}
+                  </span>
                   {x ? <span className="text-xs font-semibold">{hrs(x.hours)}<span className="text-[9px] font-normal">ชม.</span></span>
                     : <span className="max-w-full truncate text-[10px]">{lv ?? "หยุด"}</span>}
                 </div>
@@ -234,7 +268,9 @@ function MonthGrid({ work, month }: { work: MyWork; month: string }) {
         );
       })}
       <p className="mt-1.5 text-[11px] text-muted-foreground">
-        ตัวเลข = ชั่วโมงไลฟ์วันนั้น · สีส้ม = เกินเกณฑ์ต่อวัน · จุด = วันแคมเปญ
+        ตัวเลข = ชั่วโมงไลฟ์วันนั้น · สีส้ม = เกินเกณฑ์ต่อวัน · จุด = วันแคมเปญ · พระจันทร์ = เลิกดึก (คิวจบ {LATE_END})
+        {company.size ? " · ต้นมะพร้าว = วันหยุดบริษัท (หยุดวันอื่นในเดือนแทนได้)" : ""}
+        {work.leave.some((x) => isHolidayText(x.text)) ? " · สีเขียว = วัน Holiday ของคุณ" : ""}
         {weekly ? ` · ช่องขวา = วันทำงาน/วันที่ทำได้ของสัปดาห์${campLimit ? " (สีชมพู = สัปดาห์แคมเปญ)" : ""} · สีส้ม = เกินวัน / วันหยุดไม่ติดกัน` : ""}
       </p>
     </div>

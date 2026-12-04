@@ -1,3 +1,4 @@
+import { companyHolidays } from "@/lib/holidays";
 import { nameKey, summaryDate } from "@/lib/room-sheet";
 
 // สรุปวันทำงาน / วันหยุดของพนักงานประจำ ใต้ตารางห้องไลฟ์ทุกแท็บ "(เว็บ)" (ผู้ใช้ขอ 2026-12-04 · แบบที่ทีมทำมือในแท็บ Dec)
@@ -6,7 +7,8 @@ import { nameKey, summaryDate } from "@/lib/room-sheet";
 //     เว็บไม่ใส่ off ให้ (ผู้ใช้เลือก: ทีมพิมพ์เอง) · ตัวเลขที่ทีมพิมพ์ล่วงหน้าแต่ในเว็บยังไม่มีคิว = เก็บไว้ (แบบเดิม 2026-11-16)
 //     ตัวเลขที่เว็บเขียนใช้สีตัวอักษร WEB_FG (ดำเกือบสนิท) แยกจากตัวเลขที่ทีมพิมพ์ → คิวถูกยกเลิก = ล้างตัวเลขของเว็บออก
 //   ท้ายบล็อก: total/slot (สูตร) · total / Hr (ชั่วโมงจากเวลาคิวจริง) · total day off/Wekk (สูตรนับ off / ลา)
-//   ท้ายเดือน: รวมทุกสัปดาห์ · วันหยุดที่ยกมา / เหลือวันหยุด (ทีมกรอก เว็บเก็บไว้) · HOLIDAY · SICK + BUSINESS LEAVE (สูตร)
+//   ท้ายเดือน: รวมทุกสัปดาห์ · วันหยุดที่ยกมา / เหลือวันหยุด (ทีมกรอก เว็บเก็บไว้) · HOLIDAY · เหลือ HOLIDAY (ได้เท่าวันหยุดบริษัท)
+//     · SICK + BUSINESS LEAVE (สูตร)
 //     · วันหยุดประจำเดือน (คู่วันติดกันที่ off บ่อยสุด เช่น "Fri,Sat") · Slot Live ดึก (วันที่มีคิวเลิก 23:30)
 //   ฟังก์ชันล้วน (ทดสอบได้) · อ่านคิว + เขียนชีตอยู่ที่ src/lib/room-sheet-sync.ts
 
@@ -265,6 +267,13 @@ export function buildSummary(month: string, people: SummaryPerson[], slots: Summ
   labelRow("วันหยุดที่ยกมา", BOTTOM("#ffe599"), person((k, key) => typed(prev.carry.get(key)?.[0] ?? "", box)));
   labelRow("เหลือวันหยุด", BOTTOM("#a4c2f4"), person((k, key) => typed(prev.carry.get(key)?.[1] ?? "", box)));
   labelRow("HOLIDAY", BOTTOM("#d5a6bd"), person((k) => ({ f: `=COUNTIF(${days(k)},"*holiday*")`, s: box })));
+  // Holiday ที่ได้เดือนนี้ = จำนวนวันหยุดบริษัท (src/lib/holidays.ts) · เหลือติดลบ = จัดเกิน (สีแดง) · ยังไม่มีปฏิทินของปีนั้น = ไม่มีแถวนี้
+  const company = companyHolidays(month);
+  if (company) {
+    const n = company.length;
+    const left: SummaryStyle = { ...box, nf: { type: "NUMBER", pattern: "0;[Red]-0" } };
+    labelRow(`เหลือ HOLIDAY (ได้ ${n} วัน)`, BOTTOM("#d5a6bd"), person((k) => ({ f: `=${n}-COUNTIF(${days(k)},"*holiday*")`, s: left })));
+  }
   labelRow("SICK LEAVE,BUSINESS LEAVE", BOTTOM("#ffff00"), person((k) => ({ f: `=COUNTIF(${days(k)},"*sick*")+COUNTIF(${days(k)},"*business*")`, s: box })));
   labelRow("วันหยุดประจำเดือน", BOTTOM("#76a5af", "#ffffff"), person((k, key) => ({ v: usualDaysOff(offDates.get(key) ?? []), s: box })));
   labelRow("Slot Live ดึก ประจำเดือน", BOTTOM("#6aa84f", "#ffffff"), person((k, key) => ({

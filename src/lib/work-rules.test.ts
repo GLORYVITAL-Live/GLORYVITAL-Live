@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
-  DEFAULT_RULE, assignWorkIssues, campaignDays, campaignWeekLimit, campaignWeeks, checkWork, cleanRule, leaveFromGrid, ruleOf, ruleText,
-  workHealth, workRange,
+  DEFAULT_RULE, UNDER_KINDS, assignWorkIssues, campaignDays, campaignWeekLimit, campaignWeeks, checkWork, cleanRule, companyText, cutText, holidayDoneText,
+  isCustomRule, isLateEnd, lateDoneText, lateTarget, lateTargetText, leaveFromGrid, ruleOf, ruleText, withLateMonth, workHealth, workRange,
   type WorkPerson, type WorkSlot,
 } from "@/lib/work-rules";
+import { companyHolidays } from "@/lib/holidays";
 
 const admin = (id: number, rule: object | null = null): WorkPerson => ({ id, name: `A${id}`, role: "admin", rule: ruleOf("admin", rule) });
 const mc = (id: number): WorkPerson => ({ id, name: `M${id}`, role: "mc", rule: ruleOf("mc", null) });
@@ -28,9 +29,12 @@ describe("เกณฑ์ต่อคน", () => {
   test("ข้อความสรุปเกณฑ์", () => {
     expect(ruleText(DEFAULT_RULE.mc)).toBe("≤ 6 ชม./วัน · 120 ชม./เดือน");
     expect(ruleText(ruleOf("admin", { dayHours: 4, daySlots: 2, monthHours: 80 })))
-      .toBe("≤ 4 ชม. · 2 slot/วัน · ≤ 80 ชม./เดือน · ทำ ≤ 5 วัน/สัปดาห์ (ช่วงแคมเปญ D-Day / PayDay 6 วัน) · หยุดติดกัน");
-    // ปกติกับช่วงแคมเปญเท่ากัน = ไม่ต้องบอกแยก
-    expect(ruleText(ruleOf("admin", { weekDays: 6, campaignWeekDays: 6, restTogether: false }))).toBe("≤ 6 ชม./วัน · ทำ ≤ 6 วัน/สัปดาห์");
+      .toBe("≤ 4 ชม. · 2 slot/วัน · ≤ 80 ชม./เดือน · ทำ ≤ 5 วัน/สัปดาห์ (ช่วงแคมเปญ D-Day / PayDay 6 วัน) · หยุดติดกัน · เลิกดึก 23:30 2 วัน/เดือน");
+    // ปกติกับช่วงแคมเปญเท่ากัน = ไม่ต้องบอกแยก · เลิกดึกว่าง = ไม่มีเกณฑ์นี้
+    expect(ruleText(ruleOf("admin", { weekDays: 6, campaignWeekDays: 6, restTogether: false, lateDays: "" }))).toBe("≤ 6 ชม./วัน · ทำ ≤ 6 วัน/สัปดาห์");
+    // ตั้งจำนวนวันเลิกดึกต่อคนได้ (เคสบายเคส)
+    expect(ruleOf("admin", { lateDays: 3 }).lateDays).toBe(3);
+    expect(DEFAULT_RULE.mc.lateDays).toBeNull();
     expect(campaignWeekLimit(DEFAULT_RULE.admin)).toBe(6);
     expect(campaignWeekLimit(DEFAULT_RULE.mc)).toBeNull();
   });
@@ -111,6 +115,110 @@ describe("ตรวจตารางคิว", () => {
     expect(assignWorkIssues({ ...base, slots }, { pid: 1, date: "2026-12-11", hours: 2 }).map((x) => x.text)).toEqual(["ศ. 11 ธ.ค. 6 ชม. 3 slot (เกิน 4 ชม./วัน)"]);
   });
 
+  test("Admin: เลิกดึก (คิวจบ 23:30) 2 วัน/เดือน · ขาด / เกิน = เตือน · ครบพอดี = ไม่มีเรื่อง · ยังไม่มีคิว = ไม่เตือน", () => {
+    const late = (d: number): WorkSlot => ({ pid: 1, date: `2026-12-${String(d).padStart(2, "0")}`, hours: 2, late: true });
+    const base = days(1, { 1: 1, 2: 1, 3: 1, 8: 1, 9: 1 });
+    // วันเดียวมีคิวจบ 23:30 สองคิว (สองห้อง) = 1 วัน
+    const one = run([admin(1)], [...base, late(5), late(5)]);
+    expect(one.issues.filter((x) => x.kind === "late_under").map((x) => x.text))
+      .toEqual(["ธ.ค. จัดเลิกดึก (คิวจบ 23:30) ไว้ 1 จาก 2 วัน ขาดอีก 1 วัน (มีแล้ว 5 ธ.ค.)"]);
+    expect(run([admin(1)], base).issues.find((x) => x.kind === "late_under")!.text).toBe("ธ.ค. จัดเลิกดึก (คิวจบ 23:30) ไว้ 0 จาก 2 วัน ขาดอีก 2 วัน");
+    const two = run([admin(1)], [...base, late(12), late(5)]);
+    expect(two.issues.filter((x) => x.kind.startsWith("late_"))).toEqual([]);
+    expect(two.usage.get(1)![0]).toMatchObject({ lateDates: ["2026-12-05", "2026-12-12"], lateTarget: 2 });
+    expect(lateDoneText(ruleOf("admin", null), "2026-12", ["2026-12-05", "2026-12-12"])).toBe("ธ.ค. เลิกดึก (คิวจบ 23:30) ครบ 2 วันแล้ว: 5, 12 ธ.ค.");
+    // เกิน = เตือน (นับเป็นเกินเกณฑ์)
+    const three = run([admin(1)], [...base, late(26), late(5), late(12)]);
+    expect(three.issues.find((x) => x.kind === "late_over")!.text).toBe("ธ.ค. จัดเลิกดึก (คิวจบ 23:30) ไว้ 3 วัน เกินเกณฑ์ 2 วัน: 5, 12, 26 ธ.ค.");
+    // ไม่ตั้ง = ไม่ตรวจ · Mc ไม่มีเกณฑ์นี้
+    expect(kinds(run([admin(1, { lateDays: null })], base))).not.toContain("late_under:2026-12-01");
+    expect(run([mc(1)], base).issues.some((x) => x.kind.startsWith("late_"))).toBe(false);
+    // ใส่คิวเพิ่มไม่ทำให้ "ขาด" → ไม่บอกตอนจอง · จองคิวเลิกดึกเกิน = บอก
+    const input = { people: [admin(1)], slots: [late(5), late(12)], months: DEC, campaign: new Map<string, string>(), range: workRange(DEC) };
+    expect(assignWorkIssues({ ...input, slots: [] }, { pid: 1, date: "2026-12-02", hours: 2 })).toEqual([]);
+    expect(assignWorkIssues(input, late(19)).map((x) => x.kind)).toEqual(["late_over"]);
+  });
+
+  test("เลิกดึกเคสบายเคส: ปรับเฉพาะเดือนนั้น (เพิ่ม / ลด) · เดือนอื่นใช้ปกติ", () => {
+    const late = (d: number): WorkSlot => ({ pid: 1, date: `2026-12-${String(d).padStart(2, "0")}`, hours: 2, late: true });
+    const slots = [...days(1, { 1: 1, 2: 1 }), late(5), late(12), late(26)];
+    const rule = { lateExtra: { "2026-12": 1 } };
+    const r = run([admin(1, rule)], slots);
+    expect(r.issues.filter((x) => x.kind.startsWith("late_"))).toEqual([]);
+    expect(r.usage.get(1)![0].lateTarget).toBe(3);
+    expect(lateTargetText(ruleOf("admin", rule), "2026-12")).toBe("3 วัน (ปกติ 2 + เพิ่มเดือนนี้ 1)");
+    expect(lateTargetText(ruleOf("admin", rule), "2027-01")).toBe("2 วัน");
+    expect(lateTarget(ruleOf("admin", { lateExtra: { "2026-12": -2 } }), "2026-12")).toBe(0);
+    // เก็บลงฐานข้อมูล: เพิ่ม / กลับเป็นปกติ / ล้างเดือนเก่า · ไม่ทับช่องอื่นที่ตั้งไว้
+    const raw = { dayHours: 4, lateExtra: { "2026-08": 1 } };
+    const cur = ruleOf("admin", raw);
+    expect(withLateMonth(raw, cur, "2026-12", 3, "2026-10")).toEqual({ dayHours: 4, lateExtra: { "2026-12": 1 } });
+    expect(withLateMonth(raw, cur, "2026-12", 2, "2026-10")).toEqual({ dayHours: 4, lateExtra: {} });
+    expect(withLateMonth(null, ruleOf("admin", null), "2026-12", 1, "2026-10")).toEqual({ lateExtra: { "2026-12": -1 } });
+    expect(withLateMonth(null, ruleOf("admin", null), "2026-12", null, "2026-10")).toBeNull();
+    // ปรับแค่วันเลิกดึกรายเดือน = ยังนับว่าใช้ค่าตั้งต้น
+    expect(isCustomRule({ lateExtra: { "2026-12": 1 } })).toBe(false);
+    expect(isCustomRule(raw)).toBe(true);
+    expect(cleanRule({ lateExtra: { "12/2026": 1 } })).toEqual({ error: "วันเลิกดึกรายเดือนไม่ถูกต้อง" });
+  });
+
+  test("Holiday: ได้เท่าวันหยุดบริษัทของเดือน · ขาด / เกิน = เตือน · ครบ = ไม่มีเรื่อง · ยังไม่มีคิว / ไม่มีปฏิทิน = ไม่ตรวจ", () => {
+    const JAN = ["2027-01"];
+    const company = companyHolidays("2027-01")!;
+    const slots: WorkSlot[] = [{ pid: 1, date: "2027-01-05", hours: 2 }];
+    const go = (leave: Record<string, string>, opt: { people?: WorkPerson[]; slots?: WorkSlot[]; months?: string[]; holidays?: boolean } = {}) => {
+      const months = opt.months ?? JAN;
+      return checkWork({
+        people: opt.people ?? [admin(1)], slots: opt.slots ?? slots, months, campaign: new Map(), range: workRange(months),
+        leave: new Map([[1, new Map(Object.entries(leave))]]),
+        holidays: opt.holidays === false ? undefined : new Map(months.map((m) => [m, companyHolidays(m)!])),
+      });
+    };
+    const hol = (r: ReturnType<typeof go>) => r.issues.filter((x) => x.kind.startsWith("holiday_")).map((x) => x.text);
+    expect(hol(go({}))).toEqual(["ม.ค. จัด Holiday ไว้ 0 จาก 2 วัน ขาดอีก 2 วัน (วันหยุดบริษัท 1, 4 ม.ค.)"]);
+    // off / AL ไม่ใช่ Holiday
+    expect(hol(go({ "2027-01-12": "Holiday", "2027-01-13": "off", "2027-01-14": "AL" })))
+      .toEqual(["ม.ค. จัด Holiday ไว้ 1 จาก 2 วัน ขาดอีก 1 วัน (วันหยุดบริษัท 1, 4 ม.ค. · จัดแล้ว 12 ม.ค.)"]);
+    // ครบ (ไม่ต้องตรงวันหยุดบริษัท · ตัวพิมพ์ไม่สำคัญ)
+    const two = go({ "2027-01-19": "holiday ", "2027-01-12": "Holiday" });
+    expect(hol(two)).toEqual([]);
+    expect(two.usage.get(1)![0]).toMatchObject({ holidayDates: ["2027-01-12", "2027-01-19"], holidayTarget: 2 });
+    expect(holidayDoneText("2027-01", ["2027-01-12", "2027-01-19"], company)).toBe("ม.ค. จัด Holiday ครบ 2 วันแล้ว: 12, 19 ม.ค. (วันหยุดบริษัท 1, 4 ม.ค.)");
+    // เกิน
+    expect(hol(go({ "2027-01-12": "Holiday", "2027-01-19": "Holiday", "2027-01-26": "Holiday" })))
+      .toEqual(["ม.ค. จัด Holiday ไว้ 3 วัน: 12, 19, 26 ม.ค. เกินวันหยุดบริษัท 2 วัน (1, 4 ม.ค.)"]);
+    expect(hol(go({ "2027-03-09": "Holiday" }, { months: ["2027-03"], slots: [{ pid: 1, date: "2027-03-02", hours: 2 }] })))
+      .toEqual(["มี.ค. จัด Holiday ไว้ 1 วัน: 9 มี.ค. แต่เดือนนี้ไม่มีวันหยุดบริษัท"]);
+    // Mc ประจำได้ด้วย · Holiday ลดเป้าชั่วโมงวันละ 6 ชม. แบบลาป่วย (นับไม่เกินวันหยุดบริษัท: เกิน 1 วันไม่ลดเพิ่ม)
+    expect(go({}, { people: [mc(1)] }).issues.map((x) => x.kind)).toContain("holiday_under");
+    const mcJan = go({ "2027-01-12": "Holiday", "2027-01-19": "Holiday", "2027-01-26": "Holiday", "2027-01-13": "Sick leave" }, { people: [mc(1)] });
+    expect(mcJan.usage.get(1)![0].target).toBe(102);
+    expect(mcJan.issues.find((x) => x.kind === "month_under")!.text).toBe("ม.ค. จัดไว้ 2 ชม. ขาดอีก 100 ชม. (เป้า 102 ชม. หักลาป่วย 1 วัน + Holiday 2 วันแล้ว)");
+    expect(cutText({ sick: 0, holidayDates: ["2027-01-12"], holidayTarget: 2 })).toBe("หัก Holiday 1 วันแล้ว");
+    // ยังไม่มีคิวในเดือน = ยังไม่ได้จัด ไม่เตือนขาด · ไม่มีปฏิทิน (ไม่ส่ง holidays) = ไม่ตรวจ
+    expect(hol(go({}, { slots: [] }))).toEqual([]);
+    const none = go({ "2027-01-12": "Holiday" }, { holidays: false });
+    expect(hol(none)).toEqual([]);
+    expect(none.usage.get(1)![0]).toMatchObject({ holidayDates: [], holidayTarget: null });
+    // ใส่คิวเพิ่มไม่ทำให้ Holiday "ขาด" → ไม่บอกตอนจอง
+    expect(UNDER_KINDS).toContain("holiday_under");
+  });
+
+  test("ปฏิทินวันหยุดบริษัท 2027: 16 วัน · ต่อเดือน · ปีที่ไม่มีปฏิทิน = null", () => {
+    const months = Array.from({ length: 12 }, (_, i) => `2027-${String(i + 1).padStart(2, "0")}`);
+    expect(months.map((m) => companyHolidays(m)!.length)).toEqual([2, 1, 0, 3, 2, 1, 2, 1, 0, 2, 0, 2]);
+    expect(companyHolidays("2027-12")!.map((h) => h.date)).toEqual(["2027-12-06", "2027-12-31"]);
+    expect(companyHolidays("2026-12")).toBeNull();
+    expect(companyText([])).toBe("เดือนนี้ไม่มีวันหยุดบริษัท");
+  });
+
+  test("คิวจบ 23:30 ตามเวลาไทย", () => {
+    expect(isLateEnd("2026-12-05T16:30:00+00:00")).toBe(true);
+    expect(isLateEnd("2026-12-05T23:30:00+07:00")).toBe(true);
+    expect(isLateEnd("2026-12-05T21:30:00+07:00")).toBe(false);
+    expect(isLateEnd("2026-12-06T02:30:00+07:00")).toBe(false); // ไลฟ์ข้ามคืน จบตีสอง = ไม่ใช่ (แบบเดียวกับค่ารถ)
+  });
+
   test("จองหลายคิวพร้อมกัน: รวมทุกคิวที่เลือกก่อนตรวจ", () => {
     const base = { people: [mc(1)], months: DEC, campaign: new Map<string, string>(), range: workRange(DEC) };
     const slots = days(1, { 2: 1 }, 4);
@@ -122,9 +230,34 @@ describe("ตรวจตารางคิว", () => {
 });
 
 describe("เทียบเกณฑ์ของตัวเอง (การ์ดเกณฑ์การทำงานของฉัน)", () => {
-  const month = (hours: number, slots: number, target: number | null = null) => ({ month: "2026-12", hours, slots, days: 10, sick: 0, target });
+  const month = (hours: number, slots: number, target: number | null = null, lateDates: string[] = [], lateTarget: number | null = null,
+    holidayDates: string[] = [], holidayTarget: number | null = null) =>
+    ({ month: "2026-12", hours, slots, days: 10, sick: 0, target, lateDates, lateTarget, holidayDates, holidayTarget });
+  test("Holiday: แถบ ครบ / ยังไม่ครบ / เกิน · เกินไม่ใช่ทำงานหนักเกิน (ไม่เปลี่ยนระดับ) · เดือนไม่มีวันหยุดบริษัท = ไม่แสดง", () => {
+    const rule = ruleOf("admin", { lateDays: null });
+    expect(workHealth(rule, month(40, 20, null, [], null, ["2026-12-15"], 2), []).meters).toEqual([
+      { key: "holiday", value: 1, limit: 2, target: true, state: "under", dates: ["2026-12-15"] },
+    ]);
+    expect(workHealth(rule, month(40, 20, null, [], null, ["2026-12-15", "2026-12-22"], 2), []).meters[0].state).toBe("done");
+    const over = workHealth(rule, month(40, 20, null, [], null, ["2026-12-15", "2026-12-22", "2026-12-29"], 2), [{ kind: "holiday_over" }]);
+    expect(over.meters[0].state).toBe("over");
+    expect(over.level).toBe("ok");
+    expect(workHealth(rule, month(40, 20, null, [], null, [], 0), []).meters).toEqual([]);
+    expect(workHealth(rule, month(40, 20), []).meters).toEqual([]);
+  });
+  test("เลิกดึก: แถบ ครบ / ขาด / เกิน · ขาด ไม่มีผลกับระดับ · เกิน = เกินเกณฑ์", () => {
+    const rule = ruleOf("admin", { monthHours: 80, lateDays: 2 });
+    const under = workHealth(rule, month(40, 20, null, ["2026-12-05"], 2), [{ kind: "late_under" }]);
+    expect(under.level).toBe("ok");
+    expect(under.meters.find((m) => m.key === "late")).toMatchObject({ value: 1, limit: 2, state: "under", dates: ["2026-12-05"] });
+    expect(workHealth(rule, month(40, 20, null, ["2026-12-05", "2026-12-12"], 2), []).meters.find((m) => m.key === "late")!.state).toBe("done");
+    const over = workHealth(rule, month(40, 20, null, ["2026-12-05", "2026-12-12", "2026-12-26"], 2), [{ kind: "late_over" }]);
+    expect(over.level).toBe("over");
+    expect(over.meters.find((m) => m.key === "late")!.state).toBe("over");
+    expect(workHealth(ruleOf("mc", null), month(40, 20, 120), []).meters.map((m) => m.key)).toEqual(["hours"]);
+  });
   test("เพดานต่อเดือน: อยู่ในเกณฑ์ / ใกล้ถึง (≥ 90%) / เกิน", () => {
-    const rule = ruleOf("admin", { monthHours: 80, monthSlots: 60 });
+    const rule = ruleOf("admin", { monthHours: 80, monthSlots: 60, lateDays: null });
     expect(workHealth(rule, month(40, 20), [])).toMatchObject({ level: "ok" });
     const near = workHealth(rule, month(72, 20), []);
     expect(near.level).toBe("near");

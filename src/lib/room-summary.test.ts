@@ -98,6 +98,21 @@ describe("สรุปวันทำงานใต้ตารางห้อ�
     expect(cell(t, rowOf(t, "HOLIDAY"), G + 3)?.f).toBeUndefined(); // Adminเสริม ว่าง
     // ช่องชื่อแถวรวม E:F
     expect(t.merges).toContainEqual({ r0: rowOf(t, "HOLIDAY"), r1: rowOf(t, "HOLIDAY") + 1, c0: SUMMARY_COL, c1: SUMMARY_COL + 2 });
+    // ยังไม่มีปฏิทินวันหยุดบริษัทของปี 2026 = ไม่มีแถวเหลือ HOLIDAY
+    expect(t.rows.some((r) => String(r[0]?.v ?? "").startsWith("เหลือ HOLIDAY"))).toBe(false);
+  });
+
+  test("เหลือ HOLIDAY = วันหยุดบริษัทของเดือน − Holiday ที่พิมพ์ (ติดลบสีแดง) · ต่อจากแถว HOLIDAY", () => {
+    const t = buildSummary("2027-01", people, [], none, 281);
+    const abs = (r: number) => 281 + r + 1;
+    const left = rowOf(t, "เหลือ HOLIDAY (ได้ 2 วัน)");
+    expect(left).toBe(rowOf(t, "HOLIDAY") + 1);
+    expect(cell(t, left, G + 1)?.f).toBe(`=2-COUNTIF(H${abs(dayRow(t, "2027-01-01"))}:H${abs(dayRow(t, "2027-01-31"))},"*holiday*")`);
+    expect(cell(t, left, G + 1)?.s.nf).toEqual({ type: "NUMBER", pattern: "0;[Red]-0" });
+    expect(cell(t, left, G + 3)?.f).toBeUndefined(); // Adminเสริม ว่าง
+    // เดือนที่ไม่มีวันหยุดบริษัท (มี.ค. 2027) = ได้ 0 วัน
+    const mar = buildSummary("2027-03", people, [], none, 281);
+    expect(cell(mar, rowOf(mar, "เหลือ HOLIDAY (ได้ 0 วัน)"), G)?.f).toStartWith("=0-COUNTIF(");
   });
 
   test("อ่านสรุปของทีม: ลำดับคอลัมน์ · ข้อความ / ตัวเลขที่ทีมพิมพ์ · ตัวเลขของเว็บไม่เก็บ · วันหยุดที่ยกมา · ขอบล่าง", () => {
