@@ -40,6 +40,9 @@ type DayData = { date: string; slots: Slot[]; staff: { mc: Person[]; admin: Pers
 const STATUSES = ["", "เรียบร้อย", "แคน"];
 const WEEKDAYS = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
 const HIDE_PLATFORMS_KEY = "glory_slot_hide_platforms";
+/** ปุ่มซิงค์จากชีต: TikTok = แท็บ Deal Mc + Admin เสริม · Shopee = แท็บ MC Shopee */
+type SyncGroup = "tiktok" | "shopee";
+const SYNC_LABEL: Record<SyncGroup, string> = { tiktok: "TikTok", shopee: "Shopee" };
 
 const addDays = (k: string, n: number) => new Date(parseKey(k).getTime() + n * 86400_000).toISOString().slice(0, 10);
 
@@ -60,22 +63,23 @@ export function SlotManager({ scope, edit }: { scope: OwnerScope; edit: OwnerSco
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [resyncOpen, setResyncOpen] = useState(false);
   const reload = () => setTick((n) => n + 1);
-  const [syncing, setSyncing] = useState(false);
+  const [syncing, setSyncing] = useState<SyncGroup | null>(null);
 
-  // ซิงค์จากชีตทั้งหมด: ดูก่อนว่าคิวไหนจะเปลี่ยนคน → ยืนยัน → ซิงค์ (ระบบบันทึกประวัติ + แจ้งคนที่ได้ / เสียคิว)
+  // ซิงค์จากชีต แยกปุ่ม TikTok (แท็บ Deal Mc + Admin เสริม) / Shopee (แท็บ MC Shopee) (ผู้ใช้ขอ 2026-12-07)
+  //   ดูก่อนว่าคิวไหนจะเปลี่ยนคน → ยืนยัน → ซิงค์ (ระบบบันทึกประวัติ + แจ้งคนที่ได้ / เสียคิว)
   //   เดิมกดแล้วเปลี่ยนเงียบๆ: การแก้ชีตไม่เข้าเว็บ ~42 ชม. แล้วกดซิงค์ Mc ทีโน่หลุด 8 คิวโดยไม่รู้ตัว (ผู้ใช้เจอ 2026-12-07)
-  async function syncFromSheet() {
-    setSyncing(true);
+  async function syncFromSheet(group: SyncGroup) {
+    setSyncing(group);
     try {
       type Tab = { tab: "mc" | "admin" | "shopee"; count: number; lines: string[]; error: string | null };
-      const pre = await api<{ tabs: Tab[] }>("/api/owner/sync-sheet", { preview: true });
+      const pre = await api<{ tabs: Tab[] }>("/api/owner/sync-sheet", { preview: true, group });
       if (!pre.ok) throw new Error(pre.message);
       const shown = pre.tabs.filter((t) => t.count || t.error);
       if (shown.length) {
         const names = { mc: "Deal Mc", admin: "Admin เสริม", shopee: "MC Shopee" };
         const total = shown.reduce((n, t) => n + t.count, 0);
         const go = await confirm({
-          title: total ? `ซิงค์แล้วจะเปลี่ยนคนใน ${total} คิว ตามชีต` : "ซิงค์บางส่วนไม่ได้",
+          title: total ? `ซิงค์ ${SYNC_LABEL[group]} แล้วจะเปลี่ยนคนใน ${total} คิว ตามชีต` : `ซิงค์ ${SYNC_LABEL[group]} บางส่วนไม่ได้`,
           description: (
             <span className="block space-y-2">
               <span className="block">รูปแบบ: คนในเว็บตอนนี้ → คนในชีต · ระบบจะแจ้งเตือนคนที่ได้ / เสียคิว และบันทึกประวัติไว้</span>
@@ -97,19 +101,19 @@ export function SlotManager({ scope, edit }: { scope: OwnerScope; edit: OwnerSco
         if (!go) return;
       }
       type Stat = { updated: number; created: number; removed: number; moved: number; notified: number };
-      const res = await api<{ mc: Stat; admin: Stat; shopee: Stat }>("/api/owner/sync-sheet", {});
+      const res = await api<{ mc?: Stat; admin?: Stat; shopee?: Stat }>("/api/owner/sync-sheet", { group });
       if (!res.ok) throw new Error(res.message);
-      const all = [res.mc, res.admin, res.shopee];
+      const all = [res.mc, res.admin, res.shopee].filter((x): x is Stat => !!x);
       const sum = (k: keyof Stat) => all.reduce((n, x) => n + x[k], 0);
       const changed = sum("updated"), created = sum("created"), removed = sum("removed"), notified = sum("notified");
       toast(changed || created || removed
-        ? `ซิงค์แล้ว: แก้ ${changed} slot, เพิ่มใหม่ ${created} slot, ลบ ${removed} slot${notified ? ` · แจ้งเตือน ${notified} คน` : ""}`
-        : "ข้อมูลในเว็บตรงกับชีตแล้ว");
+        ? `ซิงค์ ${SYNC_LABEL[group]} แล้ว: แก้ ${changed} slot, เพิ่มใหม่ ${created} slot, ลบ ${removed} slot${notified ? ` · แจ้งเตือน ${notified} คน` : ""}`
+        : `ข้อมูล ${SYNC_LABEL[group]} ในเว็บตรงกับชีตแล้ว`);
       reload();
     } catch (err) {
       toast((err as Error).message, "error");
     } finally {
-      setSyncing(false);
+      setSyncing(null);
     }
   }
 
@@ -234,9 +238,14 @@ export function SlotManager({ scope, edit }: { scope: OwnerScope; edit: OwnerSco
               </Button>
             </>
           ) : null}
-          <Button variant="outline" size="lg" className="bg-card" disabled={syncing} onClick={syncFromSheet} title="อ่านทุกแถวในชีตมาอัปเดตเว็บ (ใช้เมื่อแก้ในชีตแล้วเว็บไม่เปลี่ยน)">
-            {syncing ? <Spinner /> : <RefreshCwIcon />}{syncing ? "กำลังซิงค์..." : "ซิงค์จากชีตทั้งหมด"}
-          </Button>
+          {(["tiktok", "shopee"] as const).map((g) => (
+            <Button
+              key={g} variant="outline" size="lg" className="bg-card" disabled={!!syncing} onClick={() => syncFromSheet(g)}
+              title={`อ่านทุกแถวในแท็บ ${g === "tiktok" ? "Deal Mc + Admin เสริม" : "MC Shopee"} มาอัปเดตเว็บ (ใช้เมื่อแก้ในชีตแล้วเว็บไม่เปลี่ยน)`}
+            >
+              {syncing === g ? <Spinner /> : <RefreshCwIcon />}{syncing === g ? "กำลังซิงค์..." : `ซิงค์จากชีต ${SYNC_LABEL[g]}`}
+            </Button>
+          ))}
           <Button size="lg" onClick={() => setCreateOpen(true)}><PlusIcon />เพิ่ม slot</Button>
         </div>
       </div>

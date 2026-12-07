@@ -7,9 +7,15 @@ import { processSyncJobs } from "@/lib/sync";
 
 export const maxDuration = 60;
 
-const TABS: TabKey[] = ["mc", "admin", "shopee"];
+/** ปุ่มแยกตามทีมไลฟ์ (ผู้ใช้ขอ 2026-12-07) · ไม่ระบุ = ทุกแท็บ */
+const GROUPS: Record<"tiktok" | "shopee" | "all", TabKey[]> = {
+  tiktok: ["mc", "admin"],
+  shopee: ["shopee"],
+  all: ["mc", "admin", "shopee"],
+};
 
-// ปุ่ม "ซิงค์จากชีตทั้งหมด" ในหน้าเจ้าของ > ตาราง slot: เขียนงานค้างจากเว็บลงชีตก่อน แล้วอ่านทุกแถวในชีตมาอัปเดตเว็บ
+// ปุ่ม "ซิงค์จากชีต TikTok" (แท็บ Deal Mc + Admin เสริม) / "ซิงค์จากชีต Shopee" (แท็บ MC Shopee) ในหน้าเจ้าของ > ตาราง slot:
+//   เขียนงานค้างจากเว็บลงชีตก่อน แล้วอ่านทุกแถวในแท็บนั้นมาอัปเดตเว็บ
 //   เฉพาะ Owner ที่จัดการ Mc หรือ Admin (คนที่เห็นปุ่มนี้) — ติ๊กแค่ Data analytics / หลักฐานไลฟ์ สั่งซิงค์ไม่ได้
 //   { preview: true } = ดูก่อนว่าคิวไหนจะเปลี่ยนคน (ไม่เขียนอะไรลงเว็บ) → หน้าเว็บให้ยืนยันก่อนซิงค์จริง
 //   ซิงค์จริง = บันทึกประวัติ + แจ้งคนที่ได้ / เสียคิว (เดิมเปลี่ยนเงียบๆ: Mc ทีโน่หลุด 8 คิวโดยไม่รู้ตัว ผู้ใช้เจอ 2026-12-07)
@@ -17,19 +23,20 @@ export async function POST(req: Request) {
   const r = await requireMe();
   if ("res" in r) return r.res;
   if (!r.me.owner || !(r.me.owner.mc || r.me.owner.admin)) return fail("บัญชีนี้ไม่มีสิทธิ์ซิงค์ชีต", 403);
-  const body = (await req.json().catch(() => ({}))) as { preview?: boolean };
+  const body = (await req.json().catch(() => ({}))) as { preview?: boolean; group?: string };
+  const tabs = GROUPS[body.group === "tiktok" || body.group === "shopee" ? body.group : "all"];
   try {
     await processSheetJobs();
     if (body.preview) {
-      const tabs = await Promise.all(TABS.map(async (tab) => {
+      const out = await Promise.all(tabs.map(async (tab) => {
         const { diffs, error } = await previewSheetSync(tab);
         return { tab, count: diffs.length, lines: diffLines(diffs, 150), error };
       }));
-      return ok({ tabs });
+      return ok({ tabs: out });
     }
     const by = { email: r.me.email, role: "Owner", name: r.me.owner.name ?? "" };
-    const out: Record<string, { updated: number; created: number; removed: number; moved: number; notified: number }> = {};
-    for (const tab of TABS) {
+    const out: Partial<Record<TabKey, { updated: number; created: number; removed: number; moved: number; notified: number }>> = {};
+    for (const tab of tabs) {
       const x = await applySheetEdits(tab);
       const rep = await reportSyncChanges(tab, x.changes, by);
       out[tab] = { updated: x.updated, created: x.created, removed: x.removed, moved: rep.moved, notified: rep.notified };

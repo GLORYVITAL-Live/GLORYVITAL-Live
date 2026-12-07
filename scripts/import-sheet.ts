@@ -18,11 +18,11 @@ import { googleAuth } from "../src/lib/google";
 const SHEET_ID = process.env.SHEET_ID || "1r17--dnbXyVk416Zc3mGwUb-aDw3OCxelOC25NJW7Xo";
 const DRY = process.argv.includes("--dry-run");
 
-// หลังเปิดซิงค์สองทางแล้ว สคริปต์นี้อันตราย (เขียนทับทั้งชีต) ให้ใช้ปุ่ม "ซิงค์จากชีตทั้งหมด" ในหน้าเจ้าของแทน
+// หลังเปิดซิงค์สองทางแล้ว สคริปต์นี้อันตราย (เขียนทับทั้งชีต) ให้ใช้ปุ่ม "ซิงค์จากชีต TikTok / Shopee" ในหน้าเจ้าของแทน
 if (!DRY && !process.argv.includes("--overwrite-everything")) {
   console.error(
     "⛔ ระบบใช้ซิงค์สองทางกับชีตแล้ว สคริปต์นี้จะเขียนทับทุก slot ในเว็บด้วยค่าในชีต\n" +
-    "   ให้ใช้ปุ่ม \"ซิงค์จากชีตทั้งหมด\" ในหน้าเจ้าของแทน\n" +
+    "   ให้ใช้ปุ่ม \"ซิงค์จากชีต TikTok / Shopee\" ในหน้าเจ้าของแทน\n" +
     "   ถ้าแน่ใจจริงๆ ให้รันพร้อม --overwrite-everything",
   );
   process.exit(1);

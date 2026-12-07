@@ -66,7 +66,7 @@ function postToWeb_(ss, payload) {
       console.warn('ซิงค์ไปเว็บไม่สำเร็จ (' + res.getResponseCode() + '): ' + res.getContentText());
       let msg = '';
       try { msg = JSON.parse(res.getContentText()).message || ''; } catch (err) {}
-      toast_(ss, (msg ? msg + ' — ' : '') + 'กด "ซิงค์จากชีตทั้งหมด" ในหน้าเจ้าของอีกครั้ง', 'ซิงค์ไปเว็บไม่สำเร็จ', 10);
+      toast_(ss, (msg ? msg + ' — ' : '') + 'กด "ซิงค์จากชีต ' + (payload.tab === 'ลงตาราง MC Shopee' ? 'Shopee' : 'TikTok') + '" ในหน้าเจ้าของ > ตาราง slot', 'ซิงค์ไปเว็บไม่สำเร็จ', 10);
     } else if (payload.removedRows) {
       const removed = JSON.parse(res.getContentText()).removed || 0;
       if (removed) toast_(ss, 'ลบ ' + removed + ' slot ออกจากเว็บแล้ว', 'GLORY VITAL', 5);
