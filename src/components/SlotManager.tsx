@@ -62,16 +62,48 @@ export function SlotManager({ scope, edit }: { scope: OwnerScope; edit: OwnerSco
   const reload = () => setTick((n) => n + 1);
   const [syncing, setSyncing] = useState(false);
 
+  // ซิงค์จากชีตทั้งหมด: ดูก่อนว่าคิวไหนจะเปลี่ยนคน → ยืนยัน → ซิงค์ (ระบบบันทึกประวัติ + แจ้งคนที่ได้ / เสียคิว)
+  //   เดิมกดแล้วเปลี่ยนเงียบๆ: การแก้ชีตไม่เข้าเว็บ ~42 ชม. แล้วกดซิงค์ Mc ทีโน่หลุด 8 คิวโดยไม่รู้ตัว (ผู้ใช้เจอ 2026-12-07)
   async function syncFromSheet() {
     setSyncing(true);
     try {
-      type Stat = { updated: number; created: number; removed: number };
-      const res = await api<{ mc: Stat; admin: Stat }>("/api/owner/sync-sheet", {});
+      type Tab = { tab: "mc" | "admin" | "shopee"; count: number; lines: string[]; error: string | null };
+      const pre = await api<{ tabs: Tab[] }>("/api/owner/sync-sheet", { preview: true });
+      if (!pre.ok) throw new Error(pre.message);
+      const shown = pre.tabs.filter((t) => t.count || t.error);
+      if (shown.length) {
+        const names = { mc: "Deal Mc", admin: "Admin เสริม", shopee: "MC Shopee" };
+        const total = shown.reduce((n, t) => n + t.count, 0);
+        const go = await confirm({
+          title: total ? `ซิงค์แล้วจะเปลี่ยนคนใน ${total} คิว ตามชีต` : "ซิงค์บางส่วนไม่ได้",
+          description: (
+            <span className="block space-y-2">
+              <span className="block">รูปแบบ: คนในเว็บตอนนี้ → คนในชีต · ระบบจะแจ้งเตือนคนที่ได้ / เสียคิว และบันทึกประวัติไว้</span>
+              <span className="block max-h-[45vh] space-y-2 overflow-y-auto rounded-md border p-2 text-left text-xs">
+                {shown.map((t) => (
+                  <span key={t.tab} className="block">
+                    <span className="block font-semibold text-foreground">แท็บ {names[t.tab]}{t.count ? ` (${t.count} คิว)` : ""}</span>
+                    {t.lines.map((l, i) => <span key={i} className="block">• {l}</span>)}
+                    {t.error ? <span className="block font-semibold text-destructive">{t.error}</span> : null}
+                  </span>
+                ))}
+              </span>
+              <span className="block">ถ้าเว็บถูกแต่ชีตผิด ให้แก้ชีตก่อน แล้วค่อยกดซิงค์</span>
+            </span>
+          ),
+          confirmText: total ? "ซิงค์ตามชีต" : "ซิงค์ส่วนที่เหลือ",
+          destructive: true,
+        });
+        if (!go) return;
+      }
+      type Stat = { updated: number; created: number; removed: number; moved: number; notified: number };
+      const res = await api<{ mc: Stat; admin: Stat; shopee: Stat }>("/api/owner/sync-sheet", {});
       if (!res.ok) throw new Error(res.message);
-      const changed = res.mc.updated + res.admin.updated, created = res.mc.created + res.admin.created;
-      const removed = res.mc.removed + res.admin.removed;
+      const all = [res.mc, res.admin, res.shopee];
+      const sum = (k: keyof Stat) => all.reduce((n, x) => n + x[k], 0);
+      const changed = sum("updated"), created = sum("created"), removed = sum("removed"), notified = sum("notified");
       toast(changed || created || removed
-        ? `ซิงค์แล้ว: แก้ ${changed} slot, เพิ่มใหม่ ${created} slot, ลบ ${removed} slot`
+        ? `ซิงค์แล้ว: แก้ ${changed} slot, เพิ่มใหม่ ${created} slot, ลบ ${removed} slot${notified ? ` · แจ้งเตือน ${notified} คน` : ""}`
         : "ข้อมูลในเว็บตรงกับชีตแล้ว");
       reload();
     } catch (err) {

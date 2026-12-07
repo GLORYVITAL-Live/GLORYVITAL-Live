@@ -4,8 +4,12 @@ import { deleteCalendarEvent } from "@/lib/calendar";
 import { canonicalCampaign } from "@/lib/campaign";
 import { bkkToday } from "@/lib/data";
 import { withSyncLock } from "@/lib/lock";
-import type { SlotChange } from "@/lib/notifications";
+import { createHash } from "node:crypto";
+import { notifyMany, notifySlotChanges, ownerEmails, type SlotChange } from "@/lib/notifications";
 import { addDays } from "@/lib/window";
+import {
+  SYNC_RELEASE, SYNC_TAKE, diffLines, personDiffs, removeDiffs, sortDiffs, type SheetDiff,
+} from "@/lib/sheet-diff";
 import { createAdminClient } from "@/lib/supabase/server";
 import {
   COLS, LAST_WRITE_COL, SHEET_ID, TABLE_OF, TAB_OF, TABS, colLetter, dateSerial, hoursOf, isMcTab, normalizeMcName, parseRow,
@@ -658,11 +662,12 @@ async function deleteGoneSlots(tab: TabKey, ids: number[]) {
   const personCol = table === "mc_slots" ? "mc_id" : "admin_id";
   type Gone = SlotKey & {
     id: number; starts_at: string; ends_at: string; calendar_email: string | null; calendar_event_id: string | null;
+    is_cancelled: boolean; confirmed: boolean | null;
   } & Record<string, unknown>;
   const rows: Gone[] = [];
   for (let i = 0; i < ids.length; i += 200) {
     const { data, error } = await db.from(table)
-      .select(`id, platform, live_date, start_time, end_time, starts_at, ends_at, ${personCol}, calendar_email, calendar_event_id`)
+      .select(`id, platform, live_date, start_time, end_time, starts_at, ends_at, is_cancelled, confirmed, ${personCol}${table === "mc_slots" ? ", sheet_tab" : ""}, calendar_email, calendar_event_id`)
       .in("id", ids.slice(i, i + 200)).gte("live_date", bkkToday());
     if (error) throw error;
     rows.push(...((data ?? []) as unknown as Gone[]));
@@ -707,6 +712,17 @@ async function deleteGoneSlots(tab: TabKey, ids: number[]) {
     result: calendarFailed.has(s.id) ? "ลบแล้ว แต่ลบ event ในปฏิทินไม่สำเร็จ" : "สำเร็จ",
   })));
   console.log(`ลบ slot ที่ถูกลบแถวในชีต (${TABS[tab]}): ${rows.map((s) => s.id).join(", ")}`);
+  // คนที่ถือคิวที่ถูกลบ = แจ้งว่าถูกเอาออก (เดิมหายเงียบ ผู้ใช้เจอ 2026-12-07) · slot ลบไปแล้ว จึงส่งข้อมูล slot ให้เอง
+  const held = rows.filter((s) => s[personCol] && !s.is_cancelled);
+  if (held.length) {
+    await notifySlotChanges(table,
+      held.map((s) => ({ id: s.id, oldPerson: s[personCol] as number, newPerson: null, oldCancelled: false })), "",
+      held.map((s) => ({
+        id: s.id, platform: s.platform, live_date: s.live_date, start_time: s.start_time, end_time: s.end_time,
+        starts_at: s.starts_at, ends_at: s.ends_at, is_cancelled: false, confirmed: s.confirmed, person: s[personCol] as number,
+        sheet_tab: (s.sheet_tab as string | null | undefined) ?? null,
+      })));
+  }
   return rows.length;
 }
 
@@ -715,6 +731,12 @@ async function deleteGoneSlots(tab: TabKey, ids: number[]) {
  * ข้าม slot ที่เว็บเพิ่งสร้าง/แก้แต่ยังไม่ได้เขียนลงชีต · เทียบเฉพาะ slot ของแท็บนี้ (mc_slots มีสองแท็บ)
  */
 async function removeMissing(tab: TabKey, rows: Row[]) {
+  const gone = await goneFromSheet(tab, rows);
+  return gone.length ? deleteGoneSlots(tab, gone) : 0;
+}
+
+/** รหัส slot ตั้งแต่วันนี้ที่ไม่มีแถวในชีตแล้ว (= ซิงค์จะลบ) · หายเกินครึ่ง = throw ไม่ลบให้อัตโนมัติ · ไม่เขียนอะไร */
+async function goneFromSheet(tab: TabKey, rows: Row[]): Promise<number[]> {
   const db = createAdminClient();
   const table = TABLE_OF[tab], sheetTab = sheetTabOf(tab);
   type Future = SlotKey & { id: number };
@@ -730,7 +752,7 @@ async function removeMissing(tab: TabKey, rows: Row[]) {
 
   const present = sheetContents(tab, rows);
   const missing = future.filter((s) => !present.ids.has(s.id) && !present.keys.has(keyOf(s))).map((s) => s.id);
-  if (!missing.length) return 0;
+  if (!missing.length) return [];
 
   const known = await everInSheet(table, missing);
   const pending = new Set<number>();
@@ -741,7 +763,7 @@ async function removeMissing(tab: TabKey, rows: Row[]) {
     for (const j of jobs ?? []) pending.add(j.slot_id);
   }
   const gone = missing.filter((id) => known.has(id) && !pending.has(id));
-  if (!gone.length) return 0;
+  if (!gone.length) return [];
 
   // กันพลาด: ถ้าหายไปเกินครึ่ง อาจอ่านชีตผิด/คอลัมน์ V ถูกล้าง ไม่ลบให้อัตโนมัติ
   if (gone.length > 20 && gone.length > future.length / 2) {
@@ -750,7 +772,7 @@ async function removeMissing(tab: TabKey, rows: Row[]) {
       "ระบบจึงไม่ลบให้อัตโนมัติ (ตรวจว่าคอลัมน์ V ไม่ถูกลบ) ถ้าตั้งใจลบจริง ให้ลบใน \"จัดการ slot\" ของเว็บ",
     );
   }
-  return deleteGoneSlots(tab, gone);
+  return gone;
 }
 
 /**
@@ -825,7 +847,9 @@ const FIELDS: Field[] = ["platform", "date", "start", "end", "campaign", "person
  *   rowNumbers: เลขแถว (เริ่ม 1) ที่ถูกแก้ ไม่ระบุ = ทุกแถว (ซิงค์ทั้งหมด)
  *   cols: ช่วงคอลัมน์ที่ถูกแก้ (เริ่ม 1) ใช้อัปเดตเฉพาะฟิลด์นั้น ไม่ทับค่าที่เว็บเพิ่งเปลี่ยนในช่องอื่น
  *   openAlerts: ซิงค์ทั้งหมดแต่ยังคืน newOpen (slot ที่เพิ่งเปิดรับ Admin เสริม) ไว้แจ้งเตือน — ใช้กับซิงค์ทุกชั่วโมงของ cron
- *     (ปุ่มซิงค์ทั้งหมดไม่แจ้ง กันแจ้งรัว · การแก้ remark ในชีตบางครั้งไม่เข้าเว็บ ผู้ใช้เจอ 2026-11-23)
+ *     (ปุ่มซิงค์ทั้งหมดไม่แจ้ง slot ว่างใหม่ กันแจ้งรัว · การแก้ remark ในชีตบางครั้งไม่เข้าเว็บ ผู้ใช้เจอ 2026-11-23)
+ *   changes: คิวที่เปลี่ยนคน / สถานะ (ทั้งแก้รายแถวและซิงค์ทั้งหมด) — ซิงค์ทั้งหมดต้องส่งต่อให้ reportSyncChanges
+ *     (เดิมซิงค์ทั้งหมดเปลี่ยนคนเงียบๆ: Mc ทีโน่หลุด 8 คิวโดยไม่รู้ตัว ผู้ใช้เจอ 2026-12-07)
  */
 export async function applySheetEdits(tab: TabKey, rowNumbers?: number[], cols?: [number, number], opts: { openAlerts?: boolean } = {}) {
   const result = await withSheetLock(async () => {
@@ -936,7 +960,8 @@ export async function applySheetEdits(tab: TabKey, rowNumbers?: number[], cols?:
         updated++;
         // แก้หมายเหตุเป็น "Admin เสริม" ใน slot Admin ที่ยังว่าง = เปิดรับ Admin เสริม (notifyNewSlots ตรวจ needs_extra_admin เอง)
         if ((rowNumbers || opts.openAlerts) && tab === "admin" && "remark" in row && row.remark !== s.remark && !s.personId && !row[personCol]) newOpen.push(p.id);
-        if (rowNumbers && (personCol in row || "status" in row)) {
+        // ซิงค์ทั้งหมดก็เก็บด้วย: ผู้เรียกแจ้งเตือน + บันทึกประวัติ (reportSyncChanges) ไม่เปลี่ยนคนเงียบๆ อีก (ผู้ใช้เจอ 2026-12-07)
+        if (personCol in row || "status" in row) {
           changes.push({ id: p.id, oldPerson: s.personId, newPerson: personCol in row ? (row[personCol] as number | null) : s.personId, oldCancelled: s.cancelled });
         }
         if (rowNumbers && tab !== "shopee") await mirrorKeyChange(table, p.id, s, row);
@@ -964,6 +989,10 @@ export async function applySheetEdits(tab: TabKey, rowNumbers?: number[], cols?:
           if (!unplaced.slot || differs(unplaced.slot, row)) {
             const { error } = await db.from(table).update(row).eq("id", id);
             if (error) throw error;
+          }
+          const was = unplaced.slot;
+          if (was && (was.personId !== (row[personCol] ?? null) || was.status !== row.status)) {
+            changes.push({ id, oldPerson: was.personId, newPerson: (row[personCol] as number | null) ?? null, oldCancelled: was.cancelled });
           }
           updated++;
         } else if (!rowNumbers) {
@@ -1005,7 +1034,11 @@ export async function applySheetEdits(tab: TabKey, rowNumbers?: number[], cols?:
         present.ids.add(id);
         touched.push(id);
         idWrites.push({ range: `'${TABS[tab]}'!${colLetter(c.id)}${r}`, values: [[id]] });
-        if (p.person) calendar.push({ slot_table: table, slot_id: id });
+        if (p.person) {
+          calendar.push({ slot_table: table, slot_id: id });
+          const person = staffId.get(p.person) ?? null;
+          if (person) changes.push({ id, oldPerson: null, newPerson: person, oldCancelled: false });
+        }
         // แถวใหม่ที่ยังว่าง (ซิงค์ทุกชั่วโมง) = slot ว่างใหม่ → แจ้งคนที่จองได้ (notifyNewSlots ตรวจ needs_extra_admin เอง)
         else if (opts.openAlerts) newOpen.push(id);
       }
@@ -1035,4 +1068,114 @@ export async function applySheetEdits(tab: TabKey, rowNumbers?: number[], cols?:
   });
   if (!result) throw new Error("ระบบกำลังซิงค์ชีตอยู่ กรุณาลองใหม่อีกครั้ง");
   return result;
+}
+
+// ---------- ซิงค์ทั้งหมด: ดูก่อน / แจ้งเตือน + ประวัติ / เตือนเจ้าของเมื่อไม่ตรงกัน ----------
+// ผู้ใช้เจอ 2026-12-07: การแก้ชีตไม่เข้าเว็บ ~42 ชม. (28–30 พ.ย.) แล้วกดซิงค์ทั้งหมดเอา Mc ทีโน่ออก 8 คิวเงียบๆ
+
+/**
+ * ซิงค์จากชีตทั้งหมดจะเปลี่ยน "คน" ในคิวไหนบ้าง (อ่านอย่างเดียว ไม่เขียนอะไร)
+ *   ข้าม slot ที่เว็บเพิ่งแก้แต่ยังไม่ได้เขียนลงชีต (เหมือนตอนซิงค์จริง) · เรียก processSheetJobs ก่อนจะได้ผลตรงที่สุด
+ *   error = ส่วนที่ซิงค์จะไม่ทำให้อัตโนมัติ (เช่น slot หายจากชีตเกินครึ่ง)
+ */
+export async function previewSheetSync(tab: TabKey): Promise<{ diffs: SheetDiff[]; error: string | null }> {
+  const db = createAdminClient();
+  const table = TABLE_OF[tab];
+  const [all, slots, staff, jobs] = await Promise.all([
+    readTab(tab),
+    loadSlots(tab),
+    db.from("staff").select("id, name").eq("role", isMcTab(tab) ? "mc" : "admin"),
+    db.from("sheet_jobs").select("slot_id").eq("slot_table", table).is("done_at", null),
+  ]);
+  if (staff.error) throw staff.error;
+  if (jobs.error) throw jobs.error;
+  const staffId = new Map((staff.data ?? []).map((s) => [String(s.name), Number(s.id)]));
+  const pending = new Set((jobs.data ?? []).map((j) => Number(j.slot_id)));
+  const diffs = personDiffs(tab, all, slots, staffId, { pending, owner: duplicateOwners(tab, all, slots) });
+  let error: string | null = null;
+  try {
+    diffs.push(...removeDiffs(tab, slots, await goneFromSheet(tab, all)));
+  } catch (err) {
+    error = String((err as Error)?.message ?? err);
+  }
+  return { diffs: sortDiffs(diffs), error };
+}
+
+/**
+ * หลังซิงค์ทั้งแท็บ (ปุ่มซิงค์ทั้งหมด / cron รายชั่วโมง): บันทึกประวัติการเปลี่ยนคน + แจ้งคนที่ได้ / เสียคิว
+ *   ประวัติ: ใส่คน = SYNC_TAKE · เอาออก = SYNC_RELEASE (หน้าสรุป "คิวหลุด" นับด้วย) · by = คนกดปุ่ม หรือ { role: "Sheet" } ถ้าระบบทำเอง
+ *     สลับคน A → B = 2 แถว (เอา A ออก แล้วใส่ B) · ชื่อคนต่อท้ายในวงเล็บ เช่น "ซิงค์จากชีต: เอาคนออก (Mc ทีโน่)" (drops.ts อ่านชื่อจากตรงนี้)
+ *   การแก้ทีละแถวในชีตยังแจ้งเตือนที่ /api/sync/sheet เหมือนเดิม (ไม่บันทึกประวัติ)
+ */
+export async function reportSyncChanges(tab: TabKey, changes: SlotChange[], by: { email: string | null; role: string; name: string }) {
+  const table = TABLE_OF[tab];
+  const moved = changes.filter((c) => c.oldPerson !== c.newPerson);
+  if (moved.length) {
+    try {
+      const db = createAdminClient();
+      const ids = [...new Set(moved.map((c) => c.id))];
+      const people = [...new Set(moved.flatMap((c) => [c.oldPerson, c.newPerson]).filter((x): x is number => !!x))];
+      const [slots, staff] = await Promise.all([
+        db.from(table).select("id, platform, live_date, start_time, end_time").in("id", ids),
+        db.from("staff").select("id, name").in("id", people.length ? people : [0]),
+      ]);
+      const slot = new Map(((slots.data ?? []) as (SlotKey & { id: number })[]).map((s) => [Number(s.id), s]));
+      const label = isMcTab(tab) ? "Mc" : "Admin";
+      const nameOf = new Map((staff.data ?? []).map((s) => [Number(s.id), `${label} ${s.name}`]));
+      const row = (id: number, action: string, person: number) => {
+        const s = slot.get(id);
+        const who = nameOf.get(person);
+        return {
+          email: by.email, role: by.role, name: by.name, action: who ? `${action} (${who})` : action,
+          slot_table: table, slot_id: id, platform: s?.platform ?? null, live_date: s?.live_date ?? null,
+          time_range: s ? `${hm(s.start_time)}-${hm(s.end_time)}` : null, result: "สำเร็จ",
+        };
+      };
+      const { error } = await db.from("booking_logs").insert(moved.flatMap((c) => [
+        ...(c.oldPerson ? [row(c.id, SYNC_RELEASE, c.oldPerson)] : []),
+        ...(c.newPerson ? [row(c.id, SYNC_TAKE, c.newPerson)] : []),
+      ]));
+      if (error) throw error;
+    } catch (err) {
+      console.warn("บันทึกประวัติการซิงค์ชีตไม่สำเร็จ:", err);
+    }
+  }
+  const notified = await notifySlotChanges(table, changes, by.email ?? "");
+  return { moved: moved.length, notified };
+}
+
+/**
+ * ทุกชั่วโมง: แท็บ Deal Mc กับเว็บไม่ตรงกันเรื่อง "คน" (คิวตั้งแต่วันนี้) = การแก้ชีตอาจไม่เข้าเว็บ → แจ้งเจ้าของฝั่ง Mc
+ *   ไม่เปลี่ยนอะไรเอง (เจ้าของเลือกว่าชีตหรือเว็บถูก) · ชุดเดิมแจ้งวันละครั้ง ชุดเปลี่ยน = แจ้งใหม่ · แจ้งเฉพาะ 08:00–21:59
+ *   แท็บ Admin เสริม / MC Shopee ไม่ต้อง: cron ซิงค์ทั้งแท็บทุกชั่วโมงอยู่แล้ว (พร้อมแจ้งเตือน + ประวัติ)
+ */
+export async function sendSheetMismatchAlert(now = Date.now()) {
+  const hour = new Date(now + 7 * 3600_000).getUTCHours();
+  if (hour < 8 || hour > 21) return { diffs: 0, sent: 0 };
+  const today = bkkToday();
+  const check = async () => {
+    const { diffs, error } = await previewSheetSync("mc");
+    return { future: diffs.filter((d) => d.date >= today), error };
+  };
+  const first = await check();
+  if (!first.future.length && !first.error) return { diffs: 0, sent: 0 };
+  // ตรวจซ้ำหลัง 15 วินาที: เพิ่งแก้ชีตแล้วกำลังส่งเข้าเว็บ (Apps Script) = ไม่ใช่ปัญหา ไม่ต้องเตือน
+  await new Promise((r) => setTimeout(r, 15_000));
+  const again = await check();
+  const seen = new Set(first.future.map((d) => `${d.id}|${d.kind}|${d.sheet}`));
+  const future = again.future.filter((d) => seen.has(`${d.id}|${d.kind}|${d.sheet}`));
+  const error = first.error && again.error ? again.error : null;
+  if (!future.length && !error) return { diffs: 0, sent: 0 };
+  const sig = createHash("sha1")
+    .update([...future.map((d) => `${d.id}|${d.kind}|${d.web}|${d.sheet}`), error ?? ""].join("\n")).digest("hex").slice(0, 16);
+  const body = [
+    future.length ? `แท็บ "${TABS.mc}" กับเว็บไม่ตรงกัน ${future.length} คิว (เว็บ → ชีต):` : "",
+    ...diffLines(future, 8),
+    error ?? "",
+    "ชีตถูก = กด \"ซิงค์จากชีตทั้งหมด\" ที่หน้าเจ้าของ > ตาราง slot (ระบบให้ดูรายการก่อนยืนยัน) · เว็บถูก = แก้ชีตให้ตรง",
+  ].filter(Boolean).join("\n");
+  const title = future.length ? `ชีตกับเว็บไม่ตรงกัน ${future.length} คิว` : "ชีตกับเว็บไม่ตรงกัน";
+  const emails = await ownerEmails("mc");
+  const sent = await notifyMany(emails.map((email) => ({ email, kind: "data" as const, page: "home" as const, dedupe: `sheet-diff:${today}:${sig}`, title, body })));
+  return { diffs: future.length, sent };
 }

@@ -7,7 +7,8 @@ import { withSyncLock } from "@/lib/lock";
 import { sendReceiptReminders } from "@/lib/receipts-db";
 import { roomMonths } from "@/lib/room-sheet";
 import { syncRoomSheet } from "@/lib/room-sheet-sync";
-import { applySheetEdits, processSheetJobs } from "@/lib/sheet-sync";
+import { TABS } from "@/lib/sheet";
+import { applySheetEdits, processSheetJobs, reportSyncChanges, sendSheetMismatchAlert } from "@/lib/sheet-sync";
 import { scanSlips } from "@/lib/slips-db";
 import { scanTawi } from "@/lib/tawi";
 import { sendWorkAlerts } from "@/lib/work-rules-db";
@@ -58,18 +59,26 @@ async function run() {
   const sheet = await processSheetJobs().catch(fail);
   // แท็บ MC Shopee: อ่านทั้งแท็บชั่วโมงละครั้ง (ผู้ใช้ขอ 2026-11-12) — ตัวกันพลาดของการซิงค์ตอนแก้ชีต (Apps Script onEdit)
   //   เช่น แก้ตอนเว็บกำลัง deploy / ค่าที่เปลี่ยนจากสูตร · ทำหลังเขียนงานค้างลงชีตแล้ว (slot ที่เว็บเพิ่งแก้แต่ยังเขียนไม่สำเร็จจะถูกข้าม)
-  //   ซิงค์ทั้งแท็บไม่ส่งแจ้งเตือน (กันแจ้งรัว) · ล็อกชนกับการซิงค์อื่น = ข้ามรอบนี้
+  //   คิวที่เปลี่ยนคน = บันทึกประวัติ + แจ้งคนที่ได้ / เสียคิว (เดิมเปลี่ยนเงียบๆ ผู้ใช้เจอ 2026-12-07) · ล็อกชนกับการซิงค์อื่น = ข้ามรอบนี้
+  const bySheet = (tab: "shopee" | "admin") => ({ email: null, role: "Sheet", name: TABS[tab] });
   const shopee = onTheHour
-    ? await applySheetEdits("shopee").then((x) => ({ updated: x.updated, created: x.created, removed: x.removed })).catch(fail)
+    ? await applySheetEdits("shopee").then(async (x) => {
+      const rep = await reportSyncChanges("shopee", x.changes, bySheet("shopee"));
+      return { updated: x.updated, created: x.created, removed: x.removed, moved: rep.moved, notifiedChanges: rep.notified };
+    }).catch(fail)
     : null;
   // แท็บ Admin เสริม: อ่านทั้งแท็บชั่วโมงละครั้งด้วย (ผู้ใช้ขอ 2026-11-23: ใส่ remark "Admin เสริม" ในชีตแล้วไม่เข้าเว็บ น้องๆ ไม่เห็นคิว)
   //   คิวที่เพิ่งเปิดรับ Admin เสริม (remark ใหม่ / แถวใหม่ที่ยังว่าง) → แจ้งคนที่รับคิวได้
   const admin = onTheHour
     ? await applySheetEdits("admin", undefined, undefined, { openAlerts: true }).then(async (x) => {
       const opened = x.newOpen.length ? await notifyNewSlots("admin", x.newOpen) : 0;
-      return { updated: x.updated, created: x.created, removed: x.removed, opened: x.newOpen.length, notified: opened };
+      const rep = await reportSyncChanges("admin", x.changes, bySheet("admin"));
+      return { updated: x.updated, created: x.created, removed: x.removed, opened: x.newOpen.length, notified: opened, moved: rep.moved, notifiedChanges: rep.notified };
     }).catch(fail)
     : null;
+  // แท็บ Deal Mc ไม่ซิงค์ทั้งแท็บอัตโนมัติ (ให้เจ้าของตัดสินว่าชีตหรือเว็บถูก) แต่ตรวจทุกชั่วโมง: คนในชีตกับเว็บไม่ตรงกัน
+  //   = การแก้ชีตอาจไม่เข้าเว็บ → แจ้ง Owner ฝั่ง Mc ไม่เปลี่ยนอะไรเอง · 08:00–21:59 (ผู้ใช้ขอ 2026-12-07 หลังการแก้ชีตไม่เข้าเว็บ ~42 ชม.)
+  const sheetCheck = onTheHour ? await sendSheetMismatchAlert().catch(fail) : null;
   // ตารางห้องไลฟ์ของแอดมินประจำ (แท็บ "Live <เดือน> <ปี> (เว็บ)") เดือนนี้ + เดือนหน้า · ชั่วโมงละครั้ง เขียนเฉพาะที่เปลี่ยน
   const rooms = onTheHour
     ? await syncRoomSheet(roomMonths(Date.now()))
@@ -83,5 +92,5 @@ async function run() {
   // งานลงปฏิทินที่ค้าง (เช่น ซิงค์ทั้งแท็บแล้วได้คิวทีละเยอะ — ลงได้ครั้งละ 30) → ทยอยลงทุก 15 นาที ไม่ต้องรอ cron เช้า
   const calendar = await processCalendarJobs(30, 15_000).catch(fail);
   await pruneNotifications().catch(() => undefined);
-  return NextResponse.json({ ok: true, reminders, work, owner, weekly, receipt, slips, tawi, loans, loanLive, sheet, shopee, admin, rooms, forecast, workRules, calendar });
+  return NextResponse.json({ ok: true, reminders, work, owner, weekly, receipt, slips, tawi, loans, loanLive, sheet, shopee, admin, sheetCheck, rooms, forecast, workRules, calendar });
 }

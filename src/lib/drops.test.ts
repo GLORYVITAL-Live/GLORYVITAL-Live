@@ -36,4 +36,13 @@ describe("คิวหลุด + ใครรับต่อ", () => {
     ], names);
     expect(out.map((d) => [d.outcome, d.by])).toEqual([["owner", "Mc เอฟ"]]);
   });
+
+  test("ซิงค์จากชีตเอาคนออก = หลุด (รู้ชื่อจากวงเล็บ) · ได้คืนทีหลัง = ไม่นับ", () => {
+    const out = slotDrops([slot(8, "พี"), slot(9, null), slot(10, "ที")], [
+      log(8, "Owner", "ซิงค์จากชีต: เอาคนออก (Mc ที)", "own", "5T01:00"), log(8, "Owner", "ซิงค์จากชีต: กำหนดคน (Mc พี)", "own", "5T01:00"),
+      log(9, "Sheet", "ซิงค์จากชีต: เอาคนออก (Mc ที)", null, "5T01:00"),
+      log(10, "Owner", "ซิงค์จากชีต: เอาคนออก (Mc ที)", "own", "5T01:00"), log(10, "Owner", "แก้ slot: กำหนดคน", "own", "6T01:00"),
+    ], names);
+    expect(out.map((d) => [d.outcome, d.by, d.from])).toEqual([["owner", "Mc พี", "Mc ที"], ["open", null, "Mc ที"]]);
+  });
 });
