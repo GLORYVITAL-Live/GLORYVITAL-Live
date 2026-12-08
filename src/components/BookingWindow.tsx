@@ -21,11 +21,14 @@ import {
 type Person = { id: number; name: string };
 /** ฝั่งที่มีช่วงเปิดจองของตัวเอง: Mc (คิว TikTok) / Admin เสริม / Mc Shopee (คิว Shopee) */
 type Side = "mc" | "admin" | "shopee";
+/** กลุ่มคิว: TikTok (Mc + Admin เสริม) / Shopee (Mc Shopee) — เดือนสุดท้ายที่เปิดจองแยกกัน (ผู้ใช้ขอ 2026-12-08) */
+type Group = "tiktok" | "shopee";
 type Data = {
   today: string;
-  cutoffMonth: string;
-  cutoffDate: string | null;
-  canCutoff: boolean;
+  /** เดือนสุดท้ายที่เปิดจองของแต่ละกลุ่ม · can = ตั้งได้ */
+  cutoff: Record<Group, { month: string; date: string | null; can: boolean }>;
+  /** false = ยังไม่ได้รัน SQL แยกเดือนของ Shopee (Shopee ใช้เดือนเดียวกับ TikTok) */
+  cutoffSplit: boolean;
   mc?: BookWindow | null;
   admin?: BookWindow | null;
   shopee?: BookWindow | null;
@@ -41,6 +44,8 @@ type Draft = { mode: Mode; from: string; to: string };
 const LABEL = { mc: "Mc", admin: "Admin เสริม", shopee: "Mc Shopee" } as const;
 /** สิทธิ์ฝั่งที่ใช้กับช่วงเปิดจองนี้ (คิว Shopee = ฝั่ง Mc) */
 const scopeOf = (s: Side) => (s === "admin" ? "admin" : "mc");
+const groupOf = (s: Side): Group => (s === "shopee" ? "shopee" : "tiktok");
+const GROUP_TEXT: Record<Group, string> = { tiktok: "TikTok (Mc + Admin เสริม)", shopee: "Shopee (Mc Shopee)" };
 
 const monthLabel = (m: string) => {
   const [y, mon] = m.split("-").map(Number);
@@ -54,16 +59,16 @@ const toDraft = (p: Period | null | undefined): Draft => ({ mode: p?.mode ?? "of
 const invalidOf = (d: Draft) =>
   d.mode !== "range" ? "" : !d.from && !d.to ? "ใส่วันที่อย่างน้อยหนึ่งช่อง" : d.from && d.to && d.from > d.to ? "วันเริ่มต้องไม่เกินวันสุดท้าย" : "";
 
-/** "จองได้ 2 – 15 ต.ค. 2026" / "ปิดจอง" */
-function effectText(p: Period | null, d: Data) {
-  const r = bookRange(p, d.today, d.cutoffDate);
+/** "จองได้ 2 – 15 ต.ค. 2026" / "ปิดจอง" (ใช้เดือนสุดท้ายที่เปิดจองของกลุ่มของฝั่งนั้น) */
+function effectText(p: Period | null, d: Data, side: Side) {
+  const r = bookRange(p, d.today, d.cutoff[groupOf(side)].date);
   return r.empty ? "ปิดจอง" : `จองได้ ${rangeText(r)}`;
 }
 
 /** สรุปบรรทัดเดียวของฝั่งนั้น (แสดงบนหัวข้อ "ช่วงเปิดจอง") */
-function summaryText(w: BookWindow | null, d: Data) {
-  const general = effectText(w, d);
-  return w?.only.length ? `${general} · จองก่อน ${w.only.length} คน: ${effectText(w.early, d)}` : general;
+function summaryText(w: BookWindow | null, d: Data, side: Side) {
+  const general = effectText(w, d, side);
+  return w?.only.length ? `${general} · จองก่อน ${w.only.length} คน: ${effectText(w.early, d, side)}` : general;
 }
 
 /**
@@ -91,9 +96,12 @@ export function BookingWindowEditor({ scope, edit }: { scope: OwnerScope; edit: 
       ? <Notice variant="warning" className="my-3">โหลดช่วงเปิดจองไม่สำเร็จ: {error}</Notice>
       : <Skeleton className="my-3 h-11 rounded-xl" />;
   }
-  const roles = (["mc", "shopee", "admin"] as const).filter((r) => scope[scopeOf(r)]);
+  // ฝั่งที่เซิร์ฟเวอร์ส่งมา = ตามสิทธิ์ + แพลตฟอร์มที่ดูแล (ไม่เห็น = ไม่มีค่าในคำตอบ)
+  const roles = (["mc", "shopee", "admin"] as const).filter((r) => scope[scopeOf(r)] && data[r] !== undefined);
   const editable = roles.filter((r) => edit[scopeOf(r)]);
+  const groups = (["tiktok", "shopee"] as const).filter((g) => roles.some((r) => groupOf(r) === g));
   const reload = () => setTick((n) => n + 1);
+  const summary = roles.map((r) => `${LABEL[r]}: ${summaryText(data[r] ?? null, data, r)}`).join(" | ");
 
   const gates = <BookingGates gates={data.gates} onChanged={reload} />;
   // ดูได้อย่างเดียวทุกฝั่ง: แสดงสรุปบรรทัดเดียว ไม่มีที่ตั้งค่า
@@ -102,7 +110,7 @@ export function BookingWindowEditor({ scope, edit }: { scope: OwnerScope; edit: 
       <>
         <div className="my-3 rounded-xl border bg-card px-3 py-2.5 text-sm">
           <strong>ช่วงเปิดจอง</strong>
-          <span className="text-muted-foreground"> — {roles.map((r) => `${LABEL[r]}: ${summaryText(data[r] ?? null, data)}`).join(" | ")}</span>
+          <span className="text-muted-foreground"> — {summary}</span>
         </div>
         {gates}
       </>
@@ -116,15 +124,15 @@ export function BookingWindowEditor({ scope, edit }: { scope: OwnerScope; edit: 
           <ChevronDownIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/window:rotate-180" />
           <span>
             <strong>ช่วงเปิดจอง</strong>
-            <span className="text-muted-foreground"> — {roles.map((r) => `${LABEL[r]}: ${summaryText(data[r] ?? null, data)}`).join(" | ")}</span>
+            <span className="text-muted-foreground"> — {summary}</span>
           </span>
         </CollapsibleTrigger>
         <CollapsibleContent className="space-y-4 border-t p-3">
           {editable.map((r) => <RoleWindow key={`${r}${JSON.stringify(data[r] ?? null)}`} role={r} data={data} onSaved={reload} />)}
           {roles.filter((r) => !edit[scopeOf(r)]).map((r) => (
-            <p key={r} className="text-sm text-muted-foreground">{LABEL[r]}: {summaryText(data[r] ?? null, data)} (ดูได้อย่างเดียว)</p>
+            <p key={r} className="text-sm text-muted-foreground">{LABEL[r]}: {summaryText(data[r] ?? null, data, r)} (ดูได้อย่างเดียว)</p>
           ))}
-          <CutoffMonth key={data.cutoffMonth} data={data} onSaved={reload} />
+          {groups.map((g) => <CutoffMonth key={`${g}${data.cutoff[g].month}`} group={g} data={data} onSaved={reload} />)}
         </CollapsibleContent>
       </Collapsible>
       {gates}
@@ -184,8 +192,9 @@ function RoleWindow({ role, data, onSaved }: { role: Side; data: Data; onSaved: 
   };
   const generalP = cleanPeriod(general);
   const earlyP = cleanPeriod(early);
-  const overCutoff = !!data.cutoffDate && [generalP, ...(only.length ? [earlyP] : [])]
-    .some((p) => p.mode === "range" && !!p.to && p.to > data.cutoffDate!);
+  const cut = data.cutoff[groupOf(role)];
+  const overCutoff = !!cut.date && [generalP, ...(only.length ? [earlyP] : [])]
+    .some((p) => p.mode === "range" && !!p.to && p.to > cut.date!);
   const reset = () => {
     setGeneral(toDraft(saved));
     setEarly(toDraft(saved?.early));
@@ -206,7 +215,7 @@ function RoleWindow({ role, data, onSaved }: { role: Side; data: Data; onSaved: 
     }
   }
 
-  const generalEmpty = bookRange(generalP, data.today, data.cutoffDate).empty;
+  const generalEmpty = bookRange(generalP, data.today, cut.date).empty;
   return (
     <section className="rounded-xl border p-3">
       <h3 className="font-bold">{LABEL[role]}</h3>
@@ -289,17 +298,17 @@ function RoleWindow({ role, data, onSaved }: { role: Side; data: Data; onSaved: 
         {invalid ? invalid : (
           <ul className="space-y-0.5">
             <li>
-              {only.length ? `${LABEL[role]} ทั่วไป` : `${LABEL[role]} ทุกคน`}: <strong>{effectText(generalP, data)}</strong>
+              {only.length ? `${LABEL[role]} ทั่วไป` : `${LABEL[role]} ทุกคน`}: <strong>{effectText(generalP, data, role)}</strong>
               {generalEmpty ? " (ไม่เห็น slot เลย)" : ""}
             </li>
             {only.length ? (
-              <li>{only.map(nameOf).join(", ")}: <strong>{effectText(earlyP, data)}</strong></li>
+              <li>{only.map(nameOf).join(", ")}: <strong>{effectText(earlyP, data, role)}</strong></li>
             ) : null}
           </ul>
         )}
         {overCutoff && !invalid ? (
           <span className="mt-1 block text-xs">
-            เปิดเกินเดือนสุดท้ายที่เปิดจอง ({monthLabel(data.cutoffMonth)}) — ใช้ได้ตามวันที่ตั้ง เพราะใส่วันสุดท้ายเอง
+            เปิดเกินเดือนสุดท้ายที่เปิดจองของ {groupOf(role) === "shopee" ? "Shopee" : "TikTok"} ({monthLabel(cut.month)}) — ใช้ได้ตามวันที่ตั้ง เพราะใส่วันสุดท้ายเอง
           </span>
         ) : null}
       </div>
@@ -450,15 +459,19 @@ function PeriodPicker({ label, value, onChange, today, disabled, withClosed = fa
   );
 }
 
-function CutoffMonth({ data, onSaved }: { data: Data; onSaved: () => void }) {
+/** เดือนสุดท้ายที่เปิดจองของกลุ่มเดียว (TikTok = Mc + Admin เสริม / Shopee = Mc Shopee) */
+function CutoffMonth({ group, data, onSaved }: { group: Group; data: Data; onSaved: () => void }) {
   const toast = useToast();
-  const [month, setMonth] = useState(data.cutoffMonth);
+  const cut = data.cutoff[group];
+  const [month, setMonth] = useState(cut.month);
   const [saving, setSaving] = useState(false);
+  // ยังไม่ได้รัน SQL แยกเดือน: Shopee ใช้เดือนของ TikTok ตั้งแยกยังไม่ได้
+  const waiting = group === "shopee" && !data.cutoffSplit;
 
   async function save() {
     setSaving(true);
     try {
-      const res = await api<{ message: string }>("/api/owner/booking-window", { cutoffMonth: month }, "PUT");
+      const res = await api<{ message: string }>("/api/owner/booking-window", { cutoffMonth: month, group }, "PUT");
       if (!res.ok) throw new Error(res.message);
       toast(res.message);
       onSaved();
@@ -471,23 +484,27 @@ function CutoffMonth({ data, onSaved }: { data: Data; onSaved: () => void }) {
 
   return (
     <section className="border-t pt-3">
-      <h3 className="text-sm font-bold">เดือนสุดท้ายที่เปิดจอง (ใช้ทุกฝั่ง: Mc / Mc Shopee / Admin)</h3>
+      <h3 className="text-sm font-bold">เดือนสุดท้ายที่เปิดจอง — {GROUP_TEXT[group]}</h3>
       <p className="mb-2 text-xs text-muted-foreground">
         จองได้ถึงสิ้นเดือนนี้ สำหรับช่วงที่เป็น &quot;ไม่จำกัด&quot; / &quot;สัปดาห์นี้&quot; / ไม่ได้ใส่วันสุดท้าย
-        (ช่วงที่ใส่วันสุดท้ายเองใช้วันที่ตั้งไว้ได้เลย) · ตอนนี้: <strong>{data.cutoffMonth ? `ถึงสิ้นเดือน ${monthLabel(data.cutoffMonth)}` : "ไม่จำกัด"}</strong>
+        (ช่วงที่ใส่วันสุดท้ายเองใช้วันที่ตั้งไว้ได้เลย) · ตั้งแยกจาก{group === "shopee" ? " TikTok" : " Shopee"} · ตอนนี้: <strong>{cut.month ? `ถึงสิ้นเดือน ${monthLabel(cut.month)}` : "ไม่จำกัด"}</strong>
       </p>
-      {data.canCutoff ? (
+      {waiting ? (
+        <p className="text-xs text-muted-foreground">ตอนนี้ Shopee ใช้เดือนเดียวกับ TikTok — ต้องรัน SQL 20261209000000_platform_split ใน Supabase ก่อนจึงตั้งแยกได้</p>
+      ) : cut.can ? (
         <div className="flex flex-wrap items-center gap-2">
-          <MonthPicker value={month} disabled={saving} onChange={setMonth} placeholder="ไม่จำกัด" className="w-48" aria-label="เดือนสุดท้ายที่เปิดจอง" />
+          <MonthPicker value={month} disabled={saving} onChange={setMonth} placeholder="ไม่จำกัด" className="w-48" aria-label={`เดือนสุดท้ายที่เปิดจอง ${group === "shopee" ? "Shopee" : "TikTok"}`} />
           {month ? (
             <Button variant="link" className="px-0 text-muted-foreground" disabled={saving} onClick={() => setMonth("")}>ไม่จำกัด</Button>
           ) : null}
-          <Button size="lg" className="ml-auto" disabled={saving || month === data.cutoffMonth} onClick={save}>
+          <Button size="lg" className="ml-auto" disabled={saving || month === cut.month} onClick={save}>
             {saving ? "กำลังบันทึก..." : "บันทึก"}
           </Button>
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">แก้ได้เฉพาะเจ้าของที่มีสิทธิ์ทั้ง Mc และ Admin</p>
+        <p className="text-xs text-muted-foreground">
+          {group === "shopee" ? "แก้ได้เฉพาะเจ้าของที่จัดการ Mc ได้" : "แก้ได้เฉพาะเจ้าของที่จัดการได้ทั้ง Mc และ Admin"}
+        </p>
       )}
     </section>
   );

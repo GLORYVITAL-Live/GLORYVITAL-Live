@@ -21,6 +21,11 @@ export type Me = {
     see: { mc: boolean; admin: boolean; proofs: boolean; analytics: boolean; plan: boolean };
     /** Data analytics เฉพาะช่องทางนี้ (SQL 20261206000000_analytics_platform) · null / ไม่มี = ทุกช่องทาง */
     analyticsPlatform?: "TikTok" | "Shopee" | null;
+    /**
+     * แพลตฟอร์มที่ดูแล (SQL 20261209000000_platform_split · src/lib/slot-scope.ts) — เห็น / จัดการ / ได้แจ้งเตือนเฉพาะคิวกลุ่มนี้
+     *   null / ไม่มี = ทั้ง TikTok และ Shopee · shopee = ไม่มีฝั่ง Admin (คิว Shopee ไม่มี Admin เสริม)
+     */
+    platform?: "tiktok" | "shopee" | null;
   } | null;
   /** Marketing = เห็นแค่หน้า CEO Live (ดูอย่างเดียว) */
   marketing: { id: number; name: string } | null;

@@ -8,6 +8,7 @@ import { canonicalCampaign } from "@/lib/campaign";
 import { loanLiveIssues, sendLoanLiveAlerts } from "@/lib/loans-db";
 import { notifyNewSlots, notifySlotChanges } from "@/lib/notifications";
 import { deleteSheetRows } from "@/lib/sheet-sync";
+import { groupOfPlatform, inGroup, outsideGroup, type SlotGroup } from "@/lib/slot-scope";
 import { processSyncJobs } from "@/lib/sync";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { Me } from "@/lib/types";
@@ -136,18 +137,23 @@ export async function GET(request: Request) {
       for (const v of list) if (v) m.set(v, (m.get(v) ?? 0) + 1);
       return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([v]) => v);
     };
+    // Owner ที่ดูแลแพลตฟอร์มเดียว (staff.owner_platform): เห็นเฉพาะแพลนของกลุ่มนั้น (Agency Adjusted ตามช่องที่ Agency นั้นไลฟ์)
+    const only = r.me.owner?.platform ?? null;
+    const keep = (platform: string) => inGroup(only, groupOfPlatform(platform));
+    const agencyKept = new Set(agencyRows.filter((x) => keep(x.platform)).map((x) => x.agency));
+    const slots = [...rows.values()].filter((x) => keep(x.platform));
     return ok({
       month,
-      slots: [...rows.values()].sort((a, b) =>
+      slots: slots.sort((a, b) =>
         a.date.localeCompare(b.date) || a.platform.localeCompare(b.platform) || a.start.localeCompare(b.start)),
       // ใช้บ่อยก่อน
-      platforms: count([...recent.map((x) => x.platform), ...[...rows.values()].map((x) => x.platform)]),
+      platforms: count([...recent.map((x) => x.platform), ...slots.map((x) => x.platform)].filter(keep)),
       campaigns: count(recent.map((x) => x.campaign)).slice(0, 30),
-      agencySlots: agencyRows.map((x) => ({
+      agencySlots: agencyRows.filter((x) => keep(x.platform)).map((x) => ({
         id: x.id, agency: x.agency, platform: x.platform, date: x.live_date, start: hm(x.start_time), end: hm(x.end_time),
       })),
       agencyReady,
-      agencyAdjusted: adjusted.map((x) => ({ agency: x.agency, date: x.live_date })),
+      agencyAdjusted: adjusted.filter((x) => !only || agencyKept.has(x.agency)).map((x) => ({ agency: x.agency, date: x.live_date })),
       regulars: regulars.map((x) => ({ id: x.id, name: x.name })),
     });
   } catch (err) {
@@ -219,6 +225,29 @@ export async function POST(request: Request) {
   if (campaigns.length > MAX_CREATE) return fail(`แก้ Campaign ได้ครั้งละไม่เกิน ${MAX_CREATE} slot`);
 
   const db = createAdminClient();
+  // แยก TikTok / Shopee (ผู้ใช้ขอ 2026-12-08): slot ของเรา (สร้าง / Campaign / ลงชื่อ) = คิว TikTok เท่านั้น · ช่อง Shopee แพลนเป็นแพลน Agency ในแท็บ Shopee
+  const shopeeOurs = create.find((x) => groupOfPlatform(x.platform) === "shopee");
+  if (shopeeOurs) return fail("ช่อง Shopee แพลนที่แท็บ Shopee (แพลนของ Agency) — แท็บ TikTok สร้าง slot ช่อง Shopee ไม่ได้");
+  // Owner ที่ดูแลแพลตฟอร์มเดียว: แก้ได้เฉพาะแพลนของกลุ่มนั้น
+  const only = r.me.owner?.platform ?? null;
+  if (only) {
+    const deny = (group: SlotGroup) => outsideGroup(only, group, "แก้แพลน");
+    if (create.length || campaigns.length || assigns.length || unassigns.length) {
+      if (deny("tiktok")) return fail(deny("tiktok"), 403);
+    }
+    const hit = agencyCreate.find((x) => deny(groupOfPlatform(x.platform)));
+    if (hit) return fail(deny(groupOfPlatform(hit.platform)), 403);
+    if (agencyDelete.length || agencyAdjust.length) {
+      // กลุ่มของแพลน Agency เดิม = จากช่องของแถวนั้น / สถานะ Adjusted = จากช่องที่ Agency นั้นไลฟ์
+      const [del, adj] = await Promise.all([
+        agencyDelete.length ? db.from("agency_slots").select("platform").in("id", agencyDelete.slice(0, MAX_CREATE)) : { data: [], error: null },
+        agencyAdjust.length ? db.from("agency_slots").select("platform").in("agency", [...new Set(agencyAdjust.map((x) => x.agency))]).limit(1000) : { data: [], error: null },
+      ]);
+      if (del.error || adj.error) return fail((del.error ?? adj.error)!.message, 500);
+      const bad = [...(del.data ?? []), ...(adj.data ?? [])].find((x) => deny(groupOfPlatform(x.platform)));
+      if (bad) return fail(deny(groupOfPlatform(bad.platform)), 403);
+    }
+  }
   // ช่องเดียวกัน (บัญชีเดียวกัน เช่น GLORY VITAL กับ Agency TDH) ไลฟ์ทับเวลากันไม่ได้เด็ดขาด (src/lib/plan-clash.ts)
   //   ตรวจ slot ใหม่ทุกตัวกับ slot ที่มีอยู่ (ของเราที่ไม่ยกเลิก + แพลน Agency ที่ไม่ได้ลบในคำขอนี้) และกับ slot ใหม่ด้วยกัน
   const fresh: PlanSpan[] = [
@@ -424,6 +453,9 @@ export async function DELETE(request: Request) {
   }
   if (!ids.mc_slots.length && !ids.admin_slots.length) return fail("ไม่ได้เลือก slot");
   if (ids.mc_slots.length > MAX_DELETE || ids.admin_slots.length > MAX_DELETE) return fail(`ลบได้ครั้งละไม่เกิน ${MAX_DELETE} slot`);
+  // slot ของหน้านี้ = คิว TikTok (แท็บ Deal Mc + Admin เสริม) — Owner ที่ดูแลเฉพาะ Shopee ลบไม่ได้
+  const outside = outsideGroup(r.me.owner?.platform, "tiktok", "ลบ");
+  if (outside) return fail(outside, 403);
 
   const db = createAdminClient();
   type Row = {

@@ -34,6 +34,7 @@ const READ_ONLY = "บัญชีนี้ดูได้อย่างเด�
  * ตรวจว่าเป็น Owner ที่มีสิทธิ์อย่างน้อยหนึ่งฝั่ง คืน scope ของคนนั้น
  *   scope.mc / scope.admin = ฝั่งที่ใช้ได้ตาม access (read = ดูได้ / write = จัดการได้)
  *   edit.mc / edit.admin = จัดการฝั่งนั้นได้ (ดูอย่างเดียว = ไม่เห็นค่าจ้าง) · full = จัดการได้ทั้งคู่ (รายชื่อ/สิทธิ์ Owner)
+ *   platform = แพลตฟอร์มที่ดูแล (src/lib/slot-scope.ts) null = ทั้ง TikTok และ Shopee · ดูแลแพลตฟอร์มเดียว = ไม่ใช่ full
  */
 export async function requireOwner(denied = "บัญชีนี้ไม่มีสิทธิ์ใช้หน้าเจ้าของ", access: Access = "write") {
   const r = await requireMe();
@@ -44,7 +45,8 @@ export async function requireOwner(denied = "บัญชีนี้ไม่�
   if (!mc && !admin) {
     return { res: fail(o.see.mc || o.see.admin ? READ_ONLY : "บัญชีนี้ยังไม่ได้รับสิทธิ์ฝั่ง Mc หรือ Admin ติดต่อเจ้าของคนอื่น", 403) };
   }
-  return { me: r.me, scope: { mc, admin, full: o.mc && o.admin, edit: { mc: o.mc, admin: o.admin } } };
+  const platform = o.platform ?? null;
+  return { me: r.me, scope: { mc, admin, full: o.mc && o.admin && !platform, edit: { mc: o.mc, admin: o.admin }, platform } };
 }
 
 /**

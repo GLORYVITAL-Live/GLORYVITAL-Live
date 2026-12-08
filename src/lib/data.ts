@@ -17,7 +17,10 @@ type Db = ReturnType<typeof createAdminClient>;
 
 export type Settings = {
   site_notice: string;
+  /** เดือนสุดท้ายที่เปิดจองของคิว TikTok (Mc + Admin เสริม) */
   schedule_cutoff_month: string | null;
+  /** เดือนสุดท้ายที่เปิดจองของคิว Shopee แยกจาก TikTok (SQL 20261209000000_platform_split · ยังไม่ได้รัน = undefined ใช้ค่าของ TikTok) */
+  schedule_cutoff_month_shopee?: string | null;
   schedule_notice: string;
   admin_chat_url: string;
   default_mc_rate: number;
@@ -173,9 +176,20 @@ export async function getSettings(db: Db = createAdminClient()): Promise<Setting
   return data as Settings;
 }
 
-export function cutoffDate(s: Settings) {
-  if (!s.schedule_cutoff_month) return null;
-  const [y, m] = s.schedule_cutoff_month.split("-").map(Number);
+/**
+ * เดือนสุดท้ายที่เปิดจอง "YYYY-MM" ของฝั่งนี้ (null = ไม่จำกัด) — แยก TikTok (Mc + Admin เสริม) / Shopee (ผู้ใช้ขอ 2026-12-08)
+ *   ยังไม่ได้รัน SQL 20261209000000_platform_split = Shopee ใช้ค่าเดียวกับ TikTok ตามเดิม
+ */
+export function cutoffMonthOf(s: Settings, side: BookSide = "mc") {
+  if (side === "shopee" && s.schedule_cutoff_month_shopee !== undefined) return s.schedule_cutoff_month_shopee || null;
+  return s.schedule_cutoff_month || null;
+}
+
+/** วันสุดท้ายของเดือนสุดท้ายที่เปิดจองของฝั่งนี้ (null = ไม่จำกัด) */
+export function cutoffDate(s: Settings, side: BookSide = "mc") {
+  const month = cutoffMonthOf(s, side);
+  if (!month) return null;
+  const [y, m] = month.split("-").map(Number);
   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 }
 
@@ -198,13 +212,13 @@ export const personPeriod = (s: Settings, side: BookSide, personId?: number | nu
 
 /** ช่วงวันที่คนนี้จองได้ตอนนี้ (ช่วงเปิดจอง + วันนี้ + เดือนสุดท้ายที่เปิดจอง) */
 export const bookingRange = (s: Settings, side: BookSide, personId?: number | null) =>
-  bookRange(personPeriod(s, side, personId), bkkToday(), cutoffDate(s));
+  bookRange(personPeriod(s, side, personId), bkkToday(), cutoffDate(s, side));
 
 /** ช่วงเปิดจอง (ทั่วไป) ของแต่ละฝั่งที่หมดภายใน 2 วัน / หมดแล้ว — หน้าแรก + กระดิ่งของ Owner */
 export function windowAlerts(s: Settings, roles: BookSide[]) {
   const today = bkkToday();
   return roles.flatMap((role) => {
-    const w = windowEnding(personPeriod(s, role), bookingRange(s, role), today, cutoffDate(s));
+    const w = windowEnding(personPeriod(s, role), bookingRange(s, role), today, cutoffDate(s, role));
     return w ? [{ role, ...w }] : [];
   });
 }
@@ -213,9 +227,11 @@ export function windowAlerts(s: Settings, roles: BookSide[]) {
 export function scheduleNotice(s: Settings, role: BookSide, personId?: number | null) {
   const p = personPeriod(s, role, personId);
   if (p.mode !== "off") return windowNotice(p, bookingRange(s, role, personId));
-  if (!s.schedule_cutoff_month) return "";
-  if (s.schedule_notice) return s.schedule_notice;
-  const [y, m] = s.schedule_cutoff_month.split("-").map(Number);
+  const month = cutoffMonthOf(s, role);
+  if (!month) return "";
+  // ข้อความที่ตั้งเอง (schedule_notice) เขียนไว้สำหรับคิว TikTok · คิว Shopee ใช้ข้อความตามเดือนของตัวเอง
+  if (s.schedule_notice && role !== "shopee") return s.schedule_notice;
+  const [y, m] = month.split("-").map(Number);
   const label = new Intl.DateTimeFormat("th-TH-u-ca-gregory", { month: "long", year: "numeric", timeZone: "UTC" })
     .format(new Date(Date.UTC(y, m - 1, 1)));
   return `เปิดจองถึงสิ้นเดือน ${label} เท่านั้น ตารางเดือนถัดไปรออัพเดท`;

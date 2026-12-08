@@ -83,6 +83,8 @@ type Person = {
   can_view_mcn?: boolean;
   /** Owner: Data analytics เฉพาะช่องทางนี้ · null = ทุกช่องทาง (ไม่มี = ยังไม่ได้รัน SQL 20261206000000_analytics_platform) */
   analytics_platform?: AnalyticsPlatform | null;
+  /** Owner: แพลตฟอร์มที่ดูแล (ตาราง slot / แพลน / แจ้งเตือน) · null = ทั้งหมด (ไม่มี = ยังไม่ได้รัน SQL 20261209000000_platform_split) */
+  owner_platform?: OwnerPlatform | null;
   /** ทีมอื่น: ชื่อทีม / แผนก (ไม่มี = ยังไม่ได้รัน SQL 20261110000000_equipment_loans) */
   team_name?: string;
 };
@@ -143,6 +145,8 @@ const keepOf = (g: Person[]) => [...g].sort((a, b) =>
 // ---------- สิทธิ์ Owner 3 ระดับ: ไม่มี / ดูได้ / จัดการได้ ----------
 
 type AnalyticsPlatform = "TikTok" | "Shopee";
+type OwnerPlatform = "tiktok" | "shopee";
+const OWNER_PLATFORM_LABEL: Record<OwnerPlatform, string> = { tiktok: "TikTok", shopee: "Shopee" };
 type Level = "none" | "view" | "edit";
 type Area = "mc" | "admin" | "proofs" | "plan" | "analytics";
 const LEVELS: [Level, string][] = [["none", "ไม่มี"], ["view", "ดูได้"], ["edit", "จัดการได้"]];
@@ -162,6 +166,7 @@ function permsOf(p: Person | null): Record<Area, Level> {
 function permBadges(p: Person) {
   const v = permsOf(p);
   const out: string[] = [];
+  if (p.owner_platform) out.push(`ดูแลเฉพาะ ${OWNER_PLATFORM_LABEL[p.owner_platform]}`);
   if (v.mc === "edit" && v.admin === "edit") out.push("จัดการทั้งหมด");
   else {
     for (const [k, label] of [["mc", "Mc"], ["admin", "Admin"]] as const) {
@@ -522,6 +527,7 @@ export function StaffManager({ scope, canGrantPlan = false }: { scope: OwnerScop
           tiktokReady={data.staff.some((p) => p.can_view_tiktok_mc !== undefined)}
           mcnReady={data.staff.some((p) => p.can_view_mcn !== undefined)}
           platformReady={data.staff.some((p) => p.analytics_platform !== undefined)}
+          ownerPlatformReady={data.staff.some((p) => p.owner_platform !== undefined)}
           others={editing === "new" ? [] : data.staff.filter((p) => p.role === editing.role && p.id !== editing.id)}
           onClose={(changed) => {
             setEditing(null);
@@ -658,12 +664,14 @@ function DuplicatePanel({ role, groups, onMerged }: { role: "mc" | "admin"; grou
   );
 }
 
-function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan, viewReady, notifyReady, teamReady, docsScope, docsAdminReady, quotaReady, tiktokReady, mcnReady, platformReady, others, onClose }: {
+function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan, viewReady, notifyReady, teamReady, docsScope, docsAdminReady, quotaReady, tiktokReady, mcnReady, platformReady, ownerPlatformReady, others, onClose }: {
   person: Person | null;
   /** คนที่เปิดดูเห็น Cost MCN และรัน SQL 20261207000000_view_mcn แล้ว (ส่งค่า can_view_mcn มา) = มีช่องติ๊กนี้ */
   mcnReady: boolean;
   /** รัน SQL 20261206000000_analytics_platform แล้ว (มีคอลัมน์ช่องทาง Data analytics) */
   platformReady: boolean;
+  /** รัน SQL 20261209000000_platform_split แล้ว (มีคอลัมน์แพลตฟอร์มที่ดูแล) */
+  ownerPlatformReady: boolean;
   /** แสดงปุ่มลบคนนี้ (Mc / Admin = เฉพาะเจ้าของระบบ) */
   canDelete: boolean;
   /** รัน SQL 20261107000000_mc_quota แล้ว (มีคอลัมน์กำหนดสิทธิ์จอง Mc) */
@@ -748,6 +756,8 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
   // ช่องทาง Data analytics (null = ทุกช่องทาง) · ไม่มีสิทธิ์ Data analytics = ล้างเป็นทุกช่องทาง
   const [aPlatform, setAPlatform] = useState<AnalyticsPlatform | null>(person?.analytics_platform ?? null);
   const platformValue = perm.analytics === "none" ? null : aPlatform;
+  // แพลตฟอร์มที่ดูแล (ตาราง slot / แพลน / แจ้งเตือน) null = ทั้งหมด
+  const [oPlatform, setOPlatform] = useState<OwnerPlatform | null>(person?.owner_platform ?? null);
   // จัดการ Mc + ดู Analytics ได้ = เห็นสรุป Mc TikTok อยู่แล้ว (ยกเว้น Analytics เฉพาะ Shopee)
   const tiktokAuto = perm.analytics !== "none" && perm.mc === "edit" && platformValue !== "Shopee";
   const fullPerm = perm.mc === "edit" && perm.admin === "edit";
@@ -842,6 +852,8 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
         ...(role === "owner" && !isMe && mcnReady ? { can_view_mcn: mcnView } : {}),
         // ช่องทาง Data analytics: ส่งเมื่อรัน SQL แล้ว หรือเลือกเฉพาะช่องทาง (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
         ...(role === "owner" && !isMe && (platformReady || platformValue) ? { analytics_platform: platformValue } : {}),
+        // แพลตฟอร์มที่ดูแล: ส่งเมื่อรัน SQL แล้ว หรือเลือกเฉพาะแพลตฟอร์ม (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
+        ...(role === "owner" && !isMe && (ownerPlatformReady || oPlatform) ? { owner_platform: oPlatform } : {}),
         // รับอีเมลแจ้งยกเลิก (ตั้งให้ตัวเองได้) ส่งเมื่อรัน SQL แล้ว หรือติ๊กไว้ (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
         ...(role === "owner" && (notifyReady || anyNotify) ? { notify_cancel_mc: notifyOn.mc, notify_cancel_admin: notifyOn.admin } : {}),
         ...(rateDirty ? { rate_from: rateFrom } : {}),
@@ -1241,6 +1253,29 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
                 </div>
               );
             })}
+            {/* แพลตฟอร์มที่ดูแล (ผู้ใช้ขอ 2026-12-08 แยก TikTok / Shopee) */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b py-2">
+              <span className="min-w-0 flex-1 leading-snug">
+                <span className="font-medium">แพลตฟอร์มที่ดูแล</span>
+                <span className="block text-xs text-muted-foreground">
+                  ตาราง slot / แพลน / ช่วงเปิดจอง / ซิงค์ชีต + ปฏิทิน / แจ้งเตือน เฉพาะคิวของแพลตฟอร์มนั้น
+                  {oPlatform === "shopee" ? " · Shopee = ไม่มีฝั่ง Admin (คิว Shopee ไม่มี Admin)" : ""}
+                  {oPlatform ? " · ดูแลแพลตฟอร์มเดียว = แก้รายชื่อ / สิทธิ์ Owner คนอื่นไม่ได้" : ""}
+                  {!isMe && oPlatform && !ownerPlatformReady ? <span className="block text-destructive">ต้องรัน SQL 20261209000000_platform_split ใน Supabase ก่อน</span> : null}
+                </span>
+              </span>
+              <ToggleGroup
+                type="single" variant="outline" size="sm" spacing={0} value={oPlatform ?? "all"} disabled={isMe}
+                onValueChange={(v) => { if (v) setOPlatform(v === "all" ? null : (v as OwnerPlatform)); }}
+                aria-label="แพลตฟอร์มที่ดูแล"
+              >
+                {([["all", "ทั้งหมด"], ["tiktok", "TikTok"], ["shopee", "Shopee"]] as const).map(([v, text]) => (
+                  <ToggleGroupItem key={v} value={v} className="px-2.5 text-xs font-semibold data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!">
+                    {text}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
             {perm.analytics !== "none" ? (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b py-2">
                 <span className="min-w-0 flex-1 leading-snug">

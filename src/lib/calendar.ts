@@ -3,6 +3,7 @@ import { google, type calendar_v3 } from "googleapis";
 import { googleAuth } from "@/lib/google";
 import { withSyncLock } from "@/lib/lock";
 import { platformLabel } from "@/lib/platform";
+import type { SlotGroup } from "@/lib/slot-scope";
 import { createAdminClient } from "@/lib/supabase/server";
 
 /**
@@ -355,7 +356,7 @@ export async function pendingCalendarJobs() {
  * ซิงค์ปฏิทินใหม่ทั้งหมด: จดงานลงปฏิทินของทุกคิวตั้งแต่วันนี้ (มีคน หรือยังมี event ค้าง)
  * แต่ละงานจะสร้าง event ที่หาย / แก้ที่ไม่ตรง / กู้ที่ถูกลบ / ลบของคิวที่ไม่มีคนแล้ว
  */
-export async function enqueueUpcomingCalendar() {
+export async function enqueueUpcomingCalendar(group?: SlotGroup) {
   const db = createAdminClient();
   const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
 
@@ -370,11 +371,14 @@ export async function enqueueUpcomingCalendar() {
   }
 
   const jobs: { slot_table: Table; slot_id: number }[] = [];
-  for (const table of ["mc_slots", "admin_slots"] as const) {
+  // แยก TikTok (Deal Mc + Admin เสริม) / Shopee (MC Shopee ไม่มีแถว Admin) — ผู้ใช้ขอ 2026-12-08 · ไม่ระบุ = ทั้งหมด
+  const tables = group === "shopee" ? (["mc_slots"] as const) : (["mc_slots", "admin_slots"] as const);
+  for (const table of tables) {
     const col = table === "mc_slots" ? "mc_id" : "admin_id";
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await db.from(table).select("id").gte("live_date", today)
-        .or(`${col}.not.is.null,calendar_event_id.not.is.null`).order("id").range(from, from + 999);
+      let q = db.from(table).select("id").gte("live_date", today).or(`${col}.not.is.null,calendar_event_id.not.is.null`);
+      if (table === "mc_slots" && group) q = q.eq("sheet_tab", group === "shopee" ? "shopee" : "mc");
+      const { data, error } = await q.order("id").range(from, from + 999);
       if (error) throw error;
       for (const r of data ?? []) if (!pending.has(`${table}|${r.id}`)) jobs.push({ slot_table: table, slot_id: r.id });
       if (!data || data.length < 1000) break;
@@ -451,13 +455,18 @@ export async function processCalendarJobs(limit = 30, budgetMs = 40_000) {
 
 // ---------- เก็บกวาด event ซ้ำ / ค้าง ----------
 
+/** event ของระบบเป็นของคิว Shopee ไหม (ดูจากชื่อ "Shopee - Mc ชื่อ" · Admin ไม่มีคิว Shopee) */
+export const isShopeeEvent = (summary: string | null | undefined) => /^shopee\b/i.test(String(summary ?? "").trim());
+
 /**
  * หา event ในปฏิทินของพนักงาน (ตั้งแต่วันนี้ ไม่เกิน 120 วันข้างหน้า) ที่ไม่ตรงกับคิวจริงในระบบ
  *   = event ที่เว็บสร้าง (มีป้าย) หรือชื่อรูปแบบเดียวกับที่เว็บสร้าง ("Shopee - Mc มะนาว" / "Admin Shopee - แพรวา")
  *     แต่ไม่ใช่ event ที่ระบบจดไว้ของคิวที่ยังมีคนนั้นอยู่ -> event ซ้ำ หรือคิวที่เอาคนออกแล้วแต่ event ค้าง
  * dryRun = แค่นับ/แสดงรายการ ไม่ลบ
+ * group = เฉพาะ event ของคิว TikTok หรือ Shopee (ไม่ระบุ = ทั้งหมด) — event ที่ต้องเก็บไว้ยังนับจากคิวทุกแท็บ
+ *   (กันลบ event ของอีกฝั่งที่ยังใช้อยู่)
  */
-export async function cleanupCalendarEvents(dryRun: boolean) {
+export async function cleanupCalendarEvents(dryRun: boolean, group?: SlotGroup) {
   const cal = calendarApi();
   if (!cal) throw new Error("ยังไม่ได้เชื่อมบัญชี Google");
   const db = createAdminClient();
@@ -498,6 +507,7 @@ export async function cleanupCalendarEvents(dryRun: boolean) {
     const errors: string[] = [];
     for (const p of staff ?? []) {
       if (!usesCalendar(p.email)) continue; // ปฏิทินในองค์กร ระบบไม่ได้ลงนัดให้
+      if (group === "shopee" && p.role !== "mc") continue; // คิว Shopee ไม่มี Admin
       const ours = p.role === "mc" ? ` - Mc ${p.name}` : ` - ${p.name}`;
       const isOurs = (e: calendar_v3.Schema$Event) =>
         !!e.extendedProperties?.private?.[TAG_KEY]
@@ -510,6 +520,7 @@ export async function cleanupCalendarEvents(dryRun: boolean) {
           });
           for (const e of res.data.items ?? []) {
             if (!e.id || e.status === "cancelled" || !isOurs(e) || keep.get(p.email!)?.has(e.id)) continue;
+            if (group && isShopeeEvent(e.summary) !== (group === "shopee")) continue;
             found.push({ email: p.email!, name: p.name, summary: e.summary ?? "", start: e.start?.dateTime ?? e.start?.date ?? "" });
             if (!dryRun) {
               try {

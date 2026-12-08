@@ -8,6 +8,7 @@ import { dataHealth } from "@/lib/health";
 import { loadSessions } from "@/lib/live-stats-db";
 import { platformLabel } from "@/lib/platform";
 import { isFilteredError } from "@/lib/sheet-sync";
+import { inGroup, type SlotGroup } from "@/lib/slot-scope";
 import { isTestAccount } from "@/lib/staff-check";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { HealthIssues, HomeData, HomeSlot } from "@/lib/types";
@@ -34,7 +35,7 @@ const ms = (s: string) => Date.parse(s);
 const keyOf = (r: Row) => `${r.platform}|${ms(r.starts_at)}|${ms(r.ends_at)}`;
 const dayDiff = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400_000);
 
-export async function ownerHome(scope: { mc: boolean; admin: boolean; proofs: boolean }): Promise<HomeData> {
+export async function ownerHome(scope: { mc: boolean; admin: boolean; proofs: boolean; platform?: SlotGroup | null }): Promise<HomeData> {
   const db = createAdminClient();
   const today = bkkToday(), now = Date.now();
   const from = addDays(today, -14), to = addDays(today, 45);
@@ -44,9 +45,12 @@ export async function ownerHome(scope: { mc: boolean; admin: boolean; proofs: bo
     console.warn("ตรวจสุขภาพข้อมูลไม่สำเร็จ:", err);
     return { overlap: [], selfOverlap: [], dupRows: [], noPair: [], notFirm: [], noRate: [], noPhone: [], calendar: [] } satisfies HealthIssues;
   });
-  // ช่วงเปิดจองที่ใกล้หมด / หมดแล้ว (การ์ดเตือนบนหน้าแรก) พลาด = ไม่แสดง
+  // ช่วงเปิดจองที่ใกล้หมด / หมดแล้ว (การ์ดเตือนบนหน้าแรก) พลาด = ไม่แสดง · Owner ที่ดูแลแพลตฟอร์มเดียว = เฉพาะฝั่งของแพลตฟอร์มนั้น
+  const seeTiktok = inGroup(scope.platform, "tiktok"), seeShopee = inGroup(scope.platform, "shopee");
   const windows = getSettings(db)
-    .then((s) => windowAlerts(s, [...(scope.mc ? ["mc" as const, "shopee" as const] : []), ...(scope.admin ? ["admin" as const] : [])]))
+    .then((s) => windowAlerts(s, [
+      ...(scope.mc && seeTiktok ? ["mc" as const] : []), ...(scope.mc && seeShopee ? ["shopee" as const] : []), ...(scope.admin && seeTiktok ? ["admin" as const] : []),
+    ]))
     .catch(() => []);
 
   const [mcRows, adminRows, proofs, staff] = await Promise.all([

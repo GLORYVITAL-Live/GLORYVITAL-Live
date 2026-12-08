@@ -24,6 +24,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useLocal, writeLocal } from "@/lib/hooks";
 import type { OwnerScope } from "@/lib/types";
 import { platformLabel, platformRaw } from "@/lib/platform";
+import { GROUP_LABEL, groupOfPlatform, groupsFor, inGroup, type SlotGroup } from "@/lib/slot-scope";
 import { cn } from "@/lib/utils";
 
 type Side = {
@@ -40,17 +41,18 @@ type DayData = { date: string; slots: Slot[]; staff: { mc: Person[]; admin: Pers
 const STATUSES = ["", "เรียบร้อย", "แคน"];
 const WEEKDAYS = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
 const HIDE_PLATFORMS_KEY = "glory_slot_hide_platforms";
-/** ปุ่มซิงค์จากชีต: TikTok = แท็บ Deal Mc + Admin เสริม · Shopee = แท็บ MC Shopee */
-type SyncGroup = "tiktok" | "shopee";
-const SYNC_LABEL: Record<SyncGroup, string> = { tiktok: "TikTok", shopee: "Shopee" };
+/** ปุ่มซิงค์จากชีต / ปฏิทิน: TikTok = แท็บ Deal Mc + Admin เสริม · Shopee = แท็บ MC Shopee */
+type SyncGroup = SlotGroup;
+const SYNC_LABEL = GROUP_LABEL;
 
 const addDays = (k: string, n: number) => new Date(parseKey(k).getTime() + n * 86400_000).toISOString().slice(0, 10);
 
 /**
  * หน้าจัดการ slot สำหรับเจ้าของ: ดูรายวัน / เพิ่ม / กำหนดคน / เปลี่ยนสถานะ / ลบ
  * scope = ฝั่งที่เห็น / edit = ฝั่งที่แก้ได้ (ฝั่งที่ดูได้อย่างเดียว = เห็นชื่อ + สถานะ ไม่มีปุ่มแก้)
+ * platform = แพลตฟอร์มที่ Owner ดูแล (null = ทั้งหมด) — ปุ่มซิงค์ / ปฏิทิน / เพิ่ม slot เฉพาะกลุ่มนั้น
  */
-export function SlotManager({ scope, edit }: { scope: OwnerScope; edit: OwnerScope }) {
+export function SlotManager({ scope, edit, platform = null }: { scope: OwnerScope; edit: OwnerScope; platform?: SlotGroup | null }) {
   const canEdit = edit.mc || edit.admin;
   const toast = useToast();
   const confirm = useConfirm();
@@ -60,10 +62,14 @@ export function SlotManager({ scope, edit }: { scope: OwnerScope; edit: OwnerSco
   const [tick, setTick] = useState(0);
   const [busy, setBusy] = useState<string | null>(null); // key ของ slot ที่กำลังบันทึก
   const [createOpen, setCreateOpen] = useState(false);
-  const [cleanupOpen, setCleanupOpen] = useState(false);
-  const [resyncOpen, setResyncOpen] = useState(false);
+  const [cleanupOpen, setCleanupOpen] = useState<SyncGroup | null>(null);
+  const [resyncOpen, setResyncOpen] = useState<SyncGroup | null>(null);
+  const [calMenu, setCalMenu] = useState(false);
   const reload = () => setTick((n) => n + 1);
   const [syncing, setSyncing] = useState<SyncGroup | null>(null);
+  // แยกงาน TikTok / Shopee (ผู้ใช้ขอ 2026-12-08): ซิงค์จากชีต = จัดการฝั่งใดฝั่งหนึ่งได้ · ปฏิทิน TikTok = ต้องได้ทั้ง Mc + Admin
+  const syncGroups = groupsFor({ edit, platform }, true);
+  const calGroups = groupsFor({ edit, platform });
 
   // ซิงค์จากชีต แยกปุ่ม TikTok (แท็บ Deal Mc + Admin เสริม) / Shopee (แท็บ MC Shopee) (ผู้ใช้ขอ 2026-12-07)
   //   ดูก่อนว่าคิวไหนจะเปลี่ยนคน → ยืนยัน → ซิงค์ (ระบบบันทึกประวัติ + แจ้งคนที่ได้ / เสียคิว)
@@ -228,17 +234,39 @@ export function SlotManager({ scope, edit }: { scope: OwnerScope; edit: OwnerSco
         <IconButton label="วันถัดไป" onClick={() => setDate(addDays(date, 1))}><ChevronRightIcon /></IconButton>
         <Button variant="outline" size="lg" className="rounded-full bg-card" onClick={() => setDate(todayKey())}>วันนี้</Button>
         <div className={cn("ml-auto flex flex-wrap justify-end gap-2", !canEdit && "hidden")}>
-          {edit.mc && edit.admin ? (
-            <>
-              <Button variant="outline" size="lg" className="bg-card" onClick={() => setResyncOpen(true)} title="เช็กทุกคิวตั้งแต่วันนี้กับปฏิทินจริง สร้าง event ที่หาย / แก้ที่ไม่ตรง">
-                <CalendarSyncIcon />ซิงค์ปฏิทินใหม่ทั้งหมด
-              </Button>
-              <Button variant="outline" size="lg" className="bg-card" onClick={() => setCleanupOpen(true)} title="หา event ซ้ำ / ค้างในปฏิทินของพนักงาน แล้วลบ">
-                <Trash2Icon />ล้าง event ซ้ำ
-              </Button>
-            </>
+          {/* ปฏิทิน: แยก TikTok / Shopee ในเมนูเดียว (ปุ่มเรียงยาวเกินจอมือถือ) */}
+          {calGroups.length ? (
+            <Popover open={calMenu} onOpenChange={setCalMenu}>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="lg" className="bg-card" aria-label="เครื่องมือปฏิทิน">
+                  <CalendarSyncIcon />ปฏิทิน<ChevronDownIcon className="text-muted-foreground" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-72 p-1">
+                {calGroups.map((g) => (
+                  <div key={g} role="group" aria-label={`ปฏิทิน ${SYNC_LABEL[g]}`} className="py-1 not-first:border-t">
+                    <div className="px-2 pt-1 pb-1 text-xs font-semibold text-muted-foreground">
+                      {g === "tiktok" ? "TikTok (Mc + Admin)" : "Shopee (Mc Shopee)"}
+                    </div>
+                    {([
+                      ["resync", CalendarSyncIcon, `ซิงค์ปฏิทิน ${SYNC_LABEL[g]} ใหม่ทั้งหมด`, "เช็กทุกคิวตั้งแต่วันนี้กับปฏิทินจริง สร้าง event ที่หาย / แก้ที่ไม่ตรง"],
+                      ["cleanup", Trash2Icon, `ล้าง event ซ้ำ ${SYNC_LABEL[g]}`, "หา event ซ้ำ / ค้างในปฏิทินของพนักงาน แล้วลบ (ตรวจก่อนลบ)"],
+                    ] as const).map(([kind, Icon, text, hint]) => (
+                      <button
+                        key={kind} type="button"
+                        onClick={() => { setCalMenu(false); (kind === "resync" ? setResyncOpen : setCleanupOpen)(g); }}
+                        className="flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+                      >
+                        <Icon />
+                        <span><span className="block font-semibold">{text}</span><span className="block text-xs text-muted-foreground">{hint}</span></span>
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </PopoverContent>
+            </Popover>
           ) : null}
-          {(["tiktok", "shopee"] as const).map((g) => (
+          {syncGroups.map((g) => (
             <Button
               key={g} variant="outline" size="lg" className="bg-card" disabled={!!syncing} onClick={() => syncFromSheet(g)}
               title={`อ่านทุกแถวในแท็บ ${g === "tiktok" ? "Deal Mc + Admin เสริม" : "MC Shopee"} มาอัปเดตเว็บ (ใช้เมื่อแก้ในชีตแล้วเว็บไม่เปลี่ยน)`}
@@ -303,14 +331,14 @@ export function SlotManager({ scope, edit }: { scope: OwnerScope; edit: OwnerSco
         </div>
       )}
 
-      {cleanupOpen ? <CalendarCleanup onClose={() => setCleanupOpen(false)} /> : null}
-      {resyncOpen ? <CalendarResync onClose={() => setResyncOpen(false)} /> : null}
+      {cleanupOpen ? <CalendarCleanup key={cleanupOpen} group={cleanupOpen} onClose={() => setCleanupOpen(null)} /> : null}
+      {resyncOpen ? <CalendarResync key={resyncOpen} group={resyncOpen} onClose={() => setResyncOpen(null)} /> : null}
 
       {createOpen ? (
         <CreateDialog
           scope={edit}
           defaultDate={date}
-          platforms={day?.platforms ?? []}
+          platforms={(day?.platforms ?? []).filter((p) => inGroup(platform, groupOfPlatform(p)))}
           onClose={(created) => { setCreateOpen(false); if (created) reload(); }}
         />
       ) : null}
@@ -491,8 +519,8 @@ export function PersonPicker({ label, value, options, disabled, onChange, emptyT
 type ResyncStep = { queued: number; done: number; failed: number; noAccess: string[]; busy: boolean; remaining: number };
 const SYSTEM_CALENDAR_ACCOUNT = "kunraroj.d@glorythailand.com"; // บัญชีที่ระบบใช้ลงปฏิทินให้ทุกคน
 
-/** จดงานของทุกคิวตั้งแต่วันนี้ แล้วเรียกทำต่อเรื่อยๆ จนงานหมด (แต่ละครั้ง ~40 วินาที) */
-function CalendarResync({ onClose }: { onClose: () => void }) {
+/** จดงานของทุกคิวตั้งแต่วันนี้ (เฉพาะกลุ่ม TikTok / Shopee) แล้วเรียกทำต่อเรื่อยๆ จนงานหมด (แต่ละครั้ง ~40 วินาที) */
+function CalendarResync({ group, onClose }: { group: SyncGroup; onClose: () => void }) {
   const [state, setState] = useState<"running" | "done" | "error">("running");
   const [total, setTotal] = useState(0);
   const [done, setDone] = useState(0);
@@ -507,7 +535,7 @@ function CalendarResync({ onClose }: { onClose: () => void }) {
       let first = true, busyTries = 0;
       while (alive) {
         try {
-          const r = await api<ResyncStep>("/api/owner/calendar-resync", { start: first });
+          const r = await api<ResyncStep>("/api/owner/calendar-resync", { start: first, group });
           if (!r.ok) throw new Error(r.message);
           if (!alive) return;
           if (first) setTotal(r.queued);
@@ -529,18 +557,19 @@ function CalendarResync({ onClose }: { onClose: () => void }) {
       }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [group]);
 
   const running = state === "running";
   const pct = total ? Math.max(0, Math.min(100, Math.round(((total - (remaining ?? total)) / total) * 100))) : 0;
+  const what = group === "tiktok" ? "คิว TikTok (Mc + Admin)" : "คิว Shopee";
   return (
     <AppDialog
       open
       onClose={onClose}
-      title="ซิงค์ปฏิทินใหม่ทั้งหมด"
+      title={`ซิงค์ปฏิทิน ${SYNC_LABEL[group]} ใหม่ทั้งหมด`}
       description={running
-        ? "กำลังเช็กทุกคิวตั้งแต่วันนี้กับปฏิทินของพนักงาน: สร้าง event ที่หาย แก้ที่ไม่ตรง ลบของคิวที่ไม่มีคนแล้ว (เปิดหน้านี้ค้างไว้จนเสร็จ)"
-        : state === "done" ? "เสร็จแล้ว ปฏิทินตรงกับคิวในระบบ ถ้ายังมี event ซ้ำ ให้กด \"ล้าง event ซ้ำ\" ต่อ"
+        ? `กำลังเช็กทุก${what}ตั้งแต่วันนี้กับปฏิทินของพนักงาน: สร้าง event ที่หาย แก้ที่ไม่ตรง ลบของคิวที่ไม่มีคนแล้ว (เปิดหน้านี้ค้างไว้จนเสร็จ)`
+        : state === "done" ? `เสร็จแล้ว ปฏิทินตรงกับ${what}ในระบบ ถ้ายังมี event ซ้ำ ให้กด "ล้าง event ซ้ำ ${SYNC_LABEL[group]}" ต่อ`
           : error}
     >
       <div className="text-sm">
@@ -552,7 +581,7 @@ function CalendarResync({ onClose }: { onClose: () => void }) {
         {noAccess.length ? (
           <Notice variant="warning" title={`ปฏิทินที่ระบบยังเขียนไม่ได้ (${noAccess.length} คน)`} className="mt-3 text-xs">
             ให้เจ้าของปฏิทินแชร์ปฏิทินให้ <b>{SYSTEM_CALENDAR_ACCOUNT}</b> แบบ &quot;ทำการเปลี่ยนแปลงกิจกรรม&quot;
-            แล้วกด &quot;ซิงค์ปฏิทินใหม่ทั้งหมด&quot; อีกครั้ง
+            แล้วกด &quot;ซิงค์ปฏิทิน {SYNC_LABEL[group]}&quot; อีกครั้ง
             <ul className="mt-1 max-h-32 list-disc overflow-y-auto pl-5">
               {noAccess.map((e) => <li key={e}>{e}</li>)}
             </ul>
@@ -580,8 +609,8 @@ const fmtEventTime = new Intl.DateTimeFormat("th-TH", {
   weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok",
 });
 
-/** ตรวจก่อน (แสดงรายการ) แล้วค่อยกดลบจริง */
-function CalendarCleanup({ onClose }: { onClose: () => void }) {
+/** ตรวจก่อน (แสดงรายการ) แล้วค่อยกดลบจริง — เฉพาะ event ของกลุ่ม TikTok / Shopee */
+function CalendarCleanup({ group, onClose }: { group: SyncGroup; onClose: () => void }) {
   const toast = useToast();
   const [state, setState] = useState<"checking" | "ready" | "deleting" | "done" | "error">("checking");
   const [res, setRes] = useState<CleanupResult | null>(null);
@@ -589,7 +618,7 @@ function CalendarCleanup({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     let alive = true;
-    api<CleanupResult>("/api/owner/calendar-cleanup", { dryRun: true })
+    api<CleanupResult>("/api/owner/calendar-cleanup", { dryRun: true, group })
       .then((r) => {
         if (!alive) return;
         if (!r.ok) throw new Error(r.message);
@@ -598,12 +627,12 @@ function CalendarCleanup({ onClose }: { onClose: () => void }) {
       })
       .catch((err) => { if (alive) { setError((err as Error).message); setState("error"); } });
     return () => { alive = false; };
-  }, []);
+  }, [group]);
 
   async function run() {
     setState("deleting");
     try {
-      const r = await api<CleanupResult>("/api/owner/calendar-cleanup", { dryRun: false });
+      const r = await api<CleanupResult>("/api/owner/calendar-cleanup", { dryRun: false, group });
       if (!r.ok) throw new Error(r.message);
       setRes(r);
       setState("done");
@@ -624,7 +653,7 @@ function CalendarCleanup({ onClose }: { onClose: () => void }) {
             : "ไม่เจอ event ซ้ำหรือค้าง ปฏิทินตรงกับคิวจริงแล้ว";
 
   return (
-    <AppDialog open onClose={onClose} busy={busy} title="ล้าง event ซ้ำในปฏิทิน" description={note}>
+    <AppDialog open onClose={onClose} busy={busy} title={`ล้าง event ซ้ำในปฏิทิน (${SYNC_LABEL[group]})`} description={note}>
       <DialogBody className="text-sm">
         {busy ? <div className="flex justify-center py-4"><Spinner className="size-6 text-primary" /></div> : null}
         {state === "ready" && res?.total ? (

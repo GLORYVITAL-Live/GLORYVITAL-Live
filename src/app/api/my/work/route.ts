@@ -36,10 +36,12 @@ export async function POST(request: Request) {
   const ids = [...new Set(raw.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
   if (!ids.length) return ok({ warnings: [] });
   try {
-    const { data, error } = await createAdminClient().from(role === "mc" ? "mc_slots" : "admin_slots")
-      .select("live_date, starts_at, ends_at").in("id", ids);
+    const q = createAdminClient().from(role === "mc" ? "mc_slots" : "admin_slots").select("live_date, starts_at, ends_at").in("id", ids);
+    // คิว Shopee ไม่นับเกณฑ์ (Mc ประจำมีแค่ทีม TikTok — ผู้ใช้ยืนยัน 2026-12-08)
+    const { data, error } = await (role === "mc" ? q.eq("sheet_tab", "mc") : q);
     if (error) throw new Error(error.message);
-    const targets = (data ?? []).map((s) => ({ date: String(s.live_date), hours: (Date.parse(s.ends_at) - Date.parse(s.starts_at)) / 3600_000 }));
+    if (!data?.length) return ok({ warnings: [] });
+    const targets = data.map((s) => ({ date: String(s.live_date), hours: (Date.parse(s.ends_at) - Date.parse(s.starts_at)) / 3600_000 }));
     return ok({ warnings: await myBookWarnings(role, person.id, targets) });
   } catch (err) {
     // ตรวจไม่ได้ = ไม่เตือน (ไม่ขวางการจอง)

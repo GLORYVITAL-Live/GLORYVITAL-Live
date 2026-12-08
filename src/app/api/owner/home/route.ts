@@ -18,7 +18,7 @@ export async function GET() {
     const docs = payDocsScope(r.me).catch(() => ({ mc: false, admin: false }));
     const any = (s: { mc: boolean; admin: boolean }) => s.mc || s.admin;
     const [home, canBackup, receipts, tawi] = await Promise.all([
-      ownerHome({ mc: see.mc, admin: see.admin, proofs: see.mc || see.proofs }),
+      ownerHome({ mc: see.mc, admin: see.admin, proofs: see.mc || see.proofs, platform: r.me.owner!.platform ?? null }),
       canClosePeriods(r.me), // ส่วน "สำรองข้อมูล" ท้ายหน้าแรก
       docs.then((s) => (any(s) ? receiptPending(s) : null)).catch(() => null),
       docs.then((s) => (any(s) ? tawiHome(bkkToday(), s) : null)).catch(() => null),

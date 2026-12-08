@@ -13,6 +13,7 @@ const LABEL: Record<string, string> = {
   can_view_pay_docs: "ดูเอกสารของ Mc", can_view_pay_docs_admin: "ดูเอกสารของ Admin", can_manage_quota: "กำหนดสิทธิ์จอง Mc", can_view_tiktok_mc: "ดูสรุป Mc TikTok",
   team_name: "ทีม / แผนก", can_manage_briefs: "บรีฟการแต่งตัว", shopee_rate: "ค่าจ้าง Shopee", pay_to_id: "จ่ายค่าตัวผ่าน",
   travel_allowance: "ค่ารถ", analytics_platform: "ช่องทาง Data analytics", can_view_mcn: "ดู Cost MCN",
+  owner_platform: "แพลตฟอร์มที่ดูแล",
 };
 
 function show(key: string, v: unknown) {
@@ -23,6 +24,7 @@ function show(key: string, v: unknown) {
   // จ่ายค่าตัวผ่าน: ส่งชื่อมา (ว่าง = จ่ายให้ตัวเอง)
   if (key === "pay_to_id") return String(v ?? "").trim() || "ตัวเอง";
   if (key === "analytics_platform") return v === "TikTok" || v === "Shopee" ? `เฉพาะ ${v}` : "ทุกช่องทาง";
+  if (key === "owner_platform") return v === "tiktok" ? "เฉพาะ TikTok" : v === "shopee" ? "เฉพาะ Shopee" : "ทั้ง TikTok และ Shopee";
   if (key === "commit_tiers") return (Array.isArray(v) && v.length ? tiersLabel(0, v as CommitTier[]) : "") || "ไม่มี";
   if (typeof v === "boolean" || v === null || v === undefined) {
     if (key in LABEL && !["name", "email", "phone"].includes(key)) return v ? "เปิด" : "ปิด";

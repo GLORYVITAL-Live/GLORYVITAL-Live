@@ -377,14 +377,16 @@ function planBook(
  */
 const NO_RELEASE: Release = { mc: false, admin: false };
 
-export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly?: boolean; release?: Release }) {
+/** only = Owner ที่ดูแลแพลตฟอร์มเดียว (staff.owner_platform): เห็น / แพลนได้เฉพาะแท็บนั้น ไม่มีปุ่มสลับ */
+export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null }: { readOnly?: boolean; release?: Release; only?: Mode | null }) {
   const toast = useToast();
   const confirm = useConfirm();
   const savedMonth = useLocal(MONTH_KEY);
   const month = savedMonth && /^\d{4}-\d{2}$/.test(savedMonth) ? savedMonth : monthKey();
   const setMonth = (m: string) => writeLocal(MONTH_KEY, m);
   const view = useLocal(VIEW_KEY) === "sheet" ? "sheet" : "tick";
-  const mode: Mode = useLocal(MODE_KEY) === "shopee" ? "shopee" : "tiktok";
+  const savedMode: Mode = useLocal(MODE_KEY) === "shopee" ? "shopee" : "tiktok";
+  const mode: Mode = only ?? savedMode;
   const [data, setData] = useState<PlanData | null>(null);
   const [error, setError] = useState<{ month: string; message: string } | null>(null);
   const [tick, setTick] = useState(0);
@@ -886,7 +888,8 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
           ...s, agency: null as string | null, mcId: regulars.some((m) => m.id === s.mc?.personId) ? s.mc!.personId! : null,
         })),
         ...(res.agencySlots ?? []).map((s) => ({ ...s, agency: s.agency as string | null, mcId: null as number | null })),
-      ];
+      // คัดลอกเฉพาะแท็บที่เปิดอยู่ (TikTok / Shopee แยกกัน — ผู้ใช้ขอ 2026-12-08)
+      ].filter((s) => modeOf(s.platform) === mode);
       for (const s of prevSlots) {
         const wd = parseKey(s.date).getUTCDay();
         const pk = `${s.platform}|${wd}`;
@@ -897,7 +900,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
         freq.set(tk, { ...cur, n: cur.n + 1 });
       }
       const pattern = [...freq.values()].filter((p) => p.n >= Math.max(1, Math.ceil((days.get(`${p.platform}|${p.wd}`)?.size ?? 0) / 2)));
-      if (!pattern.length) { toast(`${monthLabel(prev)} ไม่มี slot ให้คัดลอก`, "error"); return; }
+      if (!pattern.length) { toast(`${monthLabel(prev)} ไม่มี slot ${MODE_LABEL[mode]} ให้คัดลอก`, "error"); return; }
       const from = month === todayKey().slice(0, 7) ? todayKey() : `${month}-01`;
       const list = daysOf(month).filter((d) => d >= from).flatMap((d) => {
         const wd = parseKey(d).getUTCDay();
@@ -905,7 +908,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
           .map((p) => ({ date: d, platform: p.platform, start: p.start, end: p.end, agency: p.agency, mcId: p.mcId, campaign: "" }));
       });
       const ok = await confirm({
-        title: `คัดลอกรูปแบบจาก ${monthLabel(prev)}?`,
+        title: `คัดลอกรูปแบบ ${MODE_LABEL[mode]} จาก ${monthLabel(prev)}?`,
         description: `ใช้ช่วงเวลาที่ไลฟ์ประจำของแต่ละวันในสัปดาห์ (${[...new Set(pattern.map((p) => p.platform))].join(", ")}) `
           + `มาเติมลงร่าง${from > `${month}-01` ? "ตั้งแต่วันนี้" : "ทั้งเดือน"} ประมาณ ${list.length} slot (slot ที่มีอยู่แล้วจะถูกข้าม) แก้ในร่างได้ก่อนบันทึก`,
         confirmText: "เติมลงร่าง",
@@ -1054,18 +1057,22 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
   return (
     <div className="pb-28">
       <div className="my-2 flex flex-wrap items-center gap-2">
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          spacing={0}
-          value={mode}
-          onValueChange={(v) => { if (v) writeLocal(MODE_KEY, v); }}
-          aria-label="แพลนของ"
-          className="bg-card"
-        >
-          <ToggleGroupItem value="tiktok" className="font-semibold">TikTok</ToggleGroupItem>
-          <ToggleGroupItem value="shopee" className="font-semibold">Shopee</ToggleGroupItem>
-        </ToggleGroup>
+        {only ? (
+          <span className="rounded-md border bg-card px-3 py-1.5 text-sm font-semibold">แพลน {MODE_LABEL[only]}</span>
+        ) : (
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            spacing={0}
+            value={mode}
+            onValueChange={(v) => { if (v) writeLocal(MODE_KEY, v); }}
+            aria-label="แพลนของ"
+            className="bg-card"
+          >
+            <ToggleGroupItem value="tiktok" className="font-semibold">TikTok</ToggleGroupItem>
+            <ToggleGroupItem value="shopee" className="font-semibold">Shopee</ToggleGroupItem>
+          </ToggleGroup>
+        )}
         {/* < เดือน > อยู่ด้วยกันเสมอ (จอแคบขึ้นบรรทัดใหม่ทั้งชุด ไม่ให้ปุ่ม > ตกบรรทัดคนเดียว) */}
         <div className="flex items-center gap-1.5">
           <IconButton label="เดือนก่อนหน้า" onClick={() => setMonth(monthKey(-1, month))}><ChevronLeftIcon /></IconButton>
@@ -1124,7 +1131,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
             />
           ) : null}
           <datalist id="plan-campaigns">{campaignChoices.map((c) => <option key={c} value={c} />)}</datalist>
-          <datalist id="plan-platforms">{[...new Set([...platforms, ...plan.platforms])].map((p) => <option key={p} value={platformLabel(p)} />)}</datalist>
+          <datalist id="plan-platforms">{[...new Set([...platforms, ...plan.platforms])].filter((p) => modeOf(p) === mode).map((p) => <option key={p} value={platformLabel(p)} />)}</datalist>
 
           <div className="mt-4 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
             <strong className="text-base">{mode === "shopee" ? "Shopee " : ""}{monthLabel(month)}</strong>
@@ -1243,8 +1250,8 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
         <DayDialog
           key={openDay}
           date={openDay}
-          items={ours.filter((x) => x.date === openDay)}
-          platforms={platforms}
+          items={ours.filter((x) => x.date === openDay && modeOf(x.platform) === "tiktok")}
+          platforms={platforms.filter((p) => modeOf(p) === "tiktok")}
           tagIndex={tagIndex}
           readOnly={readOnly}
           onAdd={(s) => addSlots([s])}
@@ -1280,7 +1287,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
               ) : (
                 <strong>ไม่มีร่าง {MODE_LABEL[mode]}</strong>
               )}
-              {otherChanges.total ? (
+              {otherChanges.total && !only ? (
                 <span className="block truncate text-xs text-muted-foreground">
                   ร่าง {MODE_LABEL[otherMode]} {otherChanges.total} รายการยังไม่บันทึก (บันทึกแยกที่แท็บ {MODE_LABEL[otherMode]})
                 </span>
@@ -1298,7 +1305,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
                   {saving ? <><Spinner />กำลังบันทึก...</> : `บันทึก ${MODE_LABEL[mode]}`}
                 </Button>
               </>
-            ) : (
+            ) : only ? null : (
               <Button variant="outline" size="lg" onClick={() => writeLocal(MODE_KEY, otherMode)}>
                 ไปที่ {MODE_LABEL[otherMode]}
               </Button>
@@ -2216,6 +2223,11 @@ function DayDialog({ date, items, platforms, tagIndex, readOnly, onAdd, onRemove
 
   function add() {
     if (!platform.trim() || !start || !end || start === end) return;
+    // กล่องนี้เป็นของแท็บ TikTok (ลงชีต Deal Mc) · Shopee แพลนที่แท็บ Shopee
+    if (modeOf(platform) === "shopee") {
+      toast("Shopee แพลนที่แท็บ Shopee — กล่องนี้เพิ่มได้เฉพาะช่อง TikTok", "error");
+      return;
+    }
     const res = onAdd({ date, platform: platform.trim(), start, end, campaign: campaign.trim() });
     if (!res.added) {
       toast(res.clashed ? "เวลาทับกับ slot อื่นในบัญชีเดียวกัน (เช่น Agency TDH) — ไลฟ์ต่อกันได้ แต่ทับกันไม่ได้" : "มี slot นี้อยู่แล้ว", "error");

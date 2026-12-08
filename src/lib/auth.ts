@@ -1,6 +1,7 @@
 import "server-only";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
 import { LIVE_PLATFORM_RE, liveTeamOf } from "@/lib/live-team";
+import { slotGroupOf } from "@/lib/slot-scope";
 import type { Me } from "@/lib/types";
 
 /** คอลัมน์สิทธิ์ "ดูได้อย่างเดียว" (SQL 20261018000000_view_only) */
@@ -58,6 +59,17 @@ export async function getMe(): Promise<Me | null> {
       };
       if (mc || admin) me.equipment = true; // Owner ที่จัดการ Mc หรือ Admin ได้ ใช้หน้าอุปกรณ์ได้เสมอ
       if (mc) me.briefs = true; // Owner ที่จัดการ Mc ได้ จัดการบรีฟการแต่งตัวได้เสมอ
+    }
+  }
+  // แพลตฟอร์มที่ดูแล (TikTok / Shopee · ยังไม่ได้รัน SQL 20261209000000_platform_split = ทั้งหมดตามเดิม)
+  //   ดูแลเฉพาะ Shopee = ไม่มีฝั่ง Admin (คิว Shopee ไม่มี Admin เสริม)
+  if (me.owner) {
+    const { data: op, error: opErr } = await createAdminClient().from("staff").select("owner_platform").eq("id", me.owner.id).maybeSingle();
+    const platform = opErr ? null : slotGroupOf(op?.owner_platform);
+    me.owner.platform = platform;
+    if (platform === "shopee") {
+      me.owner.admin = false;
+      me.owner.see.admin = false;
     }
   }
   // Data analytics เฉพาะช่องทาง (ถามเฉพาะ Owner ที่เข้า Data analytics ได้ · ยังไม่ได้รัน SQL 20261206000000_analytics_platform = ทุกช่องทางตามเดิม)

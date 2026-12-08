@@ -2,6 +2,7 @@
 
 import { SLOT_VIEW_KEY, useLocal, writeLocal } from "@/lib/hooks";
 import { onBoard, type Board } from "@/lib/live-team";
+import { inGroup } from "@/lib/slot-scope";
 import type { Me, OwnerScope } from "@/lib/types";
 import { BookingWindowEditor } from "@/components/BookingWindow";
 import { PlanSlots } from "@/components/PlanSlots";
@@ -31,8 +32,13 @@ export function SlotWorkspace({ me, scope, edit, plan }: { me: Me; scope: OwnerS
   ] as const;
   const saved = useLocal(SLOT_VIEW_KEY);
   const view = views.some(([id]) => id === saved) ? saved! : "daily";
-  // shopee = หน้าจองคิว Shopee ที่ Mc ทีม Shopee เห็น (ฝั่ง Mc)
-  const roles = [...(scope.mc ? ["mc" as const, "shopee" as const] : []), ...(scope.admin ? ["admin" as const] : [])];
+  // shopee = หน้าจองคิว Shopee ที่ Mc ทีม Shopee เห็น (ฝั่ง Mc) · Owner ที่ดูแลแพลตฟอร์มเดียว เห็นเฉพาะหน้าของกลุ่มนั้น
+  const platform = me.owner?.platform ?? null;
+  const tiktok = inGroup(platform, "tiktok"), shopee = inGroup(platform, "shopee");
+  const roles = [
+    ...(scope.mc && tiktok ? ["mc" as const] : []), ...(scope.mc && shopee ? ["shopee" as const] : []),
+    ...(scope.admin && tiktok ? ["admin" as const] : []),
+  ];
   const savedRole = useLocal(ROLE_VIEW_KEY);
   const viewAs = roles.find((r) => r === savedRole) ?? roles[0];
   const role = viewAs === "admin" ? "admin" : "mc";
@@ -59,10 +65,10 @@ export function SlotWorkspace({ me, scope, edit, plan }: { me: Me; scope: OwnerS
       {view === "daily" ? (
         <>
           <BookingWindowEditor scope={scope} edit={edit} />
-          <SlotManager scope={scope} edit={edit} />
+          <SlotManager scope={scope} edit={edit} platform={platform} />
         </>
       ) : view === "plan" ? (
-        <PlanSlots readOnly={plan !== "edit"} release={edit} />
+        <PlanSlots readOnly={plan !== "edit"} release={edit} only={platform} />
       ) : viewAs ? (
         <>
           {roles.length > 1 ? (

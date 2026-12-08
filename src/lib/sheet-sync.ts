@@ -1175,7 +1175,8 @@ export async function sendSheetMismatchAlert(now = Date.now()) {
     "ชีตถูก = กด \"ซิงค์จากชีต TikTok\" ที่หน้าเจ้าของ > ตาราง slot (ระบบให้ดูรายการก่อนยืนยัน) · เว็บถูก = แก้ชีตให้ตรง",
   ].filter(Boolean).join("\n");
   const title = future.length ? `ชีตกับเว็บไม่ตรงกัน ${future.length} คิว` : "ชีตกับเว็บไม่ตรงกัน";
-  const emails = await ownerEmails("mc");
+  // แท็บ Deal Mc = คิว TikTok → Owner ที่ดูแลเฉพาะ Shopee ไม่ได้รับ
+  const emails = await ownerEmails("mc", "tiktok");
   const sent = await notifyMany(emails.map((email) => ({ email, kind: "data" as const, page: "home" as const, dedupe: `sheet-diff:${today}:${sig}`, title, body })));
   return { diffs: future.length, sent };
 }

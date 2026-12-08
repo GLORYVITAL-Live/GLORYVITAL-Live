@@ -88,9 +88,12 @@ export async function POST(request: Request) {
       }
     }
     // p_until = วันสุดท้ายที่คนนี้จองได้ (ช่วงที่ใส่วันสุดท้ายเองเปิดเกินเดือนที่เปิดจองได้) ว่าง = ฐานข้อมูลใช้เดือนที่เปิดจอง
-    const call = (until: boolean) => role === "mc"
+    //   ฐานข้อมูลรู้จักแค่เดือนสุดท้ายของ TikTok (schedule_cutoff_month) — คิว Shopee มีเดือนของตัวเองแล้ว (2026-12-08)
+    //   จึงส่งวันสุดท้ายเสมอ: ไม่จำกัด = 9999-12-31 (ไม่งั้นฐานข้อมูลตัดคิว Shopee ด้วยเดือนของ TikTok)
+    const until = side === "shopee" ? range.to ?? "9999-12-31" : range.to;
+    const call = (withUntil: boolean) => role === "mc"
       ? db.rpc("book_mc_slots", {
-        p_mc_id: r.me.mc!.id, p_slot_ids: allowed, ...(until ? { p_until: range.to } : {}), ...(monthMax ? { p_month_max: monthMax } : {}),
+        p_mc_id: r.me.mc!.id, p_slot_ids: allowed, ...(withUntil ? { p_until: until } : {}), ...(monthMax ? { p_month_max: monthMax } : {}),
       })
       : db.rpc("assign_admin_slots", { p_admin_id: r.me.admin!.id, p_slot_ids: allowed, ...(until ? { p_until: range.to } : {}) });
     let { data, error } = await call(true);

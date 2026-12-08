@@ -39,7 +39,10 @@ async function salaried(db: Db, roles: WorkRole[], ids?: number[]) {
   return { people, ruleReady };
 }
 
-/** คิวที่นับของคนเหล่านี้ (ไม่ยกเลิก · ไม่ติ๊กไม่นับ) ทั้งฝั่ง Mc (ทุกแท็บ) และ Admin */
+/**
+ * คิวที่นับของคนเหล่านี้ (ไม่ยกเลิก · ไม่ติ๊กไม่นับ) ฝั่ง Mc และ Admin
+ *   Mc ประจำมีแค่ทีม TikTok (ผู้ใช้ยืนยัน 2026-12-08) → นับเฉพาะคิว TikTok (แท็บ Deal Mc) ไม่นับคิว Shopee
+ */
 async function workSlots(db: Db, people: WorkPerson[], range: { from: string; to: string }): Promise<WorkSlot[]> {
   type Row = { pid: number; live_date: string; starts_at: string; ends_at: string; confirmed: boolean | null };
   const out: WorkSlot[] = [];
@@ -47,9 +50,12 @@ async function workSlots(db: Db, people: WorkPerson[], range: { from: string; to
     const ids = people.filter((p) => p.role === role).map((p) => p.id);
     if (!ids.length) continue;
     const col = role === "mc" ? "mc_id" : "admin_id";
-    const rows = await fetchAll<Row>((a, b) => db.from(role === "mc" ? "mc_slots" : "admin_slots")
-      .select(`pid:${col}, live_date, starts_at, ends_at, confirmed`).in(col, ids).eq("is_cancelled", false)
-      .gte("live_date", range.from).lte("live_date", range.to).order("id").range(a, b) as never);
+    const rows = await fetchAll<Row>((a, b) => {
+      const q = db.from(role === "mc" ? "mc_slots" : "admin_slots")
+        .select(`pid:${col}, live_date, starts_at, ends_at, confirmed`).in(col, ids).eq("is_cancelled", false);
+      return (role === "mc" ? q.eq("sheet_tab", "mc") : q)
+        .gte("live_date", range.from).lte("live_date", range.to).order("id").range(a, b) as never;
+    });
     for (const r of rows) {
       if (r.confirmed === false) continue;
       out.push({
@@ -251,7 +257,8 @@ export async function sendWorkAlerts(now = Date.now(), dryRun = false) {
       ? [{ p, target: m.holidayTarget, text: holidayDoneText(thisMonth, m.holidayDates, company) }] : [];
   });
   if (!report.issues.length && !lateDone.length && !holidayDone.length) return { sent: 0, items: [] };
-  const owners = { mc: await ownerEmails("mc"), admin: await ownerEmails("admin") };
+  // พนักงานประจำ = ทีม TikTok → Owner ที่ดูแลเฉพาะ Shopee ไม่ได้รับ
+  const owners = { mc: await ownerEmails("mc", "tiktok"), admin: await ownerEmails("admin", "tiktok") };
   // อีเมลของพนักงานประจำเอง: แจ้งเรื่องที่เกินเกณฑ์ + เลิกดึก / Holiday ไม่ครบ / ครบ / เกิน (ไม่แจ้ง "ขาดเป้าชั่วโมง") — ผู้ใช้ขอ 2026-12-04 · ใช้คำว่า "เกณฑ์" ไม่ใช่ "สุขภาพ"
   const { data: staffRows } = await createAdminClient().from("staff").select("id, email").in("id", report.people.map((p) => p.id));
   const selfEmail = new Map((staffRows ?? []).filter((s) => s.email).map((s) => [Number(s.id), String(s.email).trim().toLowerCase()]));

@@ -8,6 +8,7 @@ import { dataHealth } from "@/lib/health";
 import { fmtDayShort, parseKey } from "@/lib/format";
 import { shopeeCrew, tiktokOnly, withLiveTeam } from "@/lib/live-team";
 import { isShopeePlatform, platformLabel } from "@/lib/platform";
+import { groupOfPlatform, groupOfTab, inGroup, slotGroupOf, type SlotGroup } from "@/lib/slot-scope";
 import { createAdminClient } from "@/lib/supabase/server";
 import { addDays, fmtDay, rangeText, type BookRange } from "@/lib/window";
 
@@ -216,13 +217,37 @@ export async function sendTestNotification(email: string): Promise<PushResult> {
 
 // ---------- ผู้รับ / ข้อมูล slot ----------
 
-/** Owner ที่จัดการฝั่งนี้ได้ และมีอีเมล (ค่าว่าง = จัดการได้ ตาม src/lib/auth.ts) */
-export async function ownerEmails(side: Side) {
-  type Row = { email: string | null; can_manage: boolean | null };
-  const { data } = await createAdminClient().from("staff").select(`email, can_manage:can_manage_${side}`)
-    .eq("role", "owner").not("email", "is", null).overrideTypes<Row[], { merge: false }>();
-  return cleanEmails((data ?? []).filter((r) => r.can_manage !== false).map((r) => r.email));
+type OwnerRow = { email: string; mc: boolean; admin: boolean; platform: SlotGroup | null };
+
+/**
+ * Owner ที่มีอีเมล + ฝั่งที่จัดการได้ (ค่าว่าง = จัดการได้ ตาม src/lib/auth.ts) + แพลตฟอร์มที่ดูแล (staff.owner_platform)
+ *   ดูแลเฉพาะ Shopee = ไม่มีฝั่ง Admin (คิว Admin มีแต่ TikTok) · ยังไม่ได้รัน SQL 20261209000000_platform_split = ทุกคนดูแลทั้งหมด
+ */
+async function ownerRows(): Promise<OwnerRow[]> {
+  type Row = { email: string | null; can_manage_mc: boolean | null; can_manage_admin: boolean | null; owner_platform?: string | null };
+  const db = createAdminClient();
+  const q = (cols: string) => db.from("staff").select(cols).eq("role", "owner").not("email", "is", null).overrideTypes<Row[], { merge: false }>();
+  let res = await q("email, can_manage_mc, can_manage_admin, owner_platform");
+  if (res.error && /owner_platform/.test(res.error.message)) res = await q("email, can_manage_mc, can_manage_admin");
+  return (res.data ?? []).flatMap((r) => {
+    const [email] = cleanEmails([r.email]);
+    if (!email) return [];
+    const platform = slotGroupOf(r.owner_platform);
+    return [{ email, mc: r.can_manage_mc !== false, admin: r.can_manage_admin !== false && platform !== "shopee", platform }];
+  });
 }
+
+/** อีเมล Owner ที่จัดการฝั่งนี้ได้ · group = เฉพาะคนที่ดูแลกลุ่มคิวนั้น (ไม่ระบุ = ไม่ดูแพลตฟอร์ม) */
+const pickOwners = (rows: OwnerRow[], side: Side, group?: SlotGroup | null) =>
+  rows.filter((r) => r[side] && (!group || inGroup(r.platform, group))).map((r) => r.email);
+
+/** Owner ที่จัดการฝั่งนี้ได้ และมีอีเมล · group = คิว TikTok / Shopee (Owner ที่ดูแลอีกแพลตฟอร์มไม่ได้รับ) */
+export async function ownerEmails(side: Side, group?: SlotGroup | null) {
+  return pickOwners(await ownerRows(), side, group);
+}
+
+/** กลุ่มคิวของ slot (Admin = TikTok เสมอ · Mc ตามแท็บ) */
+const groupOfSlot = (side: Side, s: Pick<Slot, "sheet_tab"> | undefined): SlotGroup => (side === "admin" ? "tiktok" : groupOfTab(s?.sheet_tab));
 
 /** อีเมลของคนตาม id (ไม่มีอีเมล = ไม่อยู่ใน map) */
 async function emailsOf(ids: (number | null | undefined)[]) {
@@ -270,7 +295,7 @@ export async function notifyBooked(side: Side, name: string, actorEmail: string,
   try {
     const slots = await slotsOf(side, slotIds);
     if (!slots.length) return 0;
-    const to = (await ownerEmails(side)).filter((e) => e !== actorEmail.toLowerCase());
+    const to = (await ownerEmails(side, groupOfSlot(side, slots[0]))).filter((e) => e !== actorEmail.toLowerCase());
     return notify(to, {
       kind: "booked", page: "home",
       title: `${who(side, name)} ${side === "mc" ? "จองคิว" : "รับคิว Admin"} ${slots.length} slot`,
@@ -297,7 +322,7 @@ export async function notifyCancelled(side: Side, name: string, actorEmail: stri
     const text = slotText(s);
     const items: (Note & { email: string })[] = [];
 
-    for (const email of await ownerEmails(side)) {
+    for (const email of await ownerEmails(side, groupOfSlot(side, s))) {
       if (email !== actor) items.push({ email, kind: "cancelled", page: "home", title: `${urgent}${who(side, name)} ยกเลิกคิว`, body: `${text}\nก่อนไลฟ์ ${leadText(before)} · slot กลับไปว่างแล้ว` });
     }
 
@@ -708,12 +733,14 @@ export async function sendOwnerAlerts(now = Date.now(), dryRun = false) {
   const db = createAdminClient();
   const today = bkkDay(now);
   const items: (Note & { email: string })[] = [];
-  const owners = { mc: await ownerEmails("mc"), admin: await ownerEmails("admin") };
+  // Owner ที่ดูแลแพลตฟอร์มเดียว ได้เฉพาะเรื่องของกลุ่มคิวนั้น (ผู้ใช้ขอ 2026-12-08)
+  const ownerList = await ownerRows();
+  const owners = (side: Side, group?: SlotGroup | null) => pickOwners(ownerList, side, group);
 
   // ---- slot ว่างใกล้ไลฟ์ ----
   for (const side of ["mc", "admin"] as const) {
     const { data, error } = await db.from(tableOf(side))
-      .select("id, platform, live_date, start_time, end_time, starts_at, ends_at, confirmed")
+      .select(`id, platform, live_date, start_time, end_time, starts_at, ends_at, confirmed${side === "mc" ? ", sheet_tab" : ""}`)
       .is(personCol(side), null).eq("is_cancelled", false).gte("live_date", addDays(today, -1)).lte("live_date", addDays(today, 1))
       .order("starts_at").overrideTypes<Slot[], { merge: false }>();
     if (error) throw error;
@@ -729,7 +756,7 @@ export async function sendOwnerAlerts(now = Date.now(), dryRun = false) {
     }
     for (const c of chains) {
       const h = Math.max(1, Math.round((Date.parse(c[0].starts_at) - now) / 3600_000));
-      for (const email of owners[side]) {
+      for (const email of owners(side, groupOfSlot(side, c[0]))) {
         items.push({
           email, kind: "open_soon", page: "home", dedupe: `urgent:${side}:${c[0].id}`,
           title: `[ด่วน] slot ${roleLabel(side)} ยังว่าง อีก ${h} ชม. ไลฟ์`,
@@ -743,7 +770,7 @@ export async function sendOwnerAlerts(now = Date.now(), dryRun = false) {
   if (new Date(now + 7 * 3600_000).getUTCHours() >= DAILY_HOUR) {
     for (const w of windowAlerts(await getSettings(db), ["mc", "admin", "shopee"])) {
       const when = w.ended ? `หมดแล้ว (วันสุดท้าย ${fmtDay(w.to)})` : w.daysLeft === 0 ? `หมดวันนี้ (${fmtDay(w.to)})` : `จะหมดในอีก ${w.daysLeft} วัน (วันสุดท้าย ${fmtDay(w.to)})`;
-      for (const email of owners[w.role === "admin" ? "admin" : "mc"]) {
+      for (const email of owners(w.role === "admin" ? "admin" : "mc", w.role === "shopee" ? "shopee" : "tiktok")) {
         items.push({
           email, kind: "window", page: "home", dedupe: `window:${w.role}:${today}`,
           title: `ช่วงเปิดจอง ${roleLabel(w.role)} ${when}`,
@@ -756,24 +783,25 @@ export async function sendOwnerAlerts(now = Date.now(), dryRun = false) {
   // ---- ข้อมูลผิด ----
   const health = await dataHealth({ mc: true, admin: true });
   const day = (d: string) => fmtDayShort.format(parseKey(d));
-  const toOwners = (sides: Side[], key: string, title: string, body: string) => {
-    const emails = sides.length === 2 ? owners.mc.filter((e) => owners.admin.includes(e)) : owners[sides[0]];
+  // group = กลุ่มคิวของเรื่องนั้น (จากช่อง) · ไม่รู้ช่อง (คนเดียวอยู่หลาย slot) = Owner ฝั่งนั้นทุกคน
+  const toOwners = (sides: Side[], group: SlotGroup | null, key: string, title: string, body: string) => {
+    const emails = sides.length === 2 ? owners("mc", group).filter((e) => owners("admin", group).includes(e)) : owners(sides[0], group);
     for (const email of emails) items.push({ email, kind: "data", page: "home", dedupe: `health:${key}`, title, body });
   };
   for (const x of health.overlap) {
-    toOwners([x.role], `overlap:${x.role}|${x.date}|${x.platform}|${x.time}|${x.names.join(",")}`,
+    toOwners([x.role], groupOfPlatform(x.platform), `overlap:${x.role}|${x.date}|${x.platform}|${x.time}|${x.names.join(",")}`,
       `ข้อมูลผิด: คนซ้อน slot ${roleLabel(x.role)}`, `${day(x.date)} ${x.time} ${x.platform}\n${x.names.join(" + ")} อยู่ช่องเดียวกันเวลาทับกัน (ชั่วโมง / ค่าจ้างนับทั้งคู่)`);
   }
   for (const x of health.selfOverlap) {
-    toOwners([x.role], `self:${x.role}|${x.date}|${x.name}|${x.slots.join(",")}`,
+    toOwners([x.role], null, `self:${x.role}|${x.date}|${x.name}|${x.slots.join(",")}`,
       `ข้อมูลผิด: ${x.name} อยู่ ${x.slots.length} slot เวลาทับกัน`, `${day(x.date)}\n${x.slots.join("\n")}\nคนเดียวไลฟ์พร้อมกันไม่ได้ (ชั่วโมง / ค่าจ้างนับทุก slot) — เปลี่ยนคนใน slot ที่ไม่ได้ไลฟ์จริง`);
   }
   for (const x of health.dupRows) {
-    toOwners([x.role], `dup:${x.role}|${x.date}|${x.platform}|${x.time}|${x.rows}`,
+    toOwners([x.role], groupOfPlatform(x.platform), `dup:${x.role}|${x.date}|${x.platform}|${x.time}|${x.rows}`,
       `ข้อมูลผิด: แถวซ้ำในชีต ${roleLabel(x.role)}`, `${day(x.date)} ${x.time} ${x.platform}\n${x.rows} แถว (${x.note})`);
   }
   for (const x of health.noPair) {
-    toOwners(["mc", "admin"], `nopair:${x.missing}|${x.date}|${x.platform}|${x.time}`,
+    toOwners(["mc", "admin"], "tiktok", `nopair:${x.missing}|${x.date}|${x.platform}|${x.time}`,
       `ข้อมูลผิด: slot ขาดแถว ${roleLabel(x.missing)}`, `${day(x.date)} ${x.time} ${x.platform}\nมีแถวแค่ฝั่ง ${roleLabel(x.missing === "mc" ? "admin" : "mc")} (แท็บ Deal Mc กับ Admin เสริมไม่ตรงกัน)`);
   }
 
@@ -815,17 +843,20 @@ export async function sendWeeklySummary(now = Date.now(), dryRun = false) {
 /** เช้า: slot ยังว่างใน 48 ชม. → Owner ฝั่งนั้น (คนละ 1 ข้อความ ติ๊กสองฝั่ง = รวมกัน) */
 export async function notifyOpenSoon(open: { mc: Pick<Slot, "live_date" | "start_time" | "end_time" | "platform">[]; admin: Pick<Slot, "live_date" | "start_time" | "end_time" | "platform">[] }, now = Date.now()) {
   try {
-    const sidesOf = new Map<string, Side[]>();
-    for (const side of ["mc", "admin"] as const) {
-      if (!open[side].length) continue;
-      for (const e of await ownerEmails(side)) sidesOf.set(e, [...(sidesOf.get(e) ?? []), side]);
-    }
+    // Owner ที่ดูแลแพลตฟอร์มเดียว เห็นเฉพาะ slot ของกลุ่มนั้น (กลุ่มจากช่อง · Admin = TikTok)
     const label = (s: Side) => (s === "mc" ? "Mc" : "Admin");
-    return notifyMany([...sidesOf].map(([email, sides]) => ({
-      email, kind: "open_soon" as const, page: "home" as const, dedupe: `open:${bkkDay(now)}`,
-      title: `slot ยังว่างใน 48 ชม.: ${sides.map((s) => `${label(s)} ${open[s].length}`).join(" · ")}`,
-      body: sides.map((s) => `ยังไม่มี ${label(s)}:\n${open[s].slice(0, 5).map(slotText).join("\n")}${open[s].length > 5 ? `\nและอีก ${open[s].length - 5} slot` : ""}`).join("\n\n"),
-    })));
+    const items = (await ownerRows()).flatMap((o) => {
+      const mine = (["mc", "admin"] as const).map((side) => ({
+        side, list: o[side] ? open[side].filter((x) => inGroup(o.platform, side === "admin" ? "tiktok" : groupOfPlatform(x.platform))) : [],
+      })).filter((x) => x.list.length);
+      if (!mine.length) return [];
+      return [{
+        email: o.email, kind: "open_soon" as const, page: "home" as const, dedupe: `open:${bkkDay(now)}`,
+        title: `slot ยังว่างใน 48 ชม.: ${mine.map((x) => `${label(x.side)} ${x.list.length}`).join(" · ")}`,
+        body: mine.map((x) => `ยังไม่มี ${label(x.side)}:\n${x.list.slice(0, 5).map(slotText).join("\n")}${x.list.length > 5 ? `\nและอีก ${x.list.length - 5} slot` : ""}`).join("\n\n"),
+      }];
+    });
+    return notifyMany(items);
   } catch (err) {
     console.error("แจ้งเตือน slot ว่างไม่สำเร็จ:", err);
     return 0;

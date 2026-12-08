@@ -6,6 +6,7 @@ import { assignWarnings } from "@/lib/staff-check";
 import { addDays } from "@/lib/window";
 import { notifyNewSlots, notifySlotChanges } from "@/lib/notifications";
 import { deleteSheetRows } from "@/lib/sheet-sync";
+import { groupOfPlatform, groupOfTab, outsideGroup, type SlotGroup } from "@/lib/slot-scope";
 import { processSyncJobs } from "@/lib/sync";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { Me } from "@/lib/types";
@@ -41,6 +42,14 @@ async function queueCalendar(jobs: { slot_table: Table; slot_id: number }[]) {
   await createAdminClient().from("calendar_jobs").insert(jobs);
 }
 
+/** slot นี้อยู่นอกแพลตฟอร์มที่ Owner ดูแลไหม (ข้อความปฏิเสธ / "" = จัดการได้) — Admin มีแต่คิว TikTok */
+async function outsideSlot(platform: SlotGroup | null, table: Table, id: number, what = "แก้") {
+  if (!platform) return "";
+  if (table === "admin_slots") return outsideGroup(platform, "tiktok", what);
+  const { data } = await createAdminClient().from("mc_slots").select("sheet_tab").eq("id", id).maybeSingle();
+  return data ? outsideGroup(platform, groupOfTab(data.sheet_tab), what) : "";
+}
+
 // หลังตอบผู้ใช้: ลงปฏิทิน + เขียนชีต (DB trigger จดงานเขียนชีตไว้ให้แล้ว)
 const syncLater = () => after(() => processSyncJobs().then(() => undefined));
 
@@ -56,11 +65,15 @@ export async function GET(request: Request) {
   const db = createAdminClient();
   const cols = "id, platform, start_time, end_time, starts_at, ends_at, confirmed, status, is_cancelled, calendar_event_id";
   const since = new Date(Date.now() - 90 * 86400_000).toISOString().slice(0, 10);
+  // Owner ที่ดูแลแพลตฟอร์มเดียว (staff.owner_platform): เห็นเฉพาะคิวกลุ่มนั้น (Shopee = แท็บ MC Shopee · TikTok = Deal Mc + Admin)
+  const only = r.scope.platform;
+  const tabs = only === "shopee" ? ["shopee"] : only === "tiktok" ? ["mc"] : ["mc", "shopee"];
   const [mc, admin, staff, recent] = await Promise.all([
-    db.from("mc_slots").select(`${cols}, mc_id, person:staff!mc_id(name)`).eq("live_date", date).order("starts_at"),
-    db.from("admin_slots").select(`${cols}, admin_id, remark, needs_extra_admin, person:staff!admin_id(name)`).eq("live_date", date).order("starts_at"),
+    db.from("mc_slots").select(`${cols}, mc_id, person:staff!mc_id(name)`).eq("live_date", date).in("sheet_tab", tabs).order("starts_at"),
+    only === "shopee" ? { data: [], error: null }
+      : db.from("admin_slots").select(`${cols}, admin_id, remark, needs_extra_admin, person:staff!admin_id(name)`).eq("live_date", date).order("starts_at"),
     db.from("staff").select("id, role, name, email, is_extra_admin").in("role", ["mc", "admin"]).order("name"),
-    db.from("mc_slots").select("platform").gte("live_date", since).limit(5000),
+    db.from("mc_slots").select("platform").gte("live_date", since).in("sheet_tab", tabs).limit(5000),
   ]);
   for (const x of [mc, admin, staff, recent]) if (x.error) return fail(x.error.message, 500);
 
@@ -132,6 +145,8 @@ export async function POST(request: Request) {
   const extraAdmin = !!body?.extraAdmin;
 
   if (!platform) return fail("กรุณาใส่แพลตฟอร์ม");
+  const outside = outsideGroup(r.scope.platform, groupOfPlatform(platform), "สร้าง");
+  if (outside) return fail(outside, 403);
   if (!dates.length || !dates.every((d) => DATE_RE.test(d))) return fail("กรุณาเลือกวันที่");
   if (!times.length || !times.every((t) => TIME_RE.test(t?.start) && TIME_RE.test(t?.end) && t.start !== t.end)) {
     return fail("ช่วงเวลาไม่ถูกต้อง (รูปแบบ HH:MM และเวลาเริ่มต้องไม่เท่ากับเวลาจบ)");
@@ -207,7 +222,8 @@ async function assignCheck(table: Table, id: number, pid: number) {
   const clash = assignWarnings(span(s), active.map(span), null);
   const daily = quota ? assignWarnings(span(s), active.filter((r) => (r.sheet_tab ?? "mc") === tab).map(span), quota).filter((w) => !w.startsWith("เวลาทับ")) : [];
   // พนักงานประจำ: เกณฑ์ทำงาน (ชั่วโมง / slot ต่อวัน ต่อเดือน · วันทำงานต่อสัปดาห์ · วันหยุดติดกัน) — ตรวจไม่ได้ = ไม่เตือน (ไม่บล็อกการใส่คน)
-  const work = person?.is_salaried
+  // คิว Shopee ไม่นับเกณฑ์ (Mc ประจำมีแค่ทีม TikTok — ผู้ใช้ยืนยัน 2026-12-08)
+  const work = person?.is_salaried && tab !== "shopee"
     ? await workAssignWarnings(role, pid, { date: s.live_date, hours: (Date.parse(s.ends_at) - Date.parse(s.starts_at)) / 3600_000 }).catch((err) => {
       console.warn("ตรวจเกณฑ์ทำงานไม่สำเร็จ:", err);
       return [];
@@ -226,6 +242,8 @@ export async function PATCH(request: Request) {
   const id = Number(body?.id);
   if ((table !== "mc_slots" && table !== "admin_slots") || !Number.isInteger(id)) return fail("ข้อมูล slot ไม่ถูกต้อง");
   if (!canTable(r.scope, table)) return noScope(table);
+  const outside = await outsideSlot(r.scope.platform, table, id);
+  if (outside) return fail(outside, 403);
 
   const personCol = table === "mc_slots" ? "mc_id" : "admin_id";
   const role = table === "mc_slots" ? "mc" : "admin";
@@ -297,6 +315,10 @@ export async function DELETE(request: Request) {
   if (!targets.length) return fail("ไม่ได้เลือก slot");
   const denied = targets.find((t) => !canTable(r.scope, t.table));
   if (denied) return noScope(denied.table);
+  for (const t of targets) {
+    const outside = await outsideSlot(r.scope.platform, t.table, t.id, "ลบ");
+    if (outside) return fail(outside, 403);
+  }
 
   const db = createAdminClient();
   // ลบได้เฉพาะ slot ที่ไม่มีคนและไม่มี event ในปฏิทินค้าง (ไม่งั้น event จะค้างในปฏิทิน)
