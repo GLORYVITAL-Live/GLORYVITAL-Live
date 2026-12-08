@@ -227,34 +227,28 @@ export function HomeView({ go }: { go: Go }) {
 
       {scope.mc ? (
         <Section id="home-nomc" title="ต้องหา Mc · 7 วันข้างหน้า" icon={<UserXIcon />} count={data.noMc.length} action={<GoButton onClick={() => go("owner", "slots")}>จัดการ slot</GoButton>}>
-          <ByDate items={data.noMc} empty="ทุก slot ใน 7 วันข้างหน้ามี Mc แล้ว" render={(s) => (
-            <>{s.platform} {s.start}–{s.end}{s.admin ? <span className="text-muted-foreground"> · Admin {s.admin}</span> : null}</>
-          )} />
+          <ByDate items={data.noMc} empty="ทุก slot ใน 7 วันข้างหน้ามี Mc แล้ว" render={(s) => <SlotLine s={s} who={s.admin ? `Admin ${s.admin}` : null} />} />
         </Section>
       ) : null}
 
       {scope.admin ? (
         <Section id="home-noadmin" title="ต้องหา Admin · 7 วันข้างหน้า" icon={<UserXIcon />} count={data.noAdmin.length} action={<GoButton onClick={() => go("owner", "slots")}>จัดการ slot</GoButton>}>
-          <ByDate items={data.noAdmin} empty="ทุก slot ใน 7 วันข้างหน้ามี Admin แล้ว" render={(s) => (
-            <>{s.platform} {s.start}–{s.end}{s.mc ? <span className="text-muted-foreground"> · {s.mc}</span> : null}</>
-          )} />
+          <ByDate items={data.noAdmin} empty="ทุก slot ใน 7 วันข้างหน้ามี Admin แล้ว" render={(s) => <SlotLine s={s} who={s.mc} />} />
         </Section>
       ) : null}
 
       {scope.mc || scope.proofs ? (
         <Section id="home-pending" title="งานค้าง · 7 วันล่าสุด" icon={<AlertTriangleIcon />} count={data.missingProof.length + data.missingGmv.length} action={<GoButton onClick={() => go("proof")}>หน้าหลักฐานไลฟ์</GoButton>}>
-          <h3 className="mt-1 text-sm font-semibold">หลักฐานไลฟ์ยังไม่แนบ <span className="font-normal text-muted-foreground">({data.missingProof.length})</span></h3>
-          <ByDate items={data.missingProof} empty="แนบหลักฐานครบแล้ว" render={(s) => (
-            <>{s.platform} {s.start}–{s.end} · {s.mc}<span className="text-muted-foreground"> · Admin {s.admin ?? "–"}</span></>
-          )} />
-          {scope.mc ? (
-            <>
-              <h3 className="mt-3 text-sm font-semibold">GMV ยังไม่กรอก <span className="font-normal text-muted-foreground">({data.missingGmv.length})</span></h3>
-              <ByDate items={data.missingGmv} empty="กรอก GMV ครบแล้ว (อันดับ Mc จะแม่นขึ้น)" render={(s) => (
-                <>{s.platform} {s.start}–{s.end} · {s.mc}</>
-              )} />
-            </>
-          ) : null}
+          <Groups>
+            <Group title="หลักฐานไลฟ์ยังไม่แนบ" count={data.missingProof.length}>
+              <ByDate items={data.missingProof} empty="แนบหลักฐานครบแล้ว" render={(s) => <SlotLine s={s} who={<>{s.mc} · Admin {s.admin ?? "–"}</>} />} />
+            </Group>
+            {scope.mc ? (
+              <Group title="GMV ยังไม่กรอก" count={data.missingGmv.length}>
+                <ByDate items={data.missingGmv} empty="กรอก GMV ครบแล้ว (อันดับ Mc จะแม่นขึ้น)" render={(s) => <SlotLine s={s} who={s.mc} />} />
+              </Group>
+            ) : null}
+          </Groups>
         </Section>
       ) : null}
 
@@ -264,28 +258,28 @@ export function HomeView({ go }: { go: Go }) {
           action={<GoButton onClick={() => go("owner", "summary")}>แผงใบ 50 ทวิ</GoButton>}
         >
           {tawiCount ? (
-            <div className="space-y-3 text-sm">
+            <Groups>
               {tawi.missingMonth ? (
-                <IssueGroup
+                <Group
                   title={`ยังไม่มีใบ 50 ทวิ ${tawiMonthLabel(tawi.missingMonth)}`}
-                  note="ในโฟลเดอร์หลักของใบ 50 ทวิยังไม่มีไฟล์ของเดือนนี้ — ให้ทีมบัญชีสร้างโฟลเดอร์รายเดือน (เช่น 09Sep) ในโฟลเดอร์หลัก แล้วกดตรวจไฟล์ใน Drive"
-                  items={[<>Mc / Admin ยังไม่เห็นใบของเดือนนี้</>]}
+                  note="Mc / Admin ยังไม่เห็นใบของเดือนนี้ → ให้ทีมบัญชีสร้างโฟลเดอร์รายเดือน (เช่น 09Sep) ในโฟลเดอร์หลัก แล้วกดตรวจไฟล์ใน Drive"
                 />
               ) : null}
               {tawi.unmatched.length ? (
                 <IssueGroup
                   chips title="ชื่อในใบที่ยังไม่มีเจ้าของ"
-                  note="เจ้าตัวไม่เห็นใบของตัวเอง — จับคู่ในแผงใบ 50 ทวิ (ชื่อในไฟล์สะกดผิด = แก้ชื่อไฟล์ใน Drive ก่อน) · คนนอกทีม กด &quot;ไม่ใช่คนในทีม&quot;"
-                  items={tawi.unmatched.map((u) => <>{u.name} · {monthsText(u.months)}</>)}
+                  note={<>เจ้าตัวยังไม่เห็นใบของตัวเอง → จับคู่ชื่อในแผงใบ 50 ทวิ · ชื่อในไฟล์สะกดผิด = แก้ชื่อไฟล์ใน Drive ก่อน · คนนอกทีม กด &quot;ไม่ใช่คนในทีม&quot;</>}
+                  items={tawi.unmatched.map((u) => <>{u.name} <Dim>· {monthsText(u.months)}</Dim></>)}
                 />
               ) : null}
               {tawi.noEmail.length ? (
                 <IssueGroup
-                  chips title="มีใบ 50 ทวิแต่ยังไม่มีอีเมล" note="เข้าเว็บมาดาวน์โหลดไม่ได้ — ใส่อีเมลที่หน้าพนักงาน"
-                  items={tawi.noEmail.map((p) => <>{p.label} · {p.months.length} ใบ (ล่าสุด {tawiMonthLabel(p.months[p.months.length - 1])})</>)}
+                  chips title="มีใบแล้วแต่ยังไม่มีอีเมล" note="เข้าเว็บมาดาวน์โหลดไม่ได้ → ใส่อีเมลที่หน้าพนักงาน"
+                  action={<GoButton onClick={() => go("owner", "staff")}>หน้าพนักงาน</GoButton>}
+                  items={tawi.noEmail.map((p) => <>{p.label} <Dim>· {p.months.length} ใบ · ล่าสุด {tawiMonthLabel(p.months[p.months.length - 1])}</Dim></>)}
                 />
               ) : null}
-            </div>
+            </Groups>
           ) : <Empty>ใบ 50 ทวิจับคู่ครบ และทุกคนมีอีเมลแล้ว</Empty>}
         </Section>
       ) : null}
@@ -297,17 +291,18 @@ export function HomeView({ go }: { go: Go }) {
         >
           {receipts.people.length ? (
             <>
-              <p className="text-xs text-muted-foreground">
-                มีใบ 50 ทวิแล้ว (ตั้งแต่ {tawiMonthLabel(receipts.requiredFrom)}) แต่ยังไม่มีเอกสารรับเงินที่ผ่าน — ดาวน์โหลดใบ 50 ทวิเดือนนั้นไม่ได้จนกว่าจะส่ง
-                (ระบบเตือนเจ้าตัวทุก 3 วัน)
+              <p className="mb-2 text-xs leading-relaxed text-muted-foreground">
+                มีใบ 50 ทวิแล้ว (ตั้งแต่ {tawiMonthLabel(receipts.requiredFrom)}) แต่ยังไม่ส่งเอกสารรับเงิน หรือส่งแล้วไม่ผ่าน → ดาวน์โหลดใบ 50 ทวิเดือนนั้นไม่ได้จนกว่าจะส่ง ·
+                ระบบเตือนเจ้าตัวทุก 3 วัน
+                {receipts.people.some((p) => !p.hasEmail) ? " · คนที่ไม่มีอีเมลเข้าเว็บมาส่งเองไม่ได้ (ใส่อีเมลที่หน้าพนักงาน หรือให้ทีมบัญชีอัปไฟล์ลง Drive)" : ""}
               </p>
-              <IssueGroup
-                chips title="รายชื่อ" note="ไม่มีอีเมล = เข้าเว็บมาส่งเองไม่ได้ ใส่อีเมลที่หน้าพนักงาน หรือให้ทีมบัญชีอัปไฟล์ลง Drive"
+              <ItemList
+                chips
                 items={receipts.people.map((p) => (
                   <>
-                    {p.label}{p.shopee ? " (Shopee)" : ""} · {monthsText(p.months)}
-                    {p.rejected.length ? <b> · ไม่ผ่าน ส่งใหม่</b> : null}
-                    {!p.hasEmail ? " · ไม่มีอีเมล" : null}
+                    {p.label}{p.shopee ? " (Shopee)" : ""} <Dim>· {monthsText(p.months)}</Dim>
+                    {p.rejected.length ? <span className="font-semibold text-destructive"> · ไม่ผ่าน ส่งใหม่</span> : null}
+                    {!p.hasEmail ? <span className="font-semibold text-warning-foreground"> · ไม่มีอีเมล</span> : null}
                   </>
                 ))}
               />
@@ -319,152 +314,142 @@ export function HomeView({ go }: { go: Go }) {
       {scope.mc ? (
         <Section id="home-campaign" title="แคมเปญ · 30 วันข้างหน้า" icon={<CalendarClockIcon />} action={<GoButton onClick={() => go("owner", "performance")}>ผลงาน Mc</GoButton>}>
           {data.campaigns.length ? (
-            <div className="grid gap-2 sm:grid-cols-2">
+            // แถวละแคมเปญ (เดิมการ์ดย่อยในการ์ด): ชื่อ + ช่วงวัน | สถานะ Mc | เริ่มเมื่อไร
+            <ul className="divide-y text-sm">
               {data.campaigns.map((c) => (
-                <div key={c.key} className={cn("rounded-lg border px-3 py-2", c.status === "live" ? "border-primary bg-primary/5" : "bg-card")}>
-                  <div className="flex items-baseline justify-between gap-2">
+                <li key={c.key} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2 first:pt-0">
+                  <span className="min-w-0 flex-1">
                     <b className="font-semibold">{c.label}</b>
-                    <span className={cn("text-xs font-semibold", c.status === "live" ? "text-primary" : "text-muted-foreground")}>
-                      {c.status === "live" ? "กำลังดำเนินอยู่" : c.daysUntil === 0 ? "เริ่มวันนี้" : `อีก ${c.daysUntil} วัน`}
-                    </span>
-                  </div>
-                  <div className="text-xs text-muted-foreground">{windowText(c.start, c.end)} · {c.slots} slot</div>
-                  {c.noMc ? <div className="mt-0.5 text-xs font-semibold text-warning-foreground">ยังไม่มี Mc {c.noMc} slot</div>
-                    : <div className="mt-0.5 text-xs text-success">มี Mc ครบทุก slot</div>}
-                </div>
+                    <span className="block text-xs text-muted-foreground">{windowText(c.start, c.end)} · {c.slots} slot</span>
+                  </span>
+                  {c.noMc ? <span className="text-xs font-semibold text-warning-foreground">ยังไม่มี Mc {c.noMc} slot</span>
+                    : <span className="flex items-center gap-1 text-xs text-success"><CheckIcon className="size-3.5" />Mc ครบ</span>}
+                  <span className={cn(
+                    "w-24 shrink-0 rounded-full px-2 py-0.5 text-center text-xs font-semibold",
+                    c.status === "live" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
+                  )}>
+                    {c.status === "live" ? "กำลังดำเนินอยู่" : c.daysUntil === 0 ? "เริ่มวันนี้" : `อีก ${c.daysUntil} วัน`}
+                  </span>
+                </li>
               ))}
-            </div>
+            </ul>
           ) : <Empty>ไม่มีแคมเปญใน 30 วันข้างหน้า (ตั้งชื่อ Campaign ใน slot ที่หน้า Plan Slot Live)</Empty>}
         </Section>
       ) : null}
 
-      <Section id="home-issues" title="ข้อมูลที่ควรแก้" icon={<AlertTriangleIcon />} count={issueCount} action={<GoButton onClick={() => go("owner", "staff")}>หน้าพนักงาน</GoButton>}>
+      {/* ข้อมูลที่ควรแก้: ทุกกลุ่มหน้าตาเดียวกัน (หัวข้อ + จำนวน + ปุ่มไปหน้าที่แก้ / วิธีแก้สั้น ๆ / รายการ) */}
+      <Section id="home-issues" title="ข้อมูลที่ควรแก้" icon={<AlertTriangleIcon />} count={issueCount}>
         {issueCount ? (
-          <div className="space-y-3 text-sm">
+          <Groups>
             {h?.sheetStuck?.length ? (
               <IssueGroup
                 title="slot ที่ยังไม่ลงชีต"
                 note={h.sheetStuck.some((x) => x.filtered)
-                  ? "เว็บกับชีตไม่ตรงกัน — แท็บในชีตเปิดตัวกรอง (filter) อยู่ ระบบแทรกแถวไม่ได้ ปิดตัวกรองแล้วระบบจะเขียนให้เองภายใน 15 นาที"
-                  : "เว็บกับชีตไม่ตรงกัน — ระบบเขียนลงชีตไม่สำเร็จ (ลองใหม่อัตโนมัติ) ถ้ายังค้างอยู่ แจ้งผู้ดูแลระบบ"}
+                  ? "แท็บในชีตเปิดตัวกรอง (filter) อยู่ ระบบแทรกแถวไม่ได้ → ปิดตัวกรองแล้วระบบจะเขียนให้เองภายใน 15 นาที"
+                  : "ระบบเขียนลงชีตไม่สำเร็จ (ลองใหม่อัตโนมัติ) → ถ้ายังค้างอยู่ แจ้งผู้ดูแลระบบ"}
                 items={h.sheetStuck.map((x) => (
-                  <><b>{dayText(x.date)} {x.platform} {x.time}</b> · {x.role === "mc" ? "แท็บ Deal Mc" : "แท็บ Admin เสริม"}{x.filtered ? " · เปิดตัวกรองอยู่" : x.error ? ` · ${x.error}` : ""}</>
+                  <><When date={x.date} time={x.time} /> {x.platform} <Dim>· {x.role === "mc" ? "แท็บ Deal Mc" : "แท็บ Admin เสริม"}{x.filtered ? " · เปิดตัวกรองอยู่" : x.error ? ` · ${x.error}` : ""}</Dim></>
                 ))}
               />
             ) : null}
             {h?.overlap.length ? (
               <IssueGroup
-                title="คนละคนอยู่ slot เดียวกัน" note="ชั่วโมงและค่าจ้างนับทั้งคู่ — เช็กว่าใครไลฟ์จริง แล้วลบอีกแถวในชีต"
-                items={h.overlap.map((x) => <><b>{dayText(x.date)} {x.platform} {x.time}</b>: {x.names.join(" + ")}</>)}
+                title="คนละคนอยู่ slot เดียวกัน" note="ชั่วโมงและค่าจ้างนับทั้งคู่ → เช็กว่าใครไลฟ์จริง แล้วลบอีกแถวในชีต"
+                items={h.overlap.map((x) => <><When date={x.date} time={x.time} /> {x.platform} <Dim>· {x.names.join(" + ")}</Dim></>)}
                 action={<GoButton onClick={() => go("owner", "slots")}>ตาราง slot</GoButton>}
               />
             ) : null}
             {h?.selfOverlap?.length ? (
               <IssueGroup
-                title="คนเดียวกันอยู่หลาย slot เวลาทับกัน" note="ไลฟ์พร้อมกันไม่ได้ แต่ชั่วโมงและค่าจ้างนับทุก slot — เปลี่ยนคนใน slot ที่ไม่ได้ไลฟ์จริง"
-                items={h.selfOverlap.map((x) => <><b>{dayText(x.date)} {x.name}</b>: {x.slots.join(" + ")}</>)}
+                title="คนเดียวกันอยู่หลาย slot เวลาทับกัน" note="ไลฟ์พร้อมกันไม่ได้ แต่ชั่วโมงและค่าจ้างนับทุก slot → เปลี่ยนคนใน slot ที่ไม่ได้ไลฟ์จริง"
+                items={h.selfOverlap.map((x) => <><When date={x.date} /> {x.name} <Dim>· {x.slots.join(" + ")}</Dim></>)}
                 action={<GoButton onClick={() => go("owner", "slots")}>ตาราง slot</GoButton>}
               />
             ) : null}
             {h?.badCheckIn?.length ? (
               <IssueGroup
-                title="หมายเหตุเวลาเข้างานใช้ไม่ได้" note="ระบบยังจ่ายเต็ม slot — แก้หมายเหตุในชีตเป็นรูปแบบ &quot;เข้า 10:00&quot; และเวลาต้องอยู่ในช่วง slot"
-                items={h.badCheckIn.map((x) => <><b>{dayText(x.date)} {x.platform} {x.time}</b> · {x.name} · &quot;{x.text}&quot; {x.reason}</>)}
+                title="หมายเหตุเวลาเข้างานใช้ไม่ได้" note={<>ระบบยังจ่ายเต็ม slot → แก้หมายเหตุในชีตเป็นแบบ &quot;เข้า 10:00&quot; และเวลาต้องอยู่ในช่วง slot</>}
+                items={h.badCheckIn.map((x) => <><When date={x.date} time={x.time} /> {x.platform} · {x.name} <Dim>· &quot;{x.text}&quot; {x.reason}</Dim></>)}
                 action={<GoButton onClick={() => go("owner", "summary")}>สรุปรายเดือน</GoButton>}
               />
             ) : null}
             {h?.notFirm.length ? (
               <IssueGroup
-                title="ไลฟ์ไปแล้ว แต่สถานะยัง &quot;ไม่เฟิร์ม&quot;" note="ระบบนับชั่วโมงและค่าจ้างให้แล้ว — ไลฟ์จริงเปลี่ยนเป็น &quot;เรียบร้อย&quot; ไม่ได้ไลฟ์เปลี่ยนเป็น &quot;แคน&quot;"
-                items={h.notFirm.map((x) => <><b>{dayText(x.date)} {x.platform} {x.time}</b> · {x.name}</>)}
+                title="ไลฟ์ไปแล้ว แต่สถานะยัง &quot;ไม่เฟิร์ม&quot;" note={<>ระบบนับชั่วโมงและค่าจ้างให้แล้ว → ไลฟ์จริงเปลี่ยนเป็น &quot;เรียบร้อย&quot; · ไม่ได้ไลฟ์เปลี่ยนเป็น &quot;แคน&quot;</>}
+                items={h.notFirm.map((x) => <><When date={x.date} time={x.time} /> {x.platform} <Dim>· {x.name}</Dim></>)}
                 action={<GoButton onClick={() => go("owner", "slots")}>ตาราง slot</GoButton>}
               />
             ) : null}
             {h?.noRate.length ? (
               <IssueGroup
-                chips title="มีคิวเดือนนี้แต่ไม่ได้ตั้งค่าจ้าง" note="ยอดเงินในสรุปรายเดือนเป็น 0 — ตั้งค่าจ้าง หรือติ๊ก &quot;พนักงานประจำ&quot; ถ้าได้เงินเดือน"
-                items={h.noRate.map((x) => <>{x.name} · {x.slots} คิว</>)}
+                chips title="มีคิวเดือนนี้แต่ไม่ได้ตั้งค่าจ้าง" note={<>ยอดเงินในสรุปรายเดือนเป็น 0 → ตั้งค่าจ้าง หรือติ๊ก &quot;พนักงานประจำ&quot; ถ้าได้เงินเดือน</>}
+                items={h.noRate.map((x) => <>{x.name} <Dim>· {x.slots} คิว</Dim></>)}
                 action={<GoButton onClick={() => go("owner", "staff")}>หน้าพนักงาน</GoButton>}
               />
             ) : null}
             {h?.dupRows.length ? (
               <IssueGroup
-                title="slot ข้างหน้ามีแถวซ้ำในชีต" note="ช่องและเวลาเดียวกันมีหลายแถว — หน้าแรกจะนับแถวว่างเป็น &quot;ยังไม่มีคน&quot; หรือนับชั่วโมงซ้ำ"
-                items={h.dupRows.map((x) => <><b>{dayText(x.date)} {x.platform} {x.time}</b> · {x.role === "mc" ? "แท็บ Deal Mc" : "แท็บ Admin เสริม"} {x.rows} แถว ({x.note})</>)}
+                title="slot ข้างหน้ามีแถวซ้ำในชีต" note={<>ช่องและเวลาเดียวกันมีหลายแถว → หน้าแรกจะนับแถวว่างเป็น &quot;ยังไม่มีคน&quot; หรือนับชั่วโมงซ้ำ</>}
+                items={h.dupRows.map((x) => <><When date={x.date} time={x.time} /> {x.platform} <Dim>· {x.role === "mc" ? "แท็บ Deal Mc" : "แท็บ Admin เสริม"} {x.rows} แถว ({x.note})</Dim></>)}
                 action={<GoButton onClick={() => go("owner", "slots")}>ตาราง slot</GoButton>}
               />
             ) : null}
             {h?.noPair.length ? (
               <IssueGroup
-                title="slot ข้างหน้ามีแถวแค่ฝั่งเดียว" note="แท็บ Deal Mc กับ Admin เสริมไม่ตรงกัน — เพิ่มแถวที่ขาด หรือลบแถวที่ไม่ใช้"
-                items={h.noPair.map((x) => <><b>{dayText(x.date)} {x.platform} {x.time}</b> · ไม่มีแถว{x.missing === "mc" ? "ในแท็บ Deal Mc" : "ในแท็บ Admin เสริม"}</>)}
+                title="slot ข้างหน้ามีแถวแค่ฝั่งเดียว" note="แท็บ Deal Mc กับ Admin เสริมไม่ตรงกัน → เพิ่มแถวที่ขาด หรือลบแถวที่ไม่ใช้"
+                items={h.noPair.map((x) => <><When date={x.date} time={x.time} /> {x.platform} <Dim>· ไม่มีแถว{x.missing === "mc" ? "ในแท็บ Deal Mc" : "ในแท็บ Admin เสริม"}</Dim></>)}
                 action={<GoButton onClick={() => go("owner", "slots")}>ตาราง slot</GoButton>}
               />
             ) : null}
             {h?.calendar.length ? (
               <IssueGroup
-                chips title="คิวข้างหน้ายังไม่ขึ้นปฏิทิน" note="ส่วนใหญ่ยังไม่ได้แชร์ปฏิทินให้บัญชีระบบ — ส่งวิธีแชร์ได้จากหน้าพนักงาน"
-                items={h.calendar.map((x) => <>{x.name} · {x.count} คิว</>)}
+                chips title="คิวข้างหน้ายังไม่ขึ้นปฏิทิน" note="ส่วนใหญ่ยังไม่ได้แชร์ปฏิทินให้บัญชีระบบ → ส่งวิธีแชร์ได้จากหน้าพนักงาน"
+                items={h.calendar.map((x) => <>{x.name} <Dim>· {x.count} คิว</Dim></>)}
                 action={<GoButton onClick={() => go("owner", "staff")}>หน้าพนักงาน</GoButton>}
               />
             ) : null}
             {h?.noPhone.length ? (
               <IssueGroup
-                chips title="มีคิวข้างหน้าแต่ไม่มีเบอร์โทร" note="คู่ไลฟ์ติดต่อไม่ได้ (เบอร์ขึ้นในปฏิทินของคู่ไลฟ์)"
-                items={h.noPhone.map((x) => <>{x.name} · {x.upcoming} คิว</>)}
+                chips title="มีคิวข้างหน้าแต่ไม่มีเบอร์โทร" note="คู่ไลฟ์ติดต่อไม่ได้ (เบอร์ขึ้นในปฏิทินของคู่ไลฟ์) → ใส่เบอร์ที่หน้าพนักงาน"
+                items={h.noPhone.map((x) => <>{x.name} <Dim>· {x.upcoming} คิว</Dim></>)}
                 action={<GoButton onClick={() => go("owner", "staff")}>หน้าพนักงาน</GoButton>}
               />
             ) : null}
             {gmvOver.length ? (
-              <div>
-                <h3 className="font-semibold">GMV ที่กรอกรวมเกินยอดไลฟ์จริง <span className="font-normal text-muted-foreground">— น่าจะมี slot ที่กรอกยอดสะสมจากแดชบอร์ดโดยไม่ได้หัก slot ก่อนหน้า (ยอด / อันดับ Mc จะสูงเกินจริง)</span></h3>
-                <ul className="mt-1 space-y-1 text-xs">
-                  {gmvOver.map((g) => (
-                    <li key={`${g.date}|${g.platform}|${g.from}`} className="rounded-lg border bg-card px-2.5 py-1.5 before:mr-1.5 before:inline-block before:size-1.5 before:rounded-full before:bg-warning-foreground before:align-middle before:content-['']">
-                      <b>{dayText(g.date)} {g.platform} {g.from}–{g.to}</b>: กรอกรวม {baht(g.entered)} แต่ไลฟ์จริง (ไฟล์ Export) {baht(g.actual)}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <IssueGroup
+                title="GMV ที่กรอกรวมเกินยอดไลฟ์จริง"
+                note="น่าจะกรอกยอดสะสมจากแดชบอร์ดโดยไม่ได้หัก slot ก่อนหน้า (ยอด / อันดับ Mc จะสูงเกินจริง) → แก้ GMV ที่หน้าหลักฐานไลฟ์"
+                items={gmvOver.map((g) => <><When date={g.date} time={`${g.from}–${g.to}`} /> {g.platform} <Dim>· กรอกรวม {baht(g.entered)} แต่ไฟล์ Export {baht(g.actual)}</Dim></>)}
+                action={<GoButton onClick={() => go("proof")}>หลักฐานไลฟ์</GoButton>}
+              />
             ) : null}
             {gmvOdd.length ? (
-              <div>
-                <h3 className="font-semibold">GMV ราย slot ผิดปกติ <span className="font-normal text-muted-foreground">— ต่างจากยอดประมาณจากไฟล์ Export มาก (พิมพ์เลขเกิน / ใส่ตัวเลขอื่นที่ไม่ใช่ GMV / ยอดสะสม)</span></h3>
-                <ul className="mt-1 space-y-1 text-xs">
-                  {gmvOdd.map((g) => (
-                    <li key={`${g.date}|${g.platform}|${g.time}`} className="rounded-lg border bg-card px-2.5 py-1.5 before:mr-1.5 before:inline-block before:size-1.5 before:rounded-full before:bg-warning-foreground before:align-middle before:content-['']">
-                      <b>{dayText(g.date)} {g.platform} {g.time} {g.mc}</b>: กรอก {baht(g.gmv)} · ประมาณจาก Export {baht(g.est)} ({g.high ? "สูงกว่า" : "ต่ำกว่า"} {g.high ? (g.gmv / g.est).toFixed(1) : (g.est / Math.max(1, g.gmv)).toFixed(1)} เท่า)
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <IssueGroup
+                title="GMV ราย slot ผิดปกติ"
+                note="ต่างจากยอดประมาณจากไฟล์ Export มาก (พิมพ์เลขเกิน / ไม่ใช่ GMV / ยอดสะสม) → แก้ GMV ที่หน้าหลักฐานไลฟ์"
+                items={gmvOdd.map((g) => (
+                  <><When date={g.date} time={g.time} /> {g.platform} · {g.mc} <Dim>· กรอก {baht(g.gmv)} · ประมาณ {baht(g.est)} ({g.high ? "สูงกว่า" : "ต่ำกว่า"} {g.high ? (g.gmv / g.est).toFixed(1) : (g.est / Math.max(1, g.gmv)).toFixed(1)} เท่า)</Dim></>
+                ))}
+                action={<GoButton onClick={() => go("proof")}>หลักฐานไลฟ์</GoButton>}
+              />
             ) : null}
-            {gmvOver.length || gmvOdd.length ? <GoButton onClick={() => go("proof")}>แก้ที่หน้าหลักฐานไลฟ์ (กรอก GMV)</GoButton> : null}
             {data.issues.noEmail.length ? (
-              <div>
-                <h3 className="font-semibold">มีคิวข้างหน้าแต่ยังไม่มีอีเมล <span className="font-normal text-muted-foreground">— login ไม่ได้ และคิวไม่ลงปฏิทิน</span></h3>
-                <ul className="mt-1 flex flex-wrap gap-1.5">
-                  {data.issues.noEmail.map((p) => (
-                    <li key={`${p.role}|${p.name}`} className="rounded-full border bg-card px-2.5 py-0.5 text-xs before:mr-1.5 before:inline-block before:size-1.5 before:rounded-full before:bg-warning-foreground before:align-middle before:content-['']">
-                      {p.role === "admin" ? `Admin ${p.name}` : p.name} · {p.upcoming} คิว
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <IssueGroup
+                chips title="มีคิวข้างหน้าแต่ยังไม่มีอีเมล"
+                note={<>login ไม่ได้ และคิวไม่ลงปฏิทิน → ใส่อีเมลที่หน้าพนักงาน{data.issues.noEmailTotal > data.issues.noEmail.length ? ` (ทั้งหมด ${data.issues.noEmailTotal} คนที่ไม่มีอีเมล — ที่ไม่มีคิวข้างหน้าไม่ได้แสดง)` : ""}</>}
+                items={data.issues.noEmail.map((p) => <>{p.role === "admin" ? `Admin ${p.name}` : p.name} <Dim>· {p.upcoming} คิว</Dim></>)}
+                action={<GoButton onClick={() => go("owner", "staff")}>หน้าพนักงาน</GoButton>}
+              />
             ) : null}
             {data.issues.samePhone.length ? (
-              <div>
-                <h3 className="font-semibold">เบอร์เดียวกันหลายรายชื่อ <span className="font-normal text-muted-foreground">— อาจลงชื่อซ้ำ ยอดและชั่วโมงจะแยกกัน</span></h3>
-                <ul className="mt-1 space-y-0.5 text-xs">
-                  {data.issues.samePhone.map((g) => <li key={`${g.role}|${g.phone}`}>{g.names.join(" · ")} <span className="text-muted-foreground">({g.phone})</span></li>)}
-                </ul>
-              </div>
+              <IssueGroup
+                title="เบอร์เดียวกันหลายรายชื่อ" note="อาจลงชื่อซ้ำ ยอดและชั่วโมงจะแยกกัน → รวมเป็นรายชื่อเดียวที่หน้าพนักงาน"
+                items={data.issues.samePhone.map((g) => <>{g.names.join(" · ")} <Dim>({g.phone})</Dim></>)}
+                action={<GoButton onClick={() => go("owner", "staff")}>หน้าพนักงาน</GoButton>}
+              />
             ) : null}
-          </div>
+          </Groups>
         ) : <Empty>ไม่มีข้อมูลที่ต้องแก้</Empty>}
-        {data.issues.noEmailTotal > data.issues.noEmail.length ? (
-          <p className="mt-2 text-xs text-muted-foreground">ทั้งหมดมี {data.issues.noEmailTotal} รายชื่อที่ไม่มีอีเมล (ที่ไม่มีคิวข้างหน้าไม่ได้แสดง)</p>
-        ) : null}
       </Section>
 
       {data.canBackup ? <BackupSection /> : null}
@@ -768,27 +753,83 @@ function Section({ id, title, icon, count, action, children }: { id: string; tit
   );
 }
 
-/** กลุ่มเรื่องที่ควรแก้ 1 แบบ: หัวข้อ + คำอธิบาย + รายการ (แสดงไม่เกิน LIST_LIMIT กดดูเพิ่ม) · chips = แสดงเป็นป้ายเรียงกัน */
+/**
+ * กลุ่มย่อยในการ์ด (ผู้ใช้ขอ 2026-12-08 ให้อ่านง่าย คลีนขึ้น): บรรทัดแรก = หัวข้อ + จำนวน + ปุ่มไปหน้าที่แก้
+ *   บรรทัดที่สอง = วิธีแก้สั้น ๆ (สีจาง) แล้วตามด้วยรายการ · หลายกลุ่มในการ์ดเดียวคั่นด้วยเส้น (<Groups>)
+ */
+function Group({ title, count, note, action, children }: { title: string; count?: number; note?: ReactNode; action?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="py-3 first:pt-1 last:pb-0">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
+          <span className="min-w-0">{title}</span>
+          {count ? <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs font-semibold text-muted-foreground tabular-nums">{count}</span> : null}
+        </h3>
+        {action ? <span className="shrink-0">{action}</span> : null}
+      </div>
+      {note ? <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{note}</p> : null}
+      {children ? <div className="mt-2">{children}</div> : null}
+    </div>
+  );
+}
+
+/** หลายกลุ่มในการ์ดเดียว: คั่นด้วยเส้นบาง */
+function Groups({ children }: { children: ReactNode }) {
+  return <div className="divide-y">{children}</div>;
+}
+
+/** กลุ่มเรื่องที่ต้องแก้ 1 แบบ: หัวข้อ + วิธีแก้ + รายการ (แสดงไม่เกิน LIST_LIMIT กดดูเพิ่ม) · chips = ป้ายเรียงกัน (รายชื่อ) / ไม่ใช่ = บรรทัดละเรื่อง */
 function IssueGroup({ title, note, items, action, chips = false }: {
-  title: string; note: string; items: ReactNode[]; action?: ReactNode; chips?: boolean;
+  title: string; note: ReactNode; items: ReactNode[]; action?: ReactNode; chips?: boolean;
 }) {
+  return (
+    <Group title={title} count={items.length} note={note} action={action}>
+      <ItemList items={items} chips={chips} />
+    </Group>
+  );
+}
+
+/** รายการ (ไม่เกิน LIST_LIMIT กดดูเพิ่ม) · ป้ายพื้นเทาอ่อนไม่มีขอบ / บรรทัดละเรื่อง — ไม่ใส่จุดส้มทุกรายการ (หัวการ์ดบอกแล้วว่าต้องจัดการ) */
+function ItemList({ items, chips = false }: { items: ReactNode[]; chips?: boolean }) {
   const [all, setAll] = useState(false);
   const shown = all ? items : items.slice(0, LIST_LIMIT);
-  // รายการที่ต้องแก้: พื้นขาว ขอบเส้นบาง มีจุดส้มนำหน้า (ไม่ถมส้มทั้งกล่อง หลายรายการแล้วหน้าจะดูรก)
-  const item = "border bg-card text-foreground before:mr-1.5 before:inline-block before:size-1.5 before:rounded-full before:bg-warning-foreground before:align-middle before:content-['']";
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-x-2">
-        <h3 className="font-semibold">{title} <span className="font-normal text-muted-foreground">({items.length}) — {note}</span></h3>
-        {action}
-      </div>
-      <ul className={cn("mt-1 text-xs", chips ? "flex flex-wrap gap-1.5" : "space-y-1")}>
-        {shown.map((x, i) => <li key={i} className={cn(item, chips ? "rounded-full px-2.5 py-0.5" : "rounded-lg px-2.5 py-1.5")}>{x}</li>)}
+    <>
+      <ul className={chips ? "flex flex-wrap gap-1.5" : "space-y-1"}>
+        {shown.map((x, i) => (
+          <li key={i} className={chips ? "rounded-md bg-muted px-2 py-1 text-xs leading-snug" : "text-sm leading-snug"}>{x}</li>
+        ))}
       </ul>
-      {items.length > shown.length ? (
-        <button type="button" onClick={() => setAll(true)} className="mt-1 cursor-pointer text-xs font-semibold text-primary underline pointer-coarse:py-2">ดูอีก {items.length - shown.length} รายการ</button>
-      ) : null}
-    </div>
+      {items.length > shown.length ? <MoreButton onClick={() => setAll(true)}>ดูอีก {items.length - shown.length} รายการ</MoreButton> : null}
+    </>
+  );
+}
+
+function MoreButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" onClick={onClick} className="mt-1.5 cursor-pointer text-xs font-semibold text-primary hover:underline pointer-coarse:py-2">
+      {children}
+    </button>
+  );
+}
+
+/** ข้อความรอง (สีจาง) ต่อท้ายในป้าย / บรรทัด */
+function Dim({ children }: { children: ReactNode }) {
+  return <span className="text-muted-foreground">{children}</span>;
+}
+
+/** วัน + เวลานำหน้ารายการ (ตัวหนา ไม่ตัดบรรทัด) */
+function When({ date, time }: { date: string; time?: string }) {
+  return <span className="font-semibold whitespace-nowrap tabular-nums">{dayText(date)}{time ? ` ${time}` : ""}</span>;
+}
+
+/** 1 slot ในรายการ: เวลา (ตัวเลขตรงแนว) · ช่อง · คน (สีจาง) */
+function SlotLine({ s, who }: { s: HomeSlot; who?: ReactNode }) {
+  return (
+    <>
+      <span className="font-medium tabular-nums">{s.start}–{s.end}</span> {s.platform}
+      {who ? <Dim> · {who}</Dim> : null}
+    </>
   );
 }
 
@@ -838,26 +879,26 @@ function Check({ ok, label }: { ok: boolean; label: string }) {
   );
 }
 
-/** รายการจัดกลุ่มตามวัน (แสดงไม่เกิน LIST_LIMIT วัน ที่เหลือกดดูเพิ่ม) */
+/** รายการจัดกลุ่มตามวัน: วันที่ซ้าย (บรรทัดเดียว) รายการขวา คั่นวันด้วยเส้นบาง (แสดงไม่เกิน LIST_LIMIT วัน ที่เหลือกดดูเพิ่ม) */
 function ByDate({ items, empty, render }: { items: HomeSlot[]; empty: string; render: (s: HomeSlot) => ReactNode }) {
   const [all, setAll] = useState(false);
   if (!items.length) return <Empty>{empty}</Empty>;
   const days = [...new Set(items.map((s) => s.date))].sort();
   const shown = all ? days : days.slice(0, LIST_LIMIT);
   return (
-    <div className="space-y-1.5 text-sm">
-      {shown.map((d) => {
-        const list = items.filter((s) => s.date === d).sort((a, b) => a.start.localeCompare(b.start) || a.platform.localeCompare(b.platform));
-        return (
-          <div key={d} className="flex gap-3">
-            <span className="w-24 shrink-0 font-semibold">{dayText(d)} <span className="font-normal text-muted-foreground">({list.length})</span></span>
-            <ul className="min-w-0 flex-1 space-y-0.5">{list.map((s) => <li key={s.id} className="truncate">{render(s)}</li>)}</ul>
-          </div>
-        );
-      })}
-      {days.length > shown.length ? (
-        <button type="button" onClick={() => setAll(true)} className="cursor-pointer text-xs font-semibold text-primary underline pointer-coarse:py-2">ดูอีก {days.length - shown.length} วัน</button>
-      ) : null}
+    <div className="text-sm">
+      <ul className="divide-y">
+        {shown.map((d) => {
+          const list = items.filter((s) => s.date === d).sort((a, b) => a.start.localeCompare(b.start) || a.platform.localeCompare(b.platform));
+          return (
+            <li key={d} className="flex gap-3 py-1.5 first:pt-0">
+              <span className="w-28 shrink-0 font-semibold whitespace-nowrap">{dayText(d)}</span>
+              <ul className="min-w-0 flex-1 space-y-0.5">{list.map((s) => <li key={s.id} className="truncate">{render(s)}</li>)}</ul>
+            </li>
+          );
+        })}
+      </ul>
+      {days.length > shown.length ? <MoreButton onClick={() => setAll(true)}>ดูอีก {days.length - shown.length} วัน</MoreButton> : null}
     </div>
   );
 }

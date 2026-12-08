@@ -37,11 +37,12 @@ type Existing = {
   key: string; date: string; platform: string; start: string; end: string; campaign: string;
   mc: Side | null; admin: (Side & { extra: boolean }) | null;
 };
-/** แพลนของ Agency (ตาราง agency_slots ไม่ลงชีต) */
-type AgencySlot = { id: number; agency: string; platform: string; date: string; start: string; end: string };
+/** แพลนของ Agency (ตาราง agency_slots ไม่ลงชีต) campaign = Campaign ของแพลน Shopee (ว่าง = ไม่มี) */
+type AgencySlot = { id: number; agency: string; platform: string; date: string; start: string; end: string; campaign?: string };
 type PlanData = {
   month: string; slots: Existing[]; platforms: string[]; campaigns: string[];
   agencySlots: AgencySlot[]; agencyReady: boolean; // agencyReady = false: ยังไม่ได้รัน SQL ตาราง agency_slots
+  agencyCampaignReady?: boolean; // false = ยังไม่ได้รัน SQL 20261210000000_agency_campaign (Campaign ของแพลน Shopee)
   agencyAdjusted: { agency: string; date: string }[]; // วันที่ตั้ง Adjusted ของแต่ละ Agency
   regulars?: { id: number; name: string }[]; // Mc ประจำ ที่เลือกลงชื่อตอนติ๊กได้
 };
@@ -49,8 +50,11 @@ type PlanData = {
 type NewSlot = { date: string; platform: string; start: string; end: string; campaign: string; agency?: string | null; mcId?: number | null };
 /** ช่องติ๊ก 1 ช่อง (ช่อง + วัน + เวลา) */
 type SlotRef = { date: string; platform: string; start: string; end: string };
-/** ช่วงวันที่ตั้ง Campaign ไว้ (slot ที่ติ๊กเพิ่มทีหลังในช่วงนี้ได้ Campaign นี้อัตโนมัติ) platform = ALL = ทุกแพลตฟอร์ม */
-type CampaignRange = { from: string; to: string; platform: string; campaign: string };
+/**
+ * ช่วงวันที่ตั้ง Campaign ไว้ (slot ที่ติ๊กเพิ่มทีหลังในช่วงนี้ได้ Campaign นี้อัตโนมัติ) platform = ALL = ทุกแพลตฟอร์ม
+ *   mode = แท็บที่ตั้ง (ไม่มี = TikTok ร่างเก่า) — ช่วงของ TikTok ไม่ใช้กับ Shopee และกลับกัน
+ */
+type CampaignRange = { from: string; to: string; platform: string; campaign: string; mode?: Mode };
 /**
  * ร่างของเดือน: slot ใหม่ (ของเรา + Agency) / Campaign ที่แก้ของ slot เดิม (ตาม key) / slot เดิมที่จะลบ (key)
  *   / ช่วง Campaign / แพลน Agency เดิมที่จะลบ (key ของ Agency) / ลงชื่อ Mc ใน slot เดิมที่ยังว่าง (key -> รหัส Mc)
@@ -120,6 +124,10 @@ const modeOf = (platform: string): Mode => (platform.trim().toLowerCase() === "s
 const MODE_LABEL: Record<Mode, string> = { tiktok: "TikTok", shopee: "Shopee" };
 /** โหมดของ key ในร่าง: ของเรา = "แพลตฟอร์ม|วัน|..." / Agency = "@ชื่อ|แพลตฟอร์ม|วัน|..." */
 const keyMode = (k: string): Mode => modeOf(k.split("|")[k.startsWith("@") ? 1 : 0]);
+/** แท็บของช่วง Campaign (ร่างเก่าที่ไม่มี mode = TikTok) */
+const rangeMode = (r: CampaignRange): Mode => r.mode ?? "tiktok";
+const sameRange = (a: CampaignRange, b: CampaignRange) =>
+  a.from === b.from && a.to === b.to && a.platform === b.platform && rangeMode(a) === rangeMode(b);
 
 /**
  * วันไลฟ์เริ่ม 07:30 (Shopee 06:00) แล้วไล่ไปจนข้ามเที่ยงคืน (หลังเที่ยงคืนยังนับเป็นวันเดิม เหมือนในชีต)
@@ -452,14 +460,17 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
       }),
       ...plan.agencySlots.map((s) => {
         const key = agencyKey(s.agency, keyOf(s));
+        // Campaign ของแพลน Agency = ที่บันทึกไว้ (แท็บ Shopee ตั้งได้) / แก้ในร่าง
+        const saved = s.campaign ?? "";
+        const campaign = draft.campaign[key] ?? saved;
         return {
-          key, date: s.date, platform: s.platform, start: s.start, end: s.end, campaign: "", agency: s.agency,
-          existing: null, agencyId: s.id, deleting: agencyDel.has(key), campaignChanged: false, overlap: false, assign: null, unassigning: false,
+          key, date: s.date, platform: s.platform, start: s.start, end: s.end, campaign, agency: s.agency,
+          existing: null, agencyId: s.id, deleting: agencyDel.has(key), campaignChanged: campaign !== saved, overlap: false, assign: null, unassigning: false,
         };
       }),
       ...draft.add.filter((s) => s.date.startsWith(month) && (s.agency ? !agencyMap.has(agencyKey(s.agency, keyOf(s))) : !existingMap.has(keyOf(s))))
         .map((s) => ({
-          ...s, campaign: s.agency ? "" : s.campaign, agency: s.agency ?? null, key: ownKey(keyOf(s), s.agency),
+          ...s, campaign: s.campaign ?? "", agency: s.agency ?? null, key: ownKey(keyOf(s), s.agency),
           existing: null, agencyId: null, deleting: false, campaignChanged: false, overlap: false, assign: s.agency ? null : assignOf(s.mcId), unassigning: false,
         })),
     ].sort((a, b) => a.date.localeCompare(b.date) || a.platform.localeCompare(b.platform) || dayOrder(a.start, a.platform) - dayOrder(b.start, b.platform));
@@ -495,7 +506,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
 
   /** Campaign ของช่วงวันที่ตั้งไว้ (ช่วงที่ตั้งทีหลังชนะ) */
   const campaignFor = (date: string, platform: string) =>
-    draft.ranges.findLast((r) => r.from <= date && date <= r.to && (r.platform === ALL || r.platform === platform))?.campaign ?? "";
+    draft.ranges.findLast((r) => rangeMode(r) === modeOf(platform) && r.from <= date && date <= r.to && (r.platform === ALL || r.platform === platform))?.campaign ?? "";
 
   /** Agency ไลฟ์ช่องของแพลตฟอร์มไหน (TDH = TikTok / In house, Infinite, MCN, Vis = Shopee) ใช้แยกสถานะ Adjusted ตามโหมด */
   const agencyModeOf = useMemo(() => {
@@ -514,6 +525,8 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
       const deletes = our.filter((x) => x.deleting && x.existing && removable(x.existing, release, todayKey())).map((x) => x.existing!);
       const agencyCreate = its.filter((x) => x.agency && !x.agencyId);
       const agencyDelete = its.filter((x) => x.agencyId && x.deleting).map((x) => x.agencyId!);
+      // Campaign ที่แก้ของแพลน Agency เดิม (แท็บ Shopee)
+      const agencyCampaigns = its.filter((x) => x.agencyId && x.campaignChanged && !x.deleting).map((x) => ({ id: x.agencyId!, campaign: x.campaign }));
       // ลงชื่อ Mc ประจำใน slot เดิมที่ยังว่าง
       const assigns = our.filter((x) => x.existing?.mc && x.assign && !x.deleting)
         .map((x) => ({ slotId: x.existing!.mc!.id, personId: x.assign!.id }));
@@ -527,8 +540,9 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
       // slot ใหม่ในร่าง (ของเรา / Agency / ยกเลิกการลบ) ที่ทับกันในช่องเดียวกัน = บันทึกไม่ได้ (ของเดิมที่ทับอยู่แล้ว = เตือนอย่างเดียว)
       const clashes = its.filter((x) => x.overlap && !x.deleting && (x.agency ? !x.agencyId : !x.existing)).length;
       return {
-        create, campaigns, deletes, agencyCreate, agencyDelete, assigns, agencyAdjust, unassigns, named, clashes,
-        total: create.length + campaigns.length + deletes.length + agencyCreate.length + agencyDelete.length + assigns.length + agencyAdjust.length + unassigns.length,
+        create, campaigns, deletes, agencyCreate, agencyDelete, agencyCampaigns, assigns, agencyAdjust, unassigns, named, clashes,
+        total: create.length + campaigns.length + deletes.length + agencyCreate.length + agencyDelete.length + agencyCampaigns.length
+          + assigns.length + agencyAdjust.length + unassigns.length,
       };
     };
     return { tiktok: build("tiktok"), shopee: build("shopee") };
@@ -537,7 +551,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
   const otherMode: Mode = mode === "tiktok" ? "shopee" : "tiktok";
   const otherChanges = changesBy[otherMode];
 
-  /** เอาร่างของโหมด m ออก (หลังบันทึก / ล้างร่าง) ร่างของอีกโหมดอยู่ต่อ · withRanges = ล้างช่วง Campaign ด้วย (มีแต่ฝั่ง TikTok) */
+  /** เอาร่างของโหมด m ออก (หลังบันทึก / ล้างร่าง) ร่างของอีกโหมดอยู่ต่อ · withRanges = ล้างช่วง Campaign ของโหมดนั้นด้วย */
   function dropMode(d: Draft, m: Mode, withRanges = false): Draft {
     const keep = (k: string) => keyMode(k) !== m;
     const pick = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => keep(k)));
@@ -550,7 +564,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
       assign: pick(d.assign),
       unassign: d.unassign.filter(keep),
       adjust: Object.fromEntries(Object.entries(d.adjust).filter(([k]) => agencyModeOf(k.split("|")[0]) !== m)),
-      ranges: withRanges && m === "tiktok" ? [] : d.ranges,
+      ranges: withRanges ? d.ranges.filter((r) => rangeMode(r) !== m) : d.ranges,
     };
   }
 
@@ -596,7 +610,9 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
     if (agency) {
       const ak = agencyKey(agency, k);
       if (agencyMap.has(ak)) return { ...d, agencyDel: d.agencyDel.filter((x) => x !== ak) };
-      return { ...d, add: [...d.add, { ...slot, agency, campaign: "" }] };
+      // แท็บ Shopee มี Campaign ของตัวเอง (ช่วงที่ตั้งไว้ใช้กับช่องที่ติ๊กเพิ่ม) · Agency TDH ใช้ของ slot เราวันเดียวกัน
+      const own = modeOf(slot.platform) === "shopee" ? campaign ?? campaignFor(slot.date, slot.platform) : "";
+      return { ...d, add: [...d.add, { ...slot, agency, campaign: own }] };
     }
     if (existingMap.has(k)) return { ...d, del: d.del.filter((x) => x !== k) };
     return { ...d, add: [...d.add, { ...slot, agency: null, campaign: campaign ?? campaignFor(slot.date, slot.platform) }] };
@@ -842,7 +858,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
   const toggleDelete = (key: string) =>
     update((d) => ({ ...d, del: d.del.includes(key) ? d.del.filter((k) => k !== key) : [...d.del, key] }));
 
-  /** ตั้ง Campaign ให้หลาย slot ของเรา (ร่างใหม่ = แก้ในร่าง / slot เดิม = จดว่าจะแก้) */
+  /** ตั้ง Campaign ให้หลาย slot (ของเรา / แพลน Shopee) ร่างใหม่ = แก้ในร่าง / slot เดิม = จดว่าจะแก้ */
   const setCampaign = (keys: string[], campaign: string) => update(withCampaign(keys, campaign));
   function withCampaign(keys: string[], raw: string) {
     // ชื่อมาตรฐาน: payday -> Pay Day, 10.1 -> 10.10 (ทุก slot ใช้ชื่อเดียวกัน หน้าผลงาน Mc / แคมเปญ จับกลุ่มได้ถูก)
@@ -851,28 +867,32 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
     return (d: Draft): Draft => {
       const next = { ...d.campaign };
       for (const k of want) {
-        const s = existingMap.get(k);
-        if (!s?.mc) continue;
-        if (campaign === s.campaign) delete next[k];
+        // ค่าที่บันทึกไว้: แพลน Agency (key ขึ้นต้น @) / slot ของเราที่มีฝั่ง Mc
+        const saved = k.startsWith("@") ? (agencyMap.has(k) ? agencyMap.get(k)!.campaign ?? "" : null) : (existingMap.get(k)?.mc ? existingMap.get(k)!.campaign : null);
+        if (saved === null) continue;
+        if (campaign === saved) delete next[k];
         else next[k] = campaign;
       }
-      return { ...d, add: d.add.map((s) => (!s.agency && want.has(keyOf(s)) ? { ...s, campaign } : s)), campaign: next };
+      return { ...d, add: d.add.map((s) => (want.has(ownKey(keyOf(s), s.agency)) ? { ...s, campaign } : s)), campaign: next };
     };
   }
 
   /** ตั้ง Campaign ทั้งช่วงวัน: slot ที่มีตอนนี้ + จำช่วงไว้ให้ slot ที่ติ๊กเพิ่มทีหลัง (ว่าง = ล้าง) */
+  /** slot ที่ตั้ง Campaign ได้ของแท็บ m: TikTok = slot ของเรา (เดิมต้องมีฝั่ง Mc) / Shopee = แพลน Shopee ทุกกลุ่ม */
+  const campaignTargets = (m: Mode) => items.filter((x) => modeOf(x.platform) === m && !x.deleting
+    && (m === "shopee" ? !!x.agency : !x.agency && (!x.existing || !!x.existing.mc)));
+  /** ตั้ง Campaign ทั้งช่วงวัน (แท็บที่เปิดอยู่): slot ที่มีตอนนี้ + จำช่วงไว้ให้ slot ที่ติ๊กเพิ่มทีหลัง (ว่าง = ล้าง) */
   function applyRange(r: CampaignRange) {
-    const keys = ours.filter((x) => x.date >= r.from && x.date <= r.to && (r.platform === ALL || x.platform === r.platform)
-      && !x.deleting && (!x.existing || x.existing.mc)).map((x) => x.key);
-    const named = { ...r, campaign: canonicalCampaign(r.campaign) };
+    const keys = campaignTargets(mode).filter((x) => x.date >= r.from && x.date <= r.to && (r.platform === ALL || x.platform === r.platform)).map((x) => x.key);
+    const named: CampaignRange = { ...r, campaign: canonicalCampaign(r.campaign), mode };
     update((d) => {
       const n = withCampaign(keys, named.campaign)(d);
-      const others = n.ranges.filter((x) => !(x.from === named.from && x.to === named.to && x.platform === named.platform));
+      const others = n.ranges.filter((x) => !sameRange(x, named));
       return { ...n, ranges: named.campaign ? [...others, named] : others };
     });
     toast(`ตั้ง Campaign ${keys.length} slot ในร่างแล้ว${r.campaign ? " — slot ที่ติ๊กเพิ่มในช่วงนี้จะได้ Campaign นี้ด้วย" : ""}`);
   }
-  const removeRange = (i: number) => update((d) => ({ ...d, ranges: d.ranges.filter((_, j) => j !== i) }));
+  const removeRange = (r: CampaignRange) => update((d) => ({ ...d, ranges: d.ranges.filter((x) => !(sameRange(x, r) && x.campaign === r.campaign)) }));
 
   async function copyPrevMonth() {
     const prev = monthKey(-1, month);
@@ -922,7 +942,8 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
   /** บันทึกร่างของโหมดที่เปิดอยู่เท่านั้น (ร่างของอีกโหมดอยู่ต่อ บันทึกแยกที่แท็บนั้น) */
   async function save() {
     const m = mode;
-    const { create, campaigns, deletes, agencyCreate, agencyDelete, assigns, agencyAdjust, unassigns } = changes;
+    const { create, campaigns, deletes, agencyCreate, agencyDelete, agencyCampaigns, assigns, agencyAdjust, unassigns } = changes;
+    const campaignEdits = campaigns.length + agencyCampaigns.length;
     const named = create.filter((s) => s.assign).length + assigns.length;
     // slot ที่มีคนจองแล้ว: บันทึก = เอาคนออก + ลบนัดในปฏิทิน + แจ้งคนนั้น แล้วลบ slot (ต้องเห็นชื่อก่อนยืนยัน)
     const booked = deletes.filter((s) => !canDelete(s));
@@ -937,7 +958,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
           {[
             create.length ? `สร้าง ${create.length} slot (เขียนทั้งแท็บ Deal Mc และ Admin เสริม)` : "",
             named ? `ลงชื่อ Mc ประจำ ${named} slot (ลงชีต + ปฏิทินให้)` : "",
-            campaigns.length ? `แก้ Campaign ${campaigns.length} slot` : "",
+            campaignEdits ? `แก้ Campaign ${campaignEdits} slot` : "",
             free ? `ลบ ${free} slot ที่ยังว่าง` : "",
             agencyCreate.length || agencyDelete.length
               ? `แพลนในเว็บ (Agency / Shopee) +${agencyCreate.length} / ลบ ${agencyDelete.length} slot (เก็บในเว็บ ไม่ลงชีต)` : "",
@@ -979,14 +1000,15 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
         update((d) => ({ ...d, del: d.del.filter((k) => keyMode(k) !== m) }));
         if (res.kept) toast(`มี ${res.kept} slot ที่ไม่ได้ลบ (มีคนจองเข้ามาระหว่างนั้น / ลบนัดในปฏิทินไม่สำเร็จ / ไม่มีสิทธิ์) ลองใหม่อีกครั้ง`, "error");
       }
-      if (create.length || campaigns.length || agencyCreate.length || agencyDelete.length || assigns.length || agencyAdjust.length || unassigns.length) {
+      if (create.length || campaignEdits || agencyCreate.length || agencyDelete.length || assigns.length || agencyAdjust.length || unassigns.length) {
         const res = await api<{ created: number; skipped: number; updated: number; assignSkipped: number; unassignSkipped?: number; loanWarnings?: string[] }>("/api/plan", {
           create: create.map((s) => ({
             date: s.date, platform: s.platform, start: s.start, end: s.end, campaign: s.campaign, mcId: s.assign?.id ?? null,
           })),
           campaigns,
-          agencyCreate: agencyCreate.map((s) => ({ agency: s.agency, date: s.date, platform: s.platform, start: s.start, end: s.end })),
+          agencyCreate: agencyCreate.map((s) => ({ agency: s.agency, date: s.date, platform: s.platform, start: s.start, end: s.end, campaign: s.campaign })),
           agencyDelete,
+          agencyCampaigns,
           agencyAdjust,
           assigns,
           unassigns: unassigns.map(({ slotId, personId }) => ({ slotId, personId })),
@@ -1118,17 +1140,21 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
             onAdd={(list) => report(addSlots(list))}
             onCopyPrev={copyPrevMonth}
           />}
-          {mode === "tiktok" && !readOnly ? (
+          {!readOnly ? (
             <CampaignPanel
-              key={`c-${month}`}
+              key={`c-${month}-${mode}`}
               month={month}
-              items={ours.filter((x) => modeOf(x.platform) === "tiktok")}
+              mode={mode}
+              items={campaignTargets(mode)}
               platforms={shownPlatforms}
-              ranges={draft.ranges}
+              ranges={draft.ranges.filter((r) => rangeMode(r) === mode)}
               choices={campaignChoices}
               onApply={applyRange}
               onRemove={removeRange}
             />
+          ) : null}
+          {mode === "shopee" && plan.agencyCampaignReady === false && !readOnly ? (
+            <Notice variant="warning">ยังบันทึก Campaign ของแพลน Shopee ไม่ได้ ต้องรัน SQL 20261210000000_agency_campaign ใน Supabase ก่อน (ตั้งในร่างได้)</Notice>
           ) : null}
           <datalist id="plan-campaigns">{campaignChoices.map((c) => <option key={c} value={c} />)}</datalist>
           <datalist id="plan-platforms">{[...new Set([...platforms, ...plan.platforms])].filter((p) => modeOf(p) === mode).map((p) => <option key={p} value={platformLabel(p)} />)}</datalist>
@@ -1231,6 +1257,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
                 isTicked={tickedNow}
                 onPaint={readOnly ? undefined : paintCells}
                 onOpenDay={mode === "tiktok" ? setOpenDay : undefined}
+                showCampaign
                 adjust={mode === "tiktok" ? {
                   isOn: isAdjusted,
                   changed: (agency, date) => changes.agencyAdjust.some((x) => x.agency === agency && x.date === date),
@@ -1274,7 +1301,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
                   <span className="block truncate text-xs text-muted-foreground">
                     {[
                       changes.create.length ? `+${changes.create.length} slot ใหม่ (${num(hrs(changes.create))} ชม.)` : "",
-                      changes.campaigns.length ? `แก้ Campaign ${changes.campaigns.length}` : "",
+                      changes.campaigns.length + changes.agencyCampaigns.length ? `แก้ Campaign ${changes.campaigns.length + changes.agencyCampaigns.length}` : "",
                       changes.deletes.length ? `ลบ ${changes.deletes.length} (-${num(hrs(changes.deletes))} ชม.)` : "",
                       changes.named.length ? `ลงชื่อ Mc ประจำ ${changes.named.length} (${num(hrs(changes.named))} ชม.)` : "",
                       changes.unassigns.length ? `เอาชื่อ Mc ออก ${changes.unassigns.length} (${num(hrs(changes.unassigns.map((u) => u.item)))} ชม.)` : "",
@@ -1479,7 +1506,7 @@ function AgencyStatusChip({ adjusted, draft, changed, label, onToggle }: {
 }
 
 /** ตารางติ๊ก: แถว = วันทั้งเดือน, คอลัมน์ = ช่อง x ช่วงเวลา · คลิกค้างแล้วลาก (เมาส์) = ติ๊กหลายช่องในกลุ่มเดียวกัน */
-function TickView({ month, columns, itemMap, tagIndex, brush, onToggle, onColumn, isTicked, onPaint, onOpenDay, adjust }: {
+function TickView({ month, columns, itemMap, tagIndex, brush, onToggle, onColumn, isTicked, onPaint, onOpenDay, showCampaign = !!onOpenDay, adjust }: {
   month: string;
   columns: Column[];
   itemMap: Map<string, Item>;
@@ -1490,6 +1517,8 @@ function TickView({ month, columns, itemMap, tagIndex, brush, onToggle, onColumn
   isTicked: (slot: SlotRef, agency: string | null) => boolean;
   onPaint?: (cells: SlotRef[], agency: string | null, off: boolean) => void; // ไม่ระบุ = ลากไม่ได้ (ดูอย่างเดียว)
   onOpenDay?: (d: string) => void; // ไม่ระบุ = กดวันที่ไม่ได้ (แพลน Shopee)
+  /** คอลัมน์ Campaign ท้ายตาราง (ค่าเริ่มต้น = มีเมื่อกดวันที่ได้ · แพลน Shopee = ดูอย่างเดียว ตั้งจากกล่อง "ตั้ง Campaign") */
+  showCampaign?: boolean;
   /** สถานะรายวันของ Agency ไม่ระบุ = ไม่มีคอลัมน์สถานะ (แพลน Shopee) */
   adjust?: {
     isOn: (agency: string, date: string) => boolean;
@@ -1647,7 +1676,7 @@ function TickView({ month, columns, itemMap, tagIndex, brush, onToggle, onColumn
                 </th>
               );
             })}
-            {onOpenDay ? (
+            {showCampaign ? (
               <th rowSpan={2} className="sticky top-0 z-20 min-w-36 border-b border-l bg-muted px-2 text-left text-xs font-semibold">Campaign</th>
             ) : null}
           </tr>
@@ -1748,6 +1777,13 @@ function TickView({ month, columns, itemMap, tagIndex, brush, onToggle, onColumn
                       {camps.length ? camps.map((c) => <Badge key={c} variant="secondary" className="text-[11px]">{c}</Badge>)
                         : <span className="text-xs text-muted-foreground/60">+ Campaign</span>}
                     </button>
+                  </td>
+                ) : showCampaign ? (
+                  <td className="border-b border-l px-2 py-1">
+                    <span className="flex min-h-6 flex-wrap items-center gap-1">
+                      {camps.length ? camps.map((c) => <Badge key={c} variant="secondary" className="text-[11px]">{c}</Badge>)
+                        : <span className="text-xs text-muted-foreground/50">–</span>}
+                    </span>
                   </td>
                 ) : null}
               </tr>
@@ -2116,15 +2152,17 @@ function RangeSummary({ month, items, tagIndex }: { month: string; items: Item[]
 
 // ---------- Campaign ตามช่วงวัน ----------
 
-function CampaignPanel({ month, items, platforms, ranges, choices, onApply, onRemove }: {
+function CampaignPanel({ month, mode, items, platforms, ranges, choices, onApply, onRemove }: {
   month: string;
+  /** แท็บ Shopee = ใช้กับแพลน Shopee ทุกกลุ่ม (ไม่มีตัวเลือกแพลตฟอร์ม) */
+  mode: Mode;
   items: Item[];
   platforms: string[];
   ranges: CampaignRange[];
   /** ชื่อมาตรฐานของเดือนนี้ + ที่ใช้บ่อย */
   choices: string[];
   onApply: (r: CampaignRange) => void;
-  onRemove: (i: number) => void;
+  onRemove: (r: CampaignRange) => void;
 }) {
   const id = useId();
   const days = daysOf(month);
@@ -2133,24 +2171,28 @@ function CampaignPanel({ month, items, platforms, ranges, choices, onApply, onRe
     const from = today >= days[0] && today <= days[days.length - 1] ? today : days[0];
     return { from, to: from };
   });
-  const [platform, setPlatform] = useState(ALL);
+  const [picked, setPlatform] = useState(ALL);
+  const platform = mode === "shopee" ? ALL : picked;
   const [campaign, setCampaign] = useState("");
-  const targets = items.filter((x) => x.date >= range.from && x.date <= range.to && (platform === ALL || x.platform === platform)
-    && !x.deleting && (!x.existing || x.existing.mc));
+  const targets = items.filter((x) => x.date >= range.from && x.date <= range.to && (platform === ALL || x.platform === platform));
 
   return (
     <Card className="my-3 shadow-card">
       <CardContent className="space-y-3 text-sm">
-        <strong className="flex items-center gap-1.5 text-base"><TagIcon className="size-4 text-primary" />ตั้ง Campaign ตามช่วงวัน</strong>
+        <strong className="flex items-center gap-1.5 text-base">
+          <TagIcon className="size-4 text-primary" />ตั้ง Campaign ตามช่วงวัน{mode === "shopee" ? " · Shopee" : ""}
+        </strong>
         <div className="flex flex-wrap items-center gap-2">
           <DateRangePicker value={range} onChange={setRange} defaultMonth={month} aria-label="ช่วงวันของ Campaign" className="w-auto min-w-56" />
-          <Select value={platform} onValueChange={setPlatform}>
-            <SelectTrigger aria-label="แพลตฟอร์ม" className="w-auto min-w-36"><SelectValue /></SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value={ALL}>ทุกแพลตฟอร์ม</SelectItem>
-              {platforms.map((p) => <SelectItem key={p} value={p}>{platformLabel(p)}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          {mode === "shopee" ? null : (
+            <Select value={picked} onValueChange={setPlatform}>
+              <SelectTrigger aria-label="แพลตฟอร์ม" className="w-auto min-w-36"><SelectValue /></SelectTrigger>
+              <SelectContent position="popper">
+                <SelectItem value={ALL}>ทุกแพลตฟอร์ม</SelectItem>
+                {platforms.map((p) => <SelectItem key={p} value={p}>{platformLabel(p)}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
           <Input
             id={id}
             list="plan-campaigns"
@@ -2177,7 +2219,7 @@ function CampaignPanel({ month, items, platforms, ranges, choices, onApply, onRe
             {ranges.map((r, i) => (
               <Badge key={i} variant="secondary" className="gap-1 pr-1 text-xs">
                 {r.campaign} · {fmtRange(r)}{r.platform !== ALL ? ` · ${platformLabel(r.platform)}` : ""}
-                <button type="button" aria-label={`เลิกใช้ช่วง ${r.campaign}`} onClick={() => onRemove(i)} className="rounded-full p-0.5 hover:bg-foreground/10">
+                <button type="button" aria-label={`เลิกใช้ช่วง ${r.campaign}`} onClick={() => onRemove(r)} className="rounded-full p-0.5 hover:bg-foreground/10">
                   <XIcon className="size-3" />
                 </button>
               </Badge>
@@ -2185,7 +2227,9 @@ function CampaignPanel({ month, items, platforms, ranges, choices, onApply, onRe
           </div>
         ) : null}
         <p className="text-xs text-muted-foreground">
-          กดวันแรกแล้วกดวันสุดท้ายในปฏิทิน ใส่ชื่อ Campaign แล้วกดตั้ง — ใช้กับ slot ที่มีในชีตแล้วและร่างใหม่ และ slot ที่ติ๊กเพิ่มทีหลังในช่วงนี้จะได้ Campaign นี้อัตโนมัติ
+          {mode === "shopee"
+            ? "กดวันแรกแล้วกดวันสุดท้ายในปฏิทิน ใส่ชื่อ Campaign แล้วกดตั้ง — ใช้กับแพลน Shopee ทุกกลุ่ม (In house / Infinite / MCN / Vis) ที่บันทึกแล้วและร่างใหม่ และช่องที่ติ๊กเพิ่มทีหลังในช่วงนี้จะได้ Campaign นี้อัตโนมัติ"
+            : "กดวันแรกแล้วกดวันสุดท้ายในปฏิทิน ใส่ชื่อ Campaign แล้วกดตั้ง — ใช้กับ slot ที่มีในชีตแล้วและร่างใหม่ และ slot ที่ติ๊กเพิ่มทีหลังในช่วงนี้จะได้ Campaign นี้อัตโนมัติ"}
         </p>
       </CardContent>
     </Card>

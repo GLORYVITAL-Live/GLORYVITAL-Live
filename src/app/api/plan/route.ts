@@ -16,9 +16,10 @@ import type { Me } from "@/lib/types";
 // หน้า Plan Slot Live: แพลน slot ทั้งเดือน แล้วเขียนลงชีตทั้งแท็บ "ลงตาราง Deal Mc" และ "ลงตาราง Admin เสริม"
 //   GET    ?month=YYYY-MM  slot ที่มีอยู่แล้วทั้งเดือน (จับคู่ Mc + Admin) + แพลตฟอร์ม / แคมเปญที่เคยใช้
 //   POST   { create: [{ date, platform, start, end, campaign }], campaigns: [{ mcId, campaign }],
-//            agencyCreate: [{ agency, date, platform, start, end }], agencyDelete: [id], agencyAdjust: [{ agency, date, on }] }
+//            agencyCreate: [{ agency, date, platform, start, end, campaign? }], agencyDelete: [id], agencyAdjust: [{ agency, date, on }],
+//            agencyCampaigns: [{ id, campaign }] }
 //          สร้าง slot (ทั้งฝั่ง Mc + Admin ข้ามที่มีอยู่แล้ว) + แก้ Campaign ของ slot เดิม
-//          + แพลนของ Agency (ตาราง agency_slots ไว้ดูภาพรวม / สรุปชั่วโมง ไม่เขียนลงชีต)
+//          + แพลนของ Agency (ตาราง agency_slots ไว้ดูภาพรวม / สรุปชั่วโมง ไม่เขียนลงชีต) + Campaign ของแพลน Shopee (agency_slots.campaign)
 //          + สถานะ Adjusted รายวันของ Agency (ตาราง agency_adjusted)
 //   DELETE { slots: [{ mcId?, adminId? }], release? }  ลบ slot ที่ยังว่าง (ไม่มีคน + ไม่มี event ในปฏิทิน)
 //          release: true = ลบ slot ที่มีคนจองด้วย (ฝั่งที่ Owner มีสิทธิ์จัดการคน + ยังไม่เริ่มไลฟ์): ลบนัดในปฏิทิน -> ลบ slot + แถวในชีต -> แจ้งคนนั้น
@@ -95,10 +96,18 @@ export async function GET(request: Request) {
 
     // แพลนของ Agency (ยังไม่มีตาราง = ยังใช้ไม่ได้ ส่วนอื่นของหน้าใช้ได้ตามปกติ)
     let agencyReady = true;
-    let agencyRows: { id: number; agency: string; platform: string; live_date: string; start_time: string; end_time: string }[] = [];
+    // agencyCampaignReady = false: ยังไม่ได้รัน SQL 20261210000000_agency_campaign (Campaign ของแพลน Shopee)
+    let agencyCampaignReady = true;
+    type AgencyRow = { id: number; agency: string; platform: string; live_date: string; start_time: string; end_time: string; campaign?: string };
+    let agencyRows: AgencyRow[] = [];
+    const agencyQuery = (cols: string) => all<AgencyRow>((a, b) => db.from("agency_slots").select(cols)
+      .gte("live_date", first).lte("live_date", last).order("id").range(a, b) as never);
     try {
-      agencyRows = await all((a, b) => db.from("agency_slots").select("id, agency, platform, live_date, start_time, end_time")
-        .gte("live_date", first).lte("live_date", last).order("id").range(a, b));
+      agencyRows = await agencyQuery("id, agency, platform, live_date, start_time, end_time, campaign").catch((err: Error) => {
+        if (!/campaign/.test(err.message)) throw err;
+        agencyCampaignReady = false;
+        return agencyQuery("id, agency, platform, live_date, start_time, end_time");
+      });
     } catch (err) {
       if (!noAgencyTable((err as Error).message)) throw err;
       agencyReady = false;
@@ -150,9 +159,10 @@ export async function GET(request: Request) {
       platforms: count([...recent.map((x) => x.platform), ...slots.map((x) => x.platform)].filter(keep)),
       campaigns: count(recent.map((x) => x.campaign)).slice(0, 30),
       agencySlots: agencyRows.filter((x) => keep(x.platform)).map((x) => ({
-        id: x.id, agency: x.agency, platform: x.platform, date: x.live_date, start: hm(x.start_time), end: hm(x.end_time),
+        id: x.id, agency: x.agency, platform: x.platform, date: x.live_date, start: hm(x.start_time), end: hm(x.end_time), campaign: x.campaign ?? "",
       })),
       agencyReady,
+      agencyCampaignReady,
       agencyAdjusted: adjusted.filter((x) => !only || agencyKept.has(x.agency)).map((x) => ({ agency: x.agency, date: x.live_date })),
       regulars: regulars.map((x) => ({ id: x.id, name: x.name })),
     });
@@ -185,7 +195,8 @@ export async function POST(request: Request) {
     if (!Number.isInteger(x?.mcId)) return fail("ข้อมูล Campaign ไม่ถูกต้อง");
     campaigns.push({ mcId: x.mcId, campaign: cleanCampaign(x?.campaign) });
   }
-  const agencyCreate: { agency: string; platform: string; live_date: string; start_time: string; end_time: string; created_by: string }[] = [];
+  // campaign = Campaign ของแพลน Shopee (ว่าง = ไม่ส่งช่องนี้ ยังบันทึกได้แม้ยังไม่ได้รัน SQL 20261210000000_agency_campaign)
+  const agencyCreate: { agency: string; platform: string; live_date: string; start_time: string; end_time: string; created_by: string; campaign?: string }[] = [];
   for (const x of Array.isArray(body?.agencyCreate) ? body.agencyCreate : []) {
     const agency = cleanAgency(x?.agency);
     const platform = platformRaw(String(x?.platform ?? "").trim().slice(0, 60));
@@ -194,7 +205,14 @@ export async function POST(request: Request) {
     if (!agency || !platform || !DATE_RE.test(String(x?.date ?? "")) || !TIME_RE.test(start) || !TIME_RE.test(end) || start === end) {
       return fail("ข้อมูลแพลนของ Agency ไม่ถูกต้อง");
     }
-    agencyCreate.push({ agency, platform, live_date: x.date, start_time: start, end_time: end, created_by: r.me.email });
+    const campaign = cleanCampaign(x?.campaign);
+    agencyCreate.push({ agency, platform, live_date: x.date, start_time: start, end_time: end, created_by: r.me.email, ...(campaign ? { campaign } : {}) });
+  }
+  // แก้ Campaign ของแพลน Agency เดิม (แท็บ Shopee) { id (agency_slots), campaign (ว่าง = ล้าง) }
+  const agencyCampaigns: { id: number; campaign: string }[] = [];
+  for (const x of Array.isArray(body?.agencyCampaigns) ? body.agencyCampaigns : []) {
+    if (!Number.isInteger(x?.id)) return fail("ข้อมูล Campaign ของแพลน Shopee ไม่ถูกต้อง");
+    agencyCampaigns.push({ id: x.id, campaign: cleanCampaign(x?.campaign) });
   }
   const agencyDelete: number[] = (Array.isArray(body?.agencyDelete) ? body.agencyDelete : []).filter((id: unknown) => Number.isInteger(id));
   // สถานะ Adjusted รายวันของ Agency: on = ตั้ง / false = เอาออก
@@ -218,7 +236,9 @@ export async function POST(request: Request) {
     unassigns.push({ slotId: x.slotId, personId: x.personId });
   }
   if (unassigns.length && !r.me.owner?.mc) return fail("บัญชีนี้ไม่มีสิทธิ์จัดการ Mc จึงเอาชื่อ Mc ออกไม่ได้", 403);
-  if (!create.length && !campaigns.length && !agencyCreate.length && !agencyDelete.length && !agencyAdjust.length && !assigns.length && !unassigns.length) return fail("ยังไม่มีอะไรให้บันทึก");
+  if (!create.length && !campaigns.length && !agencyCreate.length && !agencyDelete.length && !agencyAdjust.length && !agencyCampaigns.length
+    && !assigns.length && !unassigns.length) return fail("ยังไม่มีอะไรให้บันทึก");
+  if (agencyCampaigns.length > MAX_CREATE) return fail(`แก้ Campaign ได้ครั้งละไม่เกิน ${MAX_CREATE} slot`);
   if (assigns.length > MAX_CREATE || unassigns.length > MAX_CREATE) return fail(`ลงชื่อ / เอาชื่อ Mc ได้ครั้งละไม่เกิน ${MAX_CREATE} slot`);
   if (agencyCreate.length > MAX_CREATE || agencyDelete.length > MAX_CREATE || agencyAdjust.length > MAX_CREATE) return fail(`แก้แพลนของ Agency ได้ครั้งละไม่เกิน ${MAX_CREATE} slot`);
   if (create.length > MAX_CREATE) return fail(`สร้างได้ครั้งละไม่เกิน ${MAX_CREATE} slot`);
@@ -237,10 +257,11 @@ export async function POST(request: Request) {
     }
     const hit = agencyCreate.find((x) => deny(groupOfPlatform(x.platform)));
     if (hit) return fail(deny(groupOfPlatform(hit.platform)), 403);
-    if (agencyDelete.length || agencyAdjust.length) {
-      // กลุ่มของแพลน Agency เดิม = จากช่องของแถวนั้น / สถานะ Adjusted = จากช่องที่ Agency นั้นไลฟ์
+    if (agencyDelete.length || agencyAdjust.length || agencyCampaigns.length) {
+      // กลุ่มของแพลน Agency เดิม (ลบ / แก้ Campaign) = จากช่องของแถวนั้น / สถานะ Adjusted = จากช่องที่ Agency นั้นไลฟ์
+      const ids = [...agencyDelete, ...agencyCampaigns.map((x) => x.id)];
       const [del, adj] = await Promise.all([
-        agencyDelete.length ? db.from("agency_slots").select("platform").in("id", agencyDelete.slice(0, MAX_CREATE)) : { data: [], error: null },
+        ids.length ? db.from("agency_slots").select("platform").in("id", ids.slice(0, MAX_CREATE * 2)) : { data: [], error: null },
         agencyAdjust.length ? db.from("agency_slots").select("platform").in("agency", [...new Set(agencyAdjust.map((x) => x.agency))]).limit(1000) : { data: [], error: null },
       ]);
       if (del.error || adj.error) return fail((del.error ?? adj.error)!.message, 500);
@@ -373,7 +394,7 @@ export async function POST(request: Request) {
     }
 
     // แพลนของ Agency: ลบก่อน แล้วเพิ่ม (ซ้ำ = ข้าม)
-    let agencyAdded = 0, agencyRemoved = 0;
+    let agencyAdded = 0, agencyRemoved = 0, agencyUpdated = 0;
     try {
       for (let i = 0; i < agencyDelete.length; i += 300) {
         const { data, error } = await db.from("agency_slots").delete().in("id", agencyDelete.slice(i, i + 300)).select("id");
@@ -386,8 +407,19 @@ export async function POST(request: Request) {
         if (error) throw new Error(error.message);
         agencyAdded += data?.length ?? 0;
       }
+      // Campaign ของแพลน Agency เดิม (แท็บ Shopee): รวมตามค่าที่ตั้ง ยิงครั้งเดียวต่อ Campaign
+      const byAgencyCampaign = new Map<string, number[]>();
+      for (const c of agencyCampaigns) byAgencyCampaign.set(c.campaign, [...(byAgencyCampaign.get(c.campaign) ?? []), c.id]);
+      for (const [campaign, ids] of byAgencyCampaign) {
+        for (let i = 0; i < ids.length; i += 300) {
+          const { data, error } = await db.from("agency_slots").update({ campaign }).in("id", ids.slice(i, i + 300)).neq("campaign", campaign).select("id");
+          if (error) throw new Error(error.message);
+          agencyUpdated += data?.length ?? 0;
+        }
+      }
     } catch (err) {
       const msg = (err as Error).message;
+      if (/campaign/.test(msg)) throw new Error("ยังบันทึก Campaign ของแพลน Shopee ไม่ได้: ต้องรัน SQL 20261210000000_agency_campaign ใน Supabase ก่อน");
       if (noAgencyTable(msg)) throw new Error("ยังบันทึกแพลนของ Agency ไม่ได้: ต้องรัน SQL 20261017000000_plan_slots ใน Supabase ก่อน");
       throw err;
     }
@@ -431,7 +463,7 @@ export async function POST(request: Request) {
       ? (await loanLiveIssues().catch(() => [])).map((x) => `${x.who} (คำขอยืม #${x.loan.id}): ${x.lines.join(" · ")}`)
       : [];
     return ok({
-      created: mcIds.length, adminCreated: adminIds.length, skipped: create.length - Math.max(mcIds.length, adminIds.length), updated, agencyAdded, agencyRemoved,
+      created: mcIds.length, adminCreated: adminIds.length, skipped: create.length - Math.max(mcIds.length, adminIds.length), updated, agencyAdded, agencyRemoved, agencyUpdated,
       assigned: withPerson.length, assignSkipped: assigns.length - assigned.length, loanWarnings,
       unassigned: unassigned.length, unassignSkipped: unassigns.length - unassigned.length,
     });
