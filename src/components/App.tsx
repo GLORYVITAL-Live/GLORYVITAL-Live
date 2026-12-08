@@ -483,7 +483,7 @@ function Shell({ me }: { me: Me | null }) {
         </nav>
       ) : null}
       {bottomNav ? (
-        <nav aria-label="เมนูหน้า" className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden">
+        <nav data-bottom-nav aria-label="เมนูหน้า" className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden">
           <div className="relative mx-auto flex max-w-[760px]">
             {/* เส้นชมพูด้านบนเลื่อนตามหน้าที่เลือก */}
             {page && pages.includes(page) ? (
@@ -782,6 +782,8 @@ function ToTop({ raised = false }: { raised?: boolean }) {
         show ? "opacity-100" : "pointer-events-none translate-y-2 opacity-0",
         "[body:has(.slot-bar-open)_&]:bottom-[calc(104px+env(safe-area-inset-bottom))]",
         raised && "max-sm:bottom-[calc(76px+env(safe-area-inset-bottom))]",
+        // แถบล่างของหน้าถูกยกขึ้นเหนือเมนูล่าง (globals.css) → ปุ่มนี้ต้องอยู่เหนือทั้งสองแถบ
+        raised && "max-sm:[body:has(.slot-bar-open)_&]:bottom-[calc(160px+env(safe-area-inset-bottom))]",
       )}
     >
       <ArrowUpIcon />

@@ -117,6 +117,9 @@ const two = (start: string) => ({ start, end: fmtMin(toMin(start) + 120) });
 type Mode = "tiktok" | "shopee";
 const SHOPEE = "Shopee";
 const modeOf = (platform: string): Mode => (platform.trim().toLowerCase() === "shopee" ? "shopee" : "tiktok");
+const MODE_LABEL: Record<Mode, string> = { tiktok: "TikTok", shopee: "Shopee" };
+/** โหมดของ key ในร่าง: ของเรา = "แพลตฟอร์ม|วัน|..." / Agency = "@ชื่อ|แพลตฟอร์ม|วัน|..." */
+const keyMode = (k: string): Mode => modeOf(k.split("|")[k.startsWith("@") ? 1 : 0]);
 
 /**
  * วันไลฟ์เริ่ม 07:30 (Shopee 06:00) แล้วไล่ไปจนข้ามเที่ยงคืน (หลังเที่ยงคืนยังนับเป็นวันเดิม เหมือนในชีต)
@@ -492,27 +495,62 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
   const campaignFor = (date: string, platform: string) =>
     draft.ranges.findLast((r) => r.from <= date && date <= r.to && (r.platform === ALL || r.platform === platform))?.campaign ?? "";
 
-  // สิ่งที่จะบันทึก
-  const changes = useMemo(() => {
-    const create = ours.filter((x) => !x.existing);
-    const campaigns = ours.filter((x) => x.existing?.mc && x.campaignChanged && !x.deleting)
-      .map((x) => ({ mcId: x.existing!.mc!.id, campaign: x.campaign }));
-    const deletes = ours.filter((x) => x.deleting && x.existing && removable(x.existing, release, todayKey())).map((x) => x.existing!);
-    const agencyCreate = items.filter((x) => x.agency && !x.agencyId);
-    const agencyDelete = items.filter((x) => x.agencyId && x.deleting).map((x) => x.agencyId!);
-    // ลงชื่อ Mc ประจำใน slot เดิมที่ยังว่าง
-    const assigns = ours.filter((x) => x.existing?.mc && x.assign && !x.deleting)
-      .map((x) => ({ slotId: x.existing!.mc!.id, personId: x.assign!.id }));
-    const agencyAdjust = Object.entries(draft.adjust).filter(([k, on]) => on !== adjustedSaved.has(k))
-      .map(([k, on]) => ({ agency: k.split("|")[0], date: k.split("|")[1], on }));
-    // เอาชื่อ Mc ออกจาก slot เดิม (slot ยังอยู่) — ส่งรหัส Mc เดิมไปด้วย กันเอาคนที่เพิ่งเปลี่ยนเข้ามาออก
-    const unassigns = ours.filter((x) => x.unassigning && x.existing?.mc?.personId && !x.deleting && canRelease(x.existing, release, todayKey()))
-      .map((x) => ({ slotId: x.existing!.mc!.id, personId: x.existing!.mc!.personId!, item: x }));
-    return {
-      create, campaigns, deletes, agencyCreate, agencyDelete, assigns, agencyAdjust, unassigns,
-      total: create.length + campaigns.length + deletes.length + agencyCreate.length + agencyDelete.length + assigns.length + agencyAdjust.length + unassigns.length,
+  /** Agency ไลฟ์ช่องของแพลตฟอร์มไหน (TDH = TikTok / In house, Infinite, MCN, Vis = Shopee) ใช้แยกสถานะ Adjusted ตามโหมด */
+  const agencyModeOf = useMemo(() => {
+    const map = new Map(columns.filter((c) => c.agency).map((c) => [c.agency!, modeOf(c.platform)]));
+    return (agency: string): Mode => map.get(agency) ?? "tiktok";
+  }, [columns]);
+
+  // สิ่งที่จะบันทึก แยกตามโหมด — ผู้ใช้ขอ 2026-12-08: ปุ่มบันทึกของ TikTok บันทึกเฉพาะ TikTok / ของ Shopee เฉพาะ Shopee
+  const changesBy = useMemo(() => {
+    const build = (m: Mode) => {
+      const its = items.filter((x) => modeOf(x.platform) === m);
+      const our = its.filter((x) => !x.agency);
+      const create = our.filter((x) => !x.existing);
+      const campaigns = our.filter((x) => x.existing?.mc && x.campaignChanged && !x.deleting)
+        .map((x) => ({ mcId: x.existing!.mc!.id, campaign: x.campaign }));
+      const deletes = our.filter((x) => x.deleting && x.existing && removable(x.existing, release, todayKey())).map((x) => x.existing!);
+      const agencyCreate = its.filter((x) => x.agency && !x.agencyId);
+      const agencyDelete = its.filter((x) => x.agencyId && x.deleting).map((x) => x.agencyId!);
+      // ลงชื่อ Mc ประจำใน slot เดิมที่ยังว่าง
+      const assigns = our.filter((x) => x.existing?.mc && x.assign && !x.deleting)
+        .map((x) => ({ slotId: x.existing!.mc!.id, personId: x.assign!.id }));
+      const agencyAdjust = Object.entries(draft.adjust).filter(([k, on]) => on !== adjustedSaved.has(k) && agencyModeOf(k.split("|")[0]) === m)
+        .map(([k, on]) => ({ agency: k.split("|")[0], date: k.split("|")[1], on }));
+      // เอาชื่อ Mc ออกจาก slot เดิม (slot ยังอยู่) — ส่งรหัส Mc เดิมไปด้วย กันเอาคนที่เพิ่งเปลี่ยนเข้ามาออก
+      const unassigns = our.filter((x) => x.unassigning && x.existing?.mc?.personId && !x.deleting && canRelease(x.existing, release, todayKey()))
+        .map((x) => ({ slotId: x.existing!.mc!.id, personId: x.existing!.mc!.personId!, item: x }));
+      // ลงชื่อ Mc ประจำในร่าง (slot ใหม่ที่มีชื่อ + slot เดิมที่ลงชื่อ)
+      const named = our.filter((x) => x.assign && !x.deleting);
+      // slot ใหม่ในร่าง (ของเรา / Agency / ยกเลิกการลบ) ที่ทับกันในช่องเดียวกัน = บันทึกไม่ได้ (ของเดิมที่ทับอยู่แล้ว = เตือนอย่างเดียว)
+      const clashes = its.filter((x) => x.overlap && !x.deleting && (x.agency ? !x.agencyId : !x.existing)).length;
+      return {
+        create, campaigns, deletes, agencyCreate, agencyDelete, assigns, agencyAdjust, unassigns, named, clashes,
+        total: create.length + campaigns.length + deletes.length + agencyCreate.length + agencyDelete.length + assigns.length + agencyAdjust.length + unassigns.length,
+      };
     };
-  }, [items, ours, draft.adjust, adjustedSaved, release]);
+    return { tiktok: build("tiktok"), shopee: build("shopee") };
+  }, [items, draft.adjust, adjustedSaved, release, agencyModeOf]);
+  const changes = changesBy[mode];
+  const otherMode: Mode = mode === "tiktok" ? "shopee" : "tiktok";
+  const otherChanges = changesBy[otherMode];
+
+  /** เอาร่างของโหมด m ออก (หลังบันทึก / ล้างร่าง) ร่างของอีกโหมดอยู่ต่อ · withRanges = ล้างช่วง Campaign ด้วย (มีแต่ฝั่ง TikTok) */
+  function dropMode(d: Draft, m: Mode, withRanges = false): Draft {
+    const keep = (k: string) => keyMode(k) !== m;
+    const pick = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => keep(k)));
+    return {
+      ...d,
+      add: d.add.filter((s) => modeOf(s.platform) !== m),
+      campaign: pick(d.campaign),
+      del: d.del.filter(keep),
+      agencyDel: d.agencyDel.filter(keep),
+      assign: pick(d.assign),
+      unassign: d.unassign.filter(keep),
+      adjust: Object.fromEntries(Object.entries(d.adjust).filter(([k]) => agencyModeOf(k.split("|")[0]) !== m)),
+      ranges: withRanges && m === "tiktok" ? [] : d.ranges,
+    };
+  }
 
   // ---------- ติ๊ก ----------
   // ช่องเดียวกัน (แพลตฟอร์ม + วัน + เวลา) เป็นของเรา (agency = null) หรือของ Agency อย่างใดอย่างหนึ่ง
@@ -878,7 +916,9 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
     }
   }
 
+  /** บันทึกร่างของโหมดที่เปิดอยู่เท่านั้น (ร่างของอีกโหมดอยู่ต่อ บันทึกแยกที่แท็บนั้น) */
   async function save() {
+    const m = mode;
     const { create, campaigns, deletes, agencyCreate, agencyDelete, assigns, agencyAdjust, unassigns } = changes;
     const named = create.filter((s) => s.assign).length + assigns.length;
     // slot ที่มีคนจองแล้ว: บันทึก = เอาคนออก + ลบนัดในปฏิทิน + แจ้งคนนั้น แล้วลบ slot (ต้องเห็นชื่อก่อนยืนยัน)
@@ -888,7 +928,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
     // เอาชื่อ Mc ออก (slot ยังอยู่): บอกชื่อ + วันเวลาก่อนยืนยันเหมือนกัน
     const unassignList = unassigns.slice(0, 8).map(({ item: x }) => `${fmtDayNum(x.date)} ${x.start}–${x.end} ${platformLabel(x.platform)}: ${bookedText({ ...x.existing!, admin: null })}`);
     const ok = await confirm({
-      title: `บันทึกแพลน ${monthLabel(month)}?`,
+      title: `บันทึกแพลน ${MODE_LABEL[m]} ${monthLabel(month)}?`,
       description: (
         <>
           {[
@@ -900,6 +940,11 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
               ? `แพลนในเว็บ (Agency / Shopee) +${agencyCreate.length} / ลบ ${agencyDelete.length} slot (เก็บในเว็บ ไม่ลงชีต)` : "",
             agencyAdjust.length ? `เปลี่ยนสถานะ Agency ${agencyAdjust.length} วัน` : "",
           ].filter(Boolean).join(" · ")}
+          {otherChanges.total ? (
+            <span className="mt-2 block text-xs text-muted-foreground">
+              ร่าง {MODE_LABEL[otherMode]} ({otherChanges.total} รายการ) ไม่ถูกบันทึกรอบนี้ — บันทึกแยกที่แท็บ {MODE_LABEL[otherMode]}
+            </span>
+          ) : null}
           {booked.length ? (
             <span className="mt-2 block rounded-md border border-destructive/40 bg-destructive/5 p-2 text-destructive">
               <b>เอาคนออกและลบ {booked.length} slot ที่มีคนจองแล้ว</b> — ลบนัดในปฏิทิน + แจ้งเตือนคนนั้นให้
@@ -916,7 +961,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
           ) : null}
         </>
       ),
-      confirmText: booked.length || unassigns.length ? `บันทึก + เอาคนออก ${booked.length + unassigns.length} slot` : "บันทึก",
+      confirmText: booked.length || unassigns.length ? `บันทึก ${MODE_LABEL[m]} + เอาคนออก ${booked.length + unassigns.length} slot` : `บันทึก ${MODE_LABEL[m]}`,
       destructive: booked.length + unassigns.length > 0,
     });
     if (!ok) return;
@@ -928,7 +973,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
           release: booked.length > 0,
         }, "DELETE");
         if (!res.ok) throw new Error(res.message);
-        update((d) => ({ ...d, del: [] }));
+        update((d) => ({ ...d, del: d.del.filter((k) => keyMode(k) !== m) }));
         if (res.kept) toast(`มี ${res.kept} slot ที่ไม่ได้ลบ (มีคนจองเข้ามาระหว่างนั้น / ลบนัดในปฏิทินไม่สำเร็จ / ไม่มีสิทธิ์) ลองใหม่อีกครั้ง`, "error");
       }
       if (create.length || campaigns.length || agencyCreate.length || agencyDelete.length || assigns.length || agencyAdjust.length || unassigns.length) {
@@ -951,9 +996,10 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
           toast(`ไลฟ์ชนอุปกรณ์ที่ให้ยืมอยู่: ${res.loanWarnings.join(" | ")} — แจ้งคนจัดการอุปกรณ์แล้ว`, "error");
         }
       }
-      update((d) => ({ ...EMPTY, ranges: d.ranges }));
-      toast(create.length || campaigns.length || deletes.length || assigns.length || unassigns.length
-        ? "บันทึกแล้ว ระบบกำลังเขียนลงชีต (อาจใช้เวลา 1–2 นาที)" : "บันทึกแพลนในเว็บแล้ว");
+      update((d) => dropMode(d, m));
+      const rest = otherChanges.total ? ` · ร่าง ${MODE_LABEL[otherMode]} ยังไม่บันทึก` : "";
+      toast((create.length || campaigns.length || deletes.length || assigns.length || unassigns.length
+        ? `บันทึกแพลน ${MODE_LABEL[m]} แล้ว ระบบกำลังเขียนลงชีต (อาจใช้เวลา 1–2 นาที)` : `บันทึกแพลน ${MODE_LABEL[m]} ในเว็บแล้ว`) + rest);
       reload();
     } catch (err) {
       toast((err as Error).message, "error");
@@ -964,11 +1010,17 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
   }
 
   async function clearDraft() {
-    if (!(await confirm({ title: "ล้างร่างของเดือนนี้ทั้งหมด?", description: "slot ที่บันทึกลงชีตแล้วไม่หาย", confirmText: "ล้างร่าง", destructive: true }))) return;
-    update(() => EMPTY);
+    const m = mode;
+    if (!(await confirm({
+      title: `ล้างร่าง ${MODE_LABEL[m]} ของเดือนนี้?`,
+      description: `slot ที่บันทึกแล้วไม่หาย${otherChanges.total ? ` · ร่าง ${MODE_LABEL[otherMode]} ไม่ถูกล้าง` : ""}`,
+      confirmText: `ล้างร่าง ${MODE_LABEL[m]}`,
+      destructive: true,
+    }))) return;
+    update((d) => dropMode(d, m, true));
   }
 
-  // แสดงเฉพาะโหมดที่เลือก (TikTok / Shopee) ร่างของทั้งสองโหมดบันทึกพร้อมกัน
+  // แสดงเฉพาะโหมดที่เลือก (TikTok / Shopee) ร่างของแต่ละโหมดบันทึกแยกกัน (ปุ่มบันทึกในแถบล่างของโหมดนั้น)
   const shownColumns = columns.filter((c) => modeOf(c.platform) === mode);
   const shownItems = items.filter((x) => modeOf(x.platform) === mode);
   const shownMap = new Map(shownItems.map((x) => [x.key, x]));
@@ -980,8 +1032,8 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
   const agencyNames = [...new Set(agencyLive.map((x) => x.agency!))];
   const days = daysOf(month);
   const overlaps = shownItems.filter((x) => x.overlap).length;
-  // slot ใหม่ในร่าง (ของเรา / Agency / ยกเลิกการลบ) ที่ทับกันในช่องเดียวกัน = บันทึกไม่ได้ (ของเดิมที่ทับอยู่แล้ว = เตือนอย่างเดียว)
-  const newClashes = items.filter((x) => x.overlap && !x.deleting && (x.agency ? !x.agencyId : !x.existing)).length;
+  // slot ใหม่ที่ทับกันของโหมดนี้ = บันทึกโหมดนี้ไม่ได้ (ทับกันได้แค่ในช่องเดียวกัน จึงไม่ข้ามโหมด)
+  const newClashes = changes.clashes;
   const allHours = [...live, ...agencyLive].reduce((h, x) => h + lenOf(x) / 60, 0);
   /** ชั่วโมงรวมของรายการ slot */
   const hrs = (list: { start: string; end: string }[]) => list.reduce((h, x) => h + lenOf(x) / 60, 0);
@@ -1205,33 +1257,52 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE }: { readOnly
         />
       ) : null}
 
-      {changes.total && !readOnly ? (
+      {(changes.total || otherChanges.total) && !readOnly ? (
         <div data-plan-bar className="slot-bar-open app-bar fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] backdrop-blur">
           <div className="mx-auto flex max-w-[1200px] items-center gap-2">
             <div className="min-w-0 flex-1 text-sm">
-              <strong>ร่าง {monthLabel(month)}</strong>
-              <span className="block truncate text-xs text-muted-foreground">
-                {[
-                  changes.create.length ? `+${changes.create.length} slot ใหม่ (${num(hrs(changes.create))} ชม.)` : "",
-                  changes.campaigns.length ? `แก้ Campaign ${changes.campaigns.length}` : "",
-                  changes.deletes.length ? `ลบ ${changes.deletes.length} (-${num(hrs(changes.deletes))} ชม.)` : "",
-                  namedDraft.length ? `ลงชื่อ Mc ประจำ ${namedDraft.length} (${num(hrs(namedDraft))} ชม.)` : "",
-                  changes.unassigns.length ? `เอาชื่อ Mc ออก ${changes.unassigns.length} (${num(hrs(changes.unassigns.map((u) => u.item)))} ชม.)` : "",
-                  changes.agencyCreate.length || changes.agencyDelete.length
-                    ? `แพลนในเว็บ +${changes.agencyCreate.length} (${num(hrs(changes.agencyCreate))} ชม.)${changes.agencyDelete.length ? ` / ลบ ${changes.agencyDelete.length}` : ""}` : "",
-                  changes.agencyAdjust.length ? `เปลี่ยนสถานะ Agency ${changes.agencyAdjust.length} วัน` : "",
-                ].filter(Boolean).join(" · ")} — ยังไม่บันทึกจนกว่าจะกดบันทึก
-              </span>
-              {newClashes ? (
+              {changes.total ? (
+                <>
+                  <strong>ร่าง {MODE_LABEL[mode]} {monthLabel(month)}</strong>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {[
+                      changes.create.length ? `+${changes.create.length} slot ใหม่ (${num(hrs(changes.create))} ชม.)` : "",
+                      changes.campaigns.length ? `แก้ Campaign ${changes.campaigns.length}` : "",
+                      changes.deletes.length ? `ลบ ${changes.deletes.length} (-${num(hrs(changes.deletes))} ชม.)` : "",
+                      changes.named.length ? `ลงชื่อ Mc ประจำ ${changes.named.length} (${num(hrs(changes.named))} ชม.)` : "",
+                      changes.unassigns.length ? `เอาชื่อ Mc ออก ${changes.unassigns.length} (${num(hrs(changes.unassigns.map((u) => u.item)))} ชม.)` : "",
+                      changes.agencyCreate.length || changes.agencyDelete.length
+                        ? `แพลนในเว็บ +${changes.agencyCreate.length} (${num(hrs(changes.agencyCreate))} ชม.)${changes.agencyDelete.length ? ` / ลบ ${changes.agencyDelete.length}` : ""}` : "",
+                      changes.agencyAdjust.length ? `เปลี่ยนสถานะ Agency ${changes.agencyAdjust.length} วัน` : "",
+                    ].filter(Boolean).join(" · ")} — ยังไม่บันทึกจนกว่าจะกด บันทึก {MODE_LABEL[mode]}
+                  </span>
+                </>
+              ) : (
+                <strong>ไม่มีร่าง {MODE_LABEL[mode]}</strong>
+              )}
+              {otherChanges.total ? (
+                <span className="block truncate text-xs text-muted-foreground">
+                  ร่าง {MODE_LABEL[otherMode]} {otherChanges.total} รายการยังไม่บันทึก (บันทึกแยกที่แท็บ {MODE_LABEL[otherMode]})
+                </span>
+              ) : null}
+              {changes.total && newClashes ? (
                 <span className="block text-xs font-semibold text-destructive">
                   มี {newClashes} slot ใหม่ที่เวลาทับกับอีกฝั่งในบัญชีเดียวกัน (กรอบสีส้ม) เอาติ๊กออกก่อนถึงจะบันทึกได้
                 </span>
               ) : null}
             </div>
-            <Button variant="outline" size="lg" disabled={saving} onClick={clearDraft}>ล้างร่าง</Button>
-            <Button size="lg" disabled={saving || !!newClashes} onClick={save}>
-              {saving ? <><Spinner />กำลังบันทึก...</> : "บันทึก"}
-            </Button>
+            {changes.total ? (
+              <>
+                <Button variant="outline" size="lg" disabled={saving} onClick={clearDraft}>ล้างร่าง</Button>
+                <Button size="lg" disabled={saving || !!newClashes} onClick={save}>
+                  {saving ? <><Spinner />กำลังบันทึก...</> : `บันทึก ${MODE_LABEL[mode]}`}
+                </Button>
+              </>
+            ) : (
+              <Button variant="outline" size="lg" onClick={() => writeLocal(MODE_KEY, otherMode)}>
+                ไปที่ {MODE_LABEL[otherMode]}
+              </Button>
+            )}
           </div>
         </div>
       ) : null}

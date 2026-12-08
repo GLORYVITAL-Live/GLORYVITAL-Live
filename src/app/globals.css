@@ -230,6 +230,10 @@
 @media (width >= 64rem) {
   .app-bar { left: var(--side-w, 0px); }
 }
+/* มือถือที่มีแถบเมนูล่าง (Owner · App.tsx data-bottom-nav สูง 55px + ขอบล่างเครื่อง): ยกแถบล่างของหน้าขึ้นเหนือเมนู ไม่ให้ปุ่มบันทึกถูกบัง */
+@media (width < 40rem) {
+  body:has([data-bottom-nav]) .app-bar { bottom: calc(55px + env(safe-area-inset-bottom)); }
+}
 /* โดนัท: แต่ละส่วนวาดตามเข็มนาฬิกา (LiveCharts Donut · pathLength = 100) */
 .donut-arc { animation: donut-arc 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }
 @keyframes donut-arc { from { stroke-dasharray: 0 100; } }
