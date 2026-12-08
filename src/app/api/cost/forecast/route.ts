@@ -4,6 +4,7 @@ import { forecastStatus, lockForecast, unlockForecast, updateForecast } from "@/
 // Forecast ค่าใช้จ่ายในแท็บ "Sum 2" (src/lib/cost-forecast.ts)
 //   GET  ?month=YYYY-MM -> { status } สถานะล็อค + ตัวเลขในชีตตอนนี้
 //   POST { month, action: "update" | "lock" | "unlock" } อัปเดตตามแพลนตอนนี้ / ล็อคเลย / ปลดล็อค (ก่อนวันล็อคเท่านั้น)
+//        action "plan" = หน้าแพลน / เรทเรียกหลังบันทึก (ผู้ใช้ขอ 2026-12-08 ให้ Sum 2 ตามแพลนทันที) ตอบสถานะเสมอ
 // สิทธิ์: ดูได้ = คนที่ดูหน้า Cost ได้ · กดปุ่ม = จัดการ Plan Slot Live ได้ (คนเดียวกับที่ตั้งเรท Agency)
 
 export const maxDuration = 60;
@@ -32,7 +33,12 @@ export async function POST(request: Request) {
       const res = await updateForecast(month, actor);
       if (res.skipped) return fail(res.skipped === "ล็อคแล้ว" ? "Forecast เดือนนี้ล็อคแล้ว" : res.skipped === "เลยวันล็อคแล้ว" ? "เลยวันล็อคแล้ว อัปเดตจากแพลนไม่ได้" : res.skipped);
       if (res.missing) return fail(res.missing);
-      return ok({ written: res.written.length, warnings: res.warnings });
+      return ok({ written: res.written.length, filled: res.filled ?? 0, warnings: res.warnings });
+    }
+    // หลังบันทึกแพลน / เรท: อัปเดตเหมือน update แต่ล็อคแล้ว / ไม่มีคอลัมน์ = ตอบสถานะ ไม่ใช่ error (หน้าเว็บแจ้งเป็นข้อความ)
+    if (body?.action === "plan") {
+      const res = await updateForecast(month, actor);
+      return ok({ written: res.written.length, filled: res.filled ?? 0, warnings: res.warnings, missing: res.missing, skipped: res.skipped ?? null });
     }
     if (body?.action === "lock") {
       const locked = await lockForecast(month, actor);

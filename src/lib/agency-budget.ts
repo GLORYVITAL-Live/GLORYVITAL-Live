@@ -26,6 +26,23 @@ export function parseRate(text: string) {
   return n === 0 ? null : validRate(n) ? n : NaN;
 }
 
+/** เรทของกลุ่มหนึ่งที่ใช้ในเดือนนี้ · from = เดือนที่ตั้งเรทนี้ไว้ (ไม่ใช่เดือนนี้ = ยึดเรทเดือนก่อน) */
+export type MonthRate = { rate: number; from: string };
+
+/**
+ * เรทที่ใช้ในเดือนนี้ของแต่ละกลุ่ม: เรทของเดือนนี้ ไม่ได้ตั้ง = เรทล่าสุดของเดือนก่อนหน้า (ผู้ใช้ขอ 2026-12-08 "ยึดค่ารายชั่วโมงจากเดือนก่อน")
+ *   rows = แถวในตาราง agency_rates (เดือนไหนก็ได้ เดือนหลังจากเดือนนี้ไม่นับ)
+ */
+export function carryRates(rows: { agency: string; month: string; rate: number }[], month: string) {
+  const out = new Map<string, MonthRate>();
+  for (const r of rows) {
+    if (r.month > month || !validRate(r.rate)) continue;
+    const had = out.get(r.agency);
+    if (!had || r.month > had.from) out.set(r.agency, { rate: r.rate, from: r.month });
+  }
+  return out;
+}
+
 export type BudgetRow = { label: string; channel: string; rate: number | null; hours: number };
 
 /** แผ่นงาน "งบ Agency" ในไฟล์ส่งออก เฉพาะกลุ่มที่ตั้งเรท (ไม่มีเลย = null ไม่ต้องมีแผ่นนี้) */

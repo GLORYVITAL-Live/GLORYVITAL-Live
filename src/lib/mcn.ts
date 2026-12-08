@@ -1,4 +1,5 @@
 import "server-only";
+import { ratesOf } from "@/lib/agency-rates";
 import { fetchAll } from "@/lib/data";
 import type { McnClaim } from "@/lib/mcn-calc";
 import { spanLen } from "@/lib/plan-clash";
@@ -26,8 +27,8 @@ export async function mcnClaim(month: string, first: string, last: string): Prom
   const [rows, rate] = await Promise.all([
     fetchAll<Row>((a, b) => db.from("agency_slots").select("platform, live_date, start_time, end_time")
       .eq("agency", MCN).gte("live_date", first).lte("live_date", last).order("id").range(a, b) as never),
-    db.from("agency_rates").select("rate").eq("agency", MCN).eq("month", month).maybeSingle()
-      .then(({ data, error }) => (error || data?.rate === null || data?.rate === undefined ? null : Number(data.rate))),
+    // เรทของเดือนนี้ ไม่ได้ตั้ง = ยึดเรทเดือนก่อน (เหมือนหน้า Cost)
+    ratesOf(month).then((m) => m.get(MCN)?.rate ?? null).catch(() => null),
   ]);
   return {
     month, rate,

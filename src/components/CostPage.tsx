@@ -18,6 +18,7 @@ import { BarChart, ChangeText, Legend } from "@/components/LiveCharts";
 import { TrendSection } from "@/components/CostTrend";
 import { CostYear } from "@/components/CostYear";
 import { CostForecast } from "@/components/CostForecast";
+import { syncForecast } from "@/components/forecast-sync";
 import { McCostView } from "@/components/McCostView";
 import { MonthPicker } from "@/components/MonthPicker";
 import { OnlyPlatform } from "@/components/only-platform";
@@ -156,7 +157,12 @@ function CostMonth({ modes }: { modes?: ReactNode }) {
   const vs = `vs ${prevName}`;
   // ตัวเลขหลักในแถบเดียว (เดิมการ์ดแยกใบ + ไอคอน + กราฟเล็ก) · Cost รวม = ตัวเลขนำ · roll = ตัวเลขหมุนทีละหลัก (Cost รวม / ROI)
   type Kpi = { label: string; value: number | null; format: (n: number) => string; change: KpiChange; note: string; roll?: boolean };
-  const kpis: Kpi[] = [
+  // เดือนที่ยังไม่เริ่ม: ยอดถึงวันนี้เป็น 0 ทุกช่อง (ดูเหมือนไม่ตรงแพลน) → ตัวเลขนำ = ทั้งเดือนตามแพลน เทียบทั้งเดือนของเดือนก่อน
+  const upcoming = !!report.upcoming;
+  const kpis: Kpi[] = upcoming ? [{
+    label: "Cost ทั้งเดือนตามแพลน", value: totals.full, format: baht, change: { cur: totals.full, prev: prev.full, neutral: true },
+    note: `ทีมเรา = Forecast ใน Sum 2 · Agency = เรท × ชั่วโมงในแพลน · ${prevName} ทั้งเดือน ${baht(prev.full)}`, roll: true,
+  }] : [
     {
       label: "Cost รวม", value: totals.cost, format: baht, change: { cur: totals.cost, prev: prev.cost, neutral: true },
       note: [open && totals.full !== totals.cost ? `ทั้งเดือนตามแผน ${baht(totals.full)}` : "", totals.forecast ? `ประมาณการ ${baht(totals.forecast)}` : ""].filter(Boolean).join(" · "),
@@ -216,9 +222,11 @@ function CostMonth({ modes }: { modes?: ReactNode }) {
       <StatStrip
         className="mt-3"
         head={<>
-          {report.upTo !== null
-            ? <>นับถึง {cutText(report.upTo)}{see.gmv && totals.gmv !== null ? " (ไลฟ์ล่าสุดในไฟล์ Export ให้เทียบ GMV ได้ตรงกัน)" : ""} · % {vs} นับถึงเวลาเดียวกัน</>
-            : <>ทั้งเดือน {monthLabel(report.month)} · % เทียบ {monthLabel(report.prevMonth)}</>}
+          {upcoming
+            ? <>{monthLabel(report.month)} ยังไม่เริ่ม · ตัวเลขทั้งเดือนตามแพลน · % เทียบทั้งเดือน {monthLabel(report.prevMonth)}</>
+            : report.upTo !== null
+              ? <>นับถึง {cutText(report.upTo)}{see.gmv && totals.gmv !== null ? " (ไลฟ์ล่าสุดในไฟล์ Export ให้เทียบ GMV ได้ตรงกัน)" : ""} · % {vs} นับถึงเวลาเดียวกัน</>
+              : <>ทั้งเดือน {monthLabel(report.month)} · % เทียบ {monthLabel(report.prevMonth)}</>}
           {totals.agency && !prev.agency ? <span className="block font-semibold text-warning-foreground">{prevName} ยังไม่มีงบ Agency ในยอด Cost ที่เทียบกันจึงดูเพิ่มขึ้นมากกว่าจริง</span> : null}
         </>}
         cells={kpis.map((k) => ({
@@ -289,7 +297,8 @@ function CostMonth({ modes }: { modes?: ReactNode }) {
         </section>
       ) : <StateBox title={`ยังไม่มีค่าใช้จ่ายของ${monthLabel(report.month)}`}>ลองเลือกเดือนอื่น</StateBox>}
 
-      {report.prevRows && (report.rows.length || report.prevRows.length) ? <MomSection report={report} prevName={prevName} /> : null}
+      {/* เดือนที่ยังไม่เริ่ม: ยอดถึงวันนี้เป็น 0 ทุกกลุ่ม เทียบ MoM ไม่มีความหมาย (ดูยอดทั้งเดือนในตารางด้านบน) */}
+      {!upcoming && report.prevRows && (report.rows.length || report.prevRows.length) ? <MomSection report={report} prevName={prevName} /> : null}
 
       <TrendSection key={attempt} trend={trend} see={see} month={month} year={year} />
 
@@ -414,7 +423,7 @@ function MomSection({ report, prevName }: { report: CostReport; prevName: string
   );
 }
 
-/** เรทต่อชั่วโมงของกลุ่มภายนอก (ตั้งแยกแต่ละเดือน) กดบันทึกแล้วตัวเลขทั้งหน้าเปลี่ยนตาม */
+/** เรทต่อชั่วโมงของกลุ่มภายนอก (ตั้งแยกแต่ละเดือน · ไม่ได้ตั้ง = ยึดเรทเดือนก่อน) กดบันทึกแล้วตัวเลขทั้งหน้าเปลี่ยนตาม */
 function AgencyRates({ report, onSaved }: { report: CostReport; onSaved: () => void }) {
   const id = useId();
   const toast = useToast();
@@ -424,7 +433,8 @@ function AgencyRates({ report, onSaved }: { report: CostReport; onSaved: () => v
     const text = typed[g.agency] ?? (g.rate === null ? "" : String(g.rate));
     return { ...g, text, next: parseRate(text) };
   });
-  const changed = rows.filter((g) => !Number.isNaN(g.next) && g.next !== g.rate);
+  // เรทที่ยึดจากเดือนก่อน: ล้างช่องไม่มีผล (ไม่ได้ตั้งของเดือนนี้ไว้อยู่แล้ว) จึงไม่นับเป็นการแก้
+  const changed = rows.filter((g) => !Number.isNaN(g.next) && g.next !== g.rate && !(g.next === null && g.from));
   const bad = rows.some((g) => Number.isNaN(g.next));
 
   async function save() {
@@ -434,6 +444,8 @@ function AgencyRates({ report, onSaved }: { report: CostReport; onSaved: () => v
       if (!res.ok) throw new Error(res.message);
       toast("บันทึกเรท Agency แล้ว");
       onSaved();
+      // เรทเปลี่ยน → สูตรเงินใน Forecast ของ Sum 2 ตาม (ล็อคแล้ว = ไม่แตะ)
+      void syncForecast(report.month, toast).then(onSaved);
     } catch (err) {
       toast((err as Error).message, "error");
     } finally {
@@ -462,13 +474,14 @@ function AgencyRates({ report, onSaved }: { report: CostReport; onSaved: () => v
               {wrong ? "ตัวเลขไม่ถูกต้อง"
                 : !g.next ? `${num(g.hours)} ชม. ในแพลน · ยังไม่ตั้งเรท`
                   : <>฿{g.next.toLocaleString("th-TH")}/ชม. × {num(g.hours)} ชม. = <strong className="text-foreground">{baht(g.next * g.hours)}</strong></>}
+              {g.from && g.next === g.rate ? <> · ยึดเรท{monthLabel(g.from)}</> : null}
             </span>
           </div>
         );
       })}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-          ตั้งเรทแยกแต่ละเดือน · งบเปลี่ยนตามชั่วโมงที่ติ๊กในหน้าแพลน · เก็บในเว็บ ไม่ลงชีต
+          เดือนที่ไม่ได้ตั้ง = ยึดเรทเดือนก่อน แก้เฉพาะเดือนที่เรทเปลี่ยน · งบเปลี่ยนตามชั่วโมงที่ติ๊กในหน้าแพลน · บันทึกแล้ว Forecast ใน Sum 2 ตาม (ก่อนวันล็อค)
         </p>
         <Button disabled={saving || bad || !changed.length} onClick={save}>
           {saving ? <><Spinner />กำลังบันทึก...</> : "บันทึกเรท"}

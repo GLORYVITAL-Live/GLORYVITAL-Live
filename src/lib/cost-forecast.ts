@@ -1,9 +1,10 @@
 // Forecast ค่าใช้จ่ายเดือนหน้าในแท็บ "Sum 2" (ชีตของทีม) — ฟังก์ชันล้วน (เทสได้ · src/lib/cost-forecast-sync.ts อ่าน / เขียนชีต)
 //   ผู้ใช้ขอ 2026-11-19: Forecast ของเดือน M ล็อคไม่เกินสิ้นวันที่ 20 ของเดือนก่อนหน้า (เช่น ธ.ค. ล็อคสิ้นวันที่ 20 พ.ย.)
 //     หลังล็อค เว็บไม่แตะคอลัมน์ Forecast ของเดือนนั้นอีก แพลนที่เปลี่ยนทีหลังไปอยู่ใน Actual
-//   ก่อนล็อค เว็บอัปเดตคอลัมน์ Forecast ตามแพลนทุกวัน: ตาราง HR = ชั่วโมง · ตาราง THB = สูตร เรท × ชั่วโมง
-//     Agency ใช้เรทในเว็บ (หน้า Cost / ROI) · In-house ใช้เรทเดิมในสูตรของชีต (ผู้ใช้เลือก)
-//     แถว Admin / Total / Target / Plan vs Target ไม่แตะ (สูตร / ตัวเลขของทีม)
+//   ก่อนล็อค เว็บอัปเดตคอลัมน์ Forecast ตามแพลน: ทุกครั้งที่บันทึกแพลน / เรท (ผู้ใช้ขอ 2026-12-08) + ทุกวัน 23:00
+//     ตาราง HR = ชั่วโมง · ตาราง THB = สูตร เรท × ชั่วโมง (ช่องเหล่านี้เขียนทับได้)
+//     Agency ใช้เรทในเว็บ (หน้า Cost / ROI · ไม่ได้ตั้ง = ยึดเรทเดือนก่อน) · In-house ใช้เรทเดิมในสูตรของชีต (ผู้ใช้เลือก)
+//     แถว Admin / Total / Target / Plan vs Target / HR/THB: ไม่เขียนทับ · ช่องที่ยังว่างเติมตาม Forecast เดือนก่อน (เลื่อนคอลัมน์ในสูตรให้)
 //   ล็อคแล้วเก็บตัวเลขชุดนั้นในเว็บ (ตาราง cost_forecasts) หน้า Cost ใช้ชุดที่ล็อคแทนตัวเลขในชีต
 
 import { hasBudget } from "@/lib/agency-budget";
@@ -29,10 +30,13 @@ export const lockDue = (month: string, now: number) => now >= lockAt(month);
 
 // ---------- ชั่วโมงจากแพลน ----------
 
-export type ForecastSlot = { platform: string; shopeeTab: boolean; start: string; end: string; salaried: boolean };
+/** คิว Mc ทีมเรา · assigned = มีชื่อ Mc แล้ว (ไม่ส่ง = ดูจาก salaried) */
+export type ForecastSlot = { platform: string; shopeeTab: boolean; start: string; end: string; salaried: boolean; assigned?: boolean };
 export type ForecastAgencySlot = { agency: string; platform: string; start: string; end: string };
 export type ForecastHours = {
   shopeeInHouse: number; tiktokInHouse: number; tiktokFulltime: number;
+  /** มีคิว TikTok ที่ลงชื่อ Mc แล้วอย่างน้อยหนึ่งคิว · ยังไม่มีเลย = ยังรู้ชั่วโมง Fulltime ไม่ได้ (ใช้ตัวเลขเดิม / เดือนก่อนในชีต) */
+  tiktokAssigned: boolean;
   agencies: { agency: string; app: "Shopee" | "TikTok"; hours: number }[];
 };
 
@@ -46,28 +50,34 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * ชั่วโมงในแพลนของเดือน: คิวของ Mc ทีมเรา (slot ที่ไม่ถูกยกเลิก รวมที่ยังไม่มีคนจอง) + แพลนของกลุ่มภายนอก
- *   Mc ประจำ (เงินเดือน) = TikTok Fulltime · แพลนกลุ่ม "In house" ไม่นับซ้ำ (เป็นคิวของทีมเราเอง)
+ *   Mc ประจำ (เงินเดือน) = TikTok Fulltime
+ *   Shopee In-house = แพลนกลุ่ม "In house" ในแท็บ Shopee (ผู้ใช้แพลน Shopee ที่นั่น · 2026-12-08)
+ *     เดือนที่ไม่มีแพลนนี้ = คิว Mc Shopee (แท็บ MC Shopee) แทน · ไม่นับสองทางซ้ำกัน
  */
 export function forecastHours(mc: ForecastSlot[], agency: ForecastAgencySlot[]): ForecastHours {
-  let shopeeInHouse = 0, tiktokInHouse = 0, tiktokFulltime = 0;
+  let shopeeQueue = 0, shopeePlan = 0, tiktokInHouse = 0, tiktokFulltime = 0, tiktokAssigned = false;
   for (const s of mc) {
     const h = hoursOf(s.start, s.end);
-    if (s.shopeeTab || isShopeePlatform(s.platform)) shopeeInHouse += h;
+    if (s.shopeeTab || isShopeePlatform(s.platform)) shopeeQueue += h;
     else {
       tiktokInHouse += h;
       if (s.salaried) tiktokFulltime += h;
+      if (s.assigned ?? s.salaried) tiktokAssigned = true;
     }
   }
   const groups = new Map<string, { agency: string; app: "Shopee" | "TikTok"; hours: number }>();
   for (const s of agency) {
-    if (/^in\s*house$/i.test(s.agency.trim())) continue;
+    if (/^in\s*house$/i.test(s.agency.trim())) {
+      if (isShopeePlatform(s.platform)) shopeePlan += hoursOf(s.start, s.end);
+      continue;
+    }
     const app = isShopeePlatform(s.platform) ? "Shopee" : "TikTok";
     const g = groups.get(`${s.agency}|${app}`) ?? { agency: s.agency, app, hours: 0 };
     g.hours += hoursOf(s.start, s.end);
     groups.set(`${s.agency}|${app}`, g);
   }
   return {
-    shopeeInHouse: round2(shopeeInHouse), tiktokInHouse: round2(tiktokInHouse), tiktokFulltime: round2(tiktokFulltime),
+    shopeeInHouse: round2(shopeePlan > 0 ? shopeePlan : shopeeQueue), tiktokInHouse: round2(tiktokInHouse), tiktokFulltime: round2(tiktokFulltime), tiktokAssigned,
     agencies: [...groups.values()].map((g) => ({ ...g, hours: round2(g.hours) })).sort((a, b) => a.agency.localeCompare(b.agency)),
   };
 }
@@ -81,7 +91,8 @@ export type ForecastGrid = {
   formulas: unknown[][];
 };
 export type ForecastWrite = { cell: string; value: string | number; label: string };
-export type ForecastPlan = { writes: ForecastWrite[]; warnings: string[]; missing: string | null };
+/** filled = ช่องว่างที่เติมตาม Forecast เดือนก่อน (อยู่ใน writes ด้วย) */
+export type ForecastPlan = { writes: ForecastWrite[]; warnings: string[]; missing: string | null; filled: number };
 
 const text = (v: unknown) => String(v ?? "").trim();
 /** เลขคอลัมน์ (0 = A) -> ตัวอักษร */
@@ -91,6 +102,27 @@ export function colLetter(i: number) {
   return s;
 }
 const a1 = (col: number, row: number) => `${colLetter(col)}${row + 1}`;
+/** ตัวอักษรคอลัมน์ -> เลข (A = 0) */
+const colIndex = (letters: string) => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+
+/**
+ * ค่าในช่องของเดือนก่อน -> ค่าที่จะใส่ในคอลัมน์ใหม่ (เหมือนคัดลอกวางในชีต: อ้างอิงคอลัมน์เลื่อนตาม by · มี $ = ไม่เลื่อน)
+ *   สูตรที่อ้างแท็บอื่น / มีข้อความในเครื่องหมายคำพูด / เลื่อนแล้วหลุดซ้ายสุด = null (ไม่คัดลอก)
+ */
+export function shiftFormula(v: unknown, by: number): string | number | null {
+  if (typeof v === "number") return v;
+  const t = text(v);
+  if (!t.startsWith("=")) return t;
+  if (/[!"']/.test(t)) return null;
+  let bad = false;
+  const out = t.replace(/(?<![A-Za-z_$])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\w(])/g, (m, abs: string, letters: string, rowAbs: string, row: string) => {
+    if (abs) return m;
+    const i = colIndex(letters) + by;
+    if (i < 0) { bad = true; return m; }
+    return `${colLetter(i)}${rowAbs}${row}`;
+  });
+  return bad ? null : out;
+}
 
 /** ชื่อแถวในชีต -> ชื่อกลุ่มในเว็บ (ตาราง agency_slots / agency_rates) */
 function agencyOf(label: string) {
@@ -152,6 +184,15 @@ const sheetLabel = (month: string) => {
 function layout(values: unknown[][]) {
   const headers = values.flatMap((r, i) => ((r ?? []).slice(1).some((c) => sheetMonth(c)) ? [i] : []));
   const tableAt = (name: string) => headers.find((i) => text(values[i]?.[0]).toUpperCase() === name);
+  /** แถวข้อมูลทั้งหมดของตาราง (รวมแถวรวม / เป้า / Admin) ไม่นับแถวหัว "Actual / Forecast" ของตารางถัดไป */
+  const rowsOf = (start: number) => {
+    const end = headers.find((h) => h > start) ?? values.length;
+    const out: number[] = [];
+    for (let r = start + 1; r < end; r++) {
+      if (!(values[r] ?? []).some((c) => /^(actual|forecast)$/i.test(text(c)))) out.push(r);
+    }
+    return out;
+  };
   const forecastCol = (i: number, m: string) =>
     (values[i] ?? []).findIndex((c, col) => col > 0 && sheetMonth(c) === m && text(values[i - 1]?.[col]).toLowerCase() === "forecast");
   /** แถวในตาราง (ถึงก่อนหัวตารางถัดไป) พร้อม key ของบรรทัด (ไม่นับแถวรวม / เป้า / Admin) */
@@ -167,7 +208,7 @@ function layout(values: unknown[][]) {
     }
     return out;
   };
-  return { tableAt, forecastCol, linesOf };
+  return { tableAt, forecastCol, linesOf, rowsOf };
 }
 
 /** ชั่วโมงไลฟ์รวมใน Forecast ของเดือนนี้ (ตาราง HR · Shopee + TikTok ทุกกลุ่มรวม Vis · ไม่นับ Admin = แถว "Total all" ในชีต) */
@@ -186,17 +227,21 @@ export function sheetForecastHours(values: unknown[][], month: string) {
 export function forecastWrites(grid: ForecastGrid, month: string, hours: ForecastHours, rates: Map<string, number>): ForecastPlan {
   const { values, formulas } = grid;
   const label = sheetLabel(month);
-  const { tableAt, forecastCol, linesOf } = layout(values);
+  const { tableAt, forecastCol, linesOf, rowsOf } = layout(values);
   const thb = tableAt("THB"), hr = tableAt("HR");
-  const none = (missing: string): ForecastPlan => ({ writes: [], warnings: [], missing });
+  const none = (missing: string): ForecastPlan => ({ writes: [], warnings: [], missing, filled: 0 });
   if (thb === undefined || hr === undefined) return none('ไม่พบตาราง THB / HR ในแท็บ "Sum 2"');
   const thbCol = forecastCol(thb, month), hrCol = forecastCol(hr, month);
   if (thbCol < 0 || hrCol < 0) return none(`แท็บ "Sum 2" ยังไม่มีคอลัมน์ Forecast ${label}`);
-  const prevThbCol = forecastCol(thb, shiftMonth(month, -1));
+  const prevMonth = shiftMonth(month, -1);
+  const prevThbCol = forecastCol(thb, prevMonth);
 
   const writes: ForecastWrite[] = [];
   const warnings: string[] = [];
+  /** ช่องที่ตัวเลขมาจากแพลน (เขียนทับได้) — ช่องอื่นเว็บเติมให้เฉพาะตอนยังว่าง */
+  const owned = new Set<string>();
   const put = (col: number, row: number, value: string | number, what: string) => {
+    owned.add(a1(col, row));
     if (!same(formulas[row]?.[col], value)) writes.push({ cell: a1(col, row), value, label: what });
   };
 
@@ -212,6 +257,8 @@ export function forecastWrites(grid: ForecastGrid, month: string, hours: Forecas
       lineHours.set(l.key, hours.shopeeInHouse);
       put(hrCol, l.row, hours.shopeeInHouse, `ชม. ${l.label} (Shopee)`);
     } else if (l.key === "tiktok|fulltime") {
+      // ยังไม่มีคิวไหนลงชื่อ Mc = ยังไม่รู้ชั่วโมง Mc ประจำ: ไม่เขียนทับ (ช่องว่าง = เติมจากเดือนก่อนด้านล่าง)
+      if (!hours.tiktokAssigned) continue;
       lineHours.set(l.key, hours.tiktokFulltime);
       put(hrCol, l.row, hours.tiktokFulltime, `ชม. ${l.label}`);
     } else if (l.key === "tiktok|partime") {
@@ -252,7 +299,27 @@ export function forecastWrites(grid: ForecastGrid, month: string, hours: Forecas
     }
     if (rate !== null) put(thbCol, l.row, `=${rate}*${a1(hrCol, row)}`, `เงิน ${l.label} (${rate}/ชม.)`);
   }
-  return { writes, warnings, missing: null };
+
+  // ช่องอื่นของคอลัมน์ Forecast เดือนนี้ที่ยังว่าง (Admin / ยอดรวม / สัดส่วน HR/THB / Fulltime ที่ยังไม่รู้):
+  //   ยึดจาก Forecast เดือนก่อน เหมือนคัดลอกคอลัมน์ในชีต (ผู้ใช้ขอ 2026-12-08) · ช่องที่มีค่าแล้วไม่แตะ
+  let filled = 0;
+  for (const name of ["THB", "HR", "HR/THB"]) {
+    const head = tableAt(name);
+    if (head === undefined) continue;
+    const col = forecastCol(head, month), prev = forecastCol(head, prevMonth);
+    if (col < 0 || prev < 0) continue;
+    for (const row of rowsOf(head)) {
+      const cell = a1(col, row);
+      if (owned.has(cell) || text(formulas[row]?.[col]) !== "" || text(values[row]?.[col]) !== "") continue;
+      const src = formulas[row]?.[prev];
+      if (text(src) === "") continue;
+      const value = shiftFormula(src, col - prev);
+      if (value === null) continue;
+      writes.push({ cell, value, label: `เติมจาก Forecast ${sheetLabel(prevMonth)} (${text(values[row]?.[0]) || name})` });
+      filled++;
+    }
+  }
+  return { writes, warnings, missing: null, filled };
 }
 
 // ---------- ชุดที่ล็อคแล้ว ----------

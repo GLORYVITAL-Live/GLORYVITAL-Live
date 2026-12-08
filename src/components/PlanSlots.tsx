@@ -11,6 +11,7 @@ import {
 } from "@/components/shared";
 import { DatePicker, DateRangePicker, MonthPicker, TimePicker } from "@/components/date-picker";
 import { ExportMenu } from "@/components/ExportMenu";
+import { syncForecast } from "@/components/forecast-sync";
 import { RoomSheetButton } from "@/components/RoomSheetButton";
 import { agencyCampaign, agencySheet, agencyStatus, clock, dayEn, hmText, mergeRanges } from "@/lib/agency-sheet";
 import type { Cell, ExportBook, ExportSheet, RowStyle } from "@/lib/export";
@@ -1026,6 +1027,10 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
       toast((create.length || campaigns.length || deletes.length || assigns.length || unassigns.length
         ? `บันทึกแพลน ${MODE_LABEL[m]} แล้ว ระบบกำลังเขียนลงชีต (อาจใช้เวลา 1–2 นาที)` : `บันทึกแพลน ${MODE_LABEL[m]} ในเว็บแล้ว`) + rest);
       reload();
+      // ชั่วโมงในแพลนเปลี่ยน → Forecast ใน Sum 2 ตามทันที (หน้า Cost ตรงกับแพลน · ไม่รอรอบ 23:00) · แก้แค่ Campaign / Adjusted = ไม่ต้อง
+      if (create.length || deletes.length || agencyCreate.length || agencyDelete.length || assigns.length || unassigns.length) {
+        void syncForecast(month, toast);
+      }
     } catch (err) {
       toast((err as Error).message, "error");
       reload();

@@ -54,14 +54,16 @@ export type CostReport = {
   month: string; prevMonth: string;
   /** เดือนที่ยังไม่จบ: จุดตัด (ms) · เดือนที่จบแล้ว = null */
   upTo: number | null;
+  /** เดือนที่ยังไม่เริ่ม (แพลนล่วงหน้า): ยอดถึงวันนี้เป็น 0 หมด ดูยอดทั้งเดือนตามแพลนแทน · เซิร์ฟเวอร์เก่าไม่ส่ง = ไม่ใช่ */
+  upcoming?: boolean;
   see: CostSee;
   rows: CostRow[]; totals: CostTotals; prev: CostTotals;
   /** แถวของเดือนก่อน (นับถึงเวลาเดียวกันถ้าเดือนนี้ยังไม่จบ) ไว้เทียบ MoM รายกลุ่ม · เซิร์ฟเวอร์เก่ายังไม่ส่ง = ไม่มี */
   prevRows?: CostRow[];
   /** คิวที่ไลฟ์แล้วแต่ไม่อยู่ในยอด: Mc / Admin ประจำ · ยังไม่ได้ตั้งค่าจ้าง */
   salaried: number; unrated: number;
-  /** กลุ่มภายนอกของเดือนนี้ (ช่องใส่เรท) · ไม่มีสิทธิ์ = ว่าง */
-  agencies: { agency: string; label: string; rate: number | null; hours: number }[];
+  /** กลุ่มภายนอกของเดือนนี้ (ช่องใส่เรท) · ไม่มีสิทธิ์ = ว่าง · from = เดือนนี้ไม่ได้ตั้งเรท ใช้เรทของเดือนนั้นแทน */
+  agencies: { agency: string; label: string; rate: number | null; hours: number; from?: string }[];
   /** ชีตของทีม: ready = ตั้งลิงก์แล้ว · error = อ่านไม่ได้ (ใช้ตัวเลขระบบแทน) */
   sheet: { ready: boolean; error: string | null };
 };
@@ -87,9 +89,14 @@ export function costCut(now: number, last: string, sessions: { startedAt: string
   return sessions?.length ? Math.min(now, Math.max(...sessions.map(startedAtMs))) : now;
 }
 
-export function costRows({ summary, plan, rates, sessions, spans, cut, see, sheet }: {
+export function costRows({ summary, plan, rates, sessions, spans, cut, see, sheet, upcoming = false }: {
   /** ยอดของเดือนนี้จากชีตของทีม · ไม่ส่ง = ใช้ตัวเลขระบบอย่างเดียว */
   sheet?: CostSheetEntry[] | null;
+  /**
+   * เดือนที่ยังไม่เริ่ม: ค่าจ้าง Mc / Admin ในระบบมีแค่คิวที่จองแล้ว (slot ที่แพลนไว้แต่ยังว่างไม่มีเงิน)
+   *   ยอดทั้งเดือนของทีมเราใช้ Forecast ในชีต (เขียนจากแพลนตอนบันทึก) แทน · Agency ยังใช้เรท × ชั่วโมงในแพลน (ตามแพลนล่าสุด)
+   */
+  upcoming?: boolean;
   summary: PayData & { details: OwnerDetail[] };
   /** แพลนของกลุ่มในเดือนนี้ */
   plan: CostPlanSlot[];
@@ -160,8 +167,8 @@ export function costRows({ summary, plan, rates, sessions, spans, cut, see, shee
         r.planHours = hours;
         r.rate = hours ? amount / hours : null;
       }
-    } else if (!closed && e.forecast && !(current && fulls.get(current)![e.kind])) {
-      // เดือนที่ยังไม่จบและระบบไม่มีแผนของกลุ่มนี้: ลงเฉพาะยอดทั้งเดือน ไม่ปนกับยอดถึงวันนี้
+    } else if (!closed && e.forecast && (!(current && fulls.get(current)![e.kind]) || (upcoming && e.kind !== "agency"))) {
+      // เดือนที่ยังไม่จบและระบบไม่มีแผนของกลุ่มนี้ (หรือเดือนที่ยังไม่เริ่ม ฝั่งทีมเรา): ลงเฉพาะยอดทั้งเดือน ไม่ปนกับยอดถึงวันนี้
       const r = rowOf(e.app, e.owner);
       fulls.get(r)![e.kind] = e.forecast;
       r.sources[e.kind] = "forecast";

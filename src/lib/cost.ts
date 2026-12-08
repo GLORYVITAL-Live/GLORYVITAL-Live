@@ -1,9 +1,10 @@
 import "server-only";
-import { hasBudget } from "@/lib/agency-budget";
+import { hasBudget, type MonthRate } from "@/lib/agency-budget";
+import { rateMapOf, ratesOf } from "@/lib/agency-rates";
 import { monthRange } from "@/lib/api";
 import { costCut, costRows, costTotals, visibleRows, type CostPlanSlot, type CostPoint, type CostReport, type CostRow, type CostSee } from "@/lib/cost-calc";
 import { withLockedForecasts } from "@/lib/cost-forecast";
-import { lockedForecasts } from "@/lib/cost-forecast-sync";
+import { lockedForecasts, sheetWrittenAt } from "@/lib/cost-forecast-sync";
 import { parseCommitHours, parseCostSheet, sheetCoversPay, type CommitCell, type CostSheetEntry } from "@/lib/cost-sheet";
 import { sameTimePrevMonth } from "@/lib/dashboard-calc";
 import { fetchAll, ownerSummary } from "@/lib/data";
@@ -43,7 +44,10 @@ async function readCostSheet(): Promise<{ months: Map<string, CostSheetEntry[]>;
   if (!raw) return { months: none, commit: [], ready: false, error: null };
   const id = spreadsheetIdOf(raw);
   if (!id) return { months: none, commit: [], ready: true, error: "ลิงก์ชีตค่าใช้จ่ายไม่ถูกต้อง (settings.cost_sheet_id)" };
-  if (sheetCache?.id === id && Date.now() - sheetCache.at < SHEET_TTL) return { months: sheetCache.months, commit: sheetCache.commit, ready: true, error: null };
+  // เว็บเพิ่งเขียน Forecast ลงชีต (บันทึกแพลน / เรท) = อ่านใหม่เลย ไม่รอครบ 5 นาที
+  if (sheetCache?.id === id && Date.now() - sheetCache.at < SHEET_TTL && sheetCache.at > sheetWrittenAt()) {
+    return { months: sheetCache.months, commit: sheetCache.commit, ready: true, error: null };
+  }
   try {
     const api = sheetsApi();
     const meta = await api.spreadsheets.get({ spreadsheetId: id, fields: "sheets.properties.title" });
@@ -79,12 +83,8 @@ async function monthData(month: string | null, see: CostSee, skipPay = false) {
       : NO_PAY,
     fetchAll<PlanRow>((a, b) => db.from("agency_slots").select("agency, platform, live_date, start_time, end_time")
       .gte("live_date", addDays(first, -1)).lte("live_date", last).order("id").range(a, b) as never),
-    see.agency
-      ? db.from("agency_rates").select("agency, rate").eq("month", key).then(({ data, error }) => {
-        if (error) throw new Error(error.message);
-        return data ?? [];
-      })
-      : [],
+    // เรทของเดือนนี้ ไม่ได้ตั้ง = ยึดเรทเดือนก่อน (src/lib/agency-rates.ts)
+    see.agency ? ratesOf(key) : new Map<string, MonthRate>(),
     // อ่านไฟล์ Export ไม่ได้ = ไม่แสดง GMV (ค่าใช้จ่ายยังแสดง) · ดูได้เฉพาะช่องทางเดียว = เฉพาะไลฟ์ของช่องทางนั้น (แถวอีกช่องทางไม่มี GMV)
     see.gmv
       ? loadSessions(new Date(Date.parse(`${first}T00:00:00+07:00`)).toISOString(), new Date(Date.parse(`${addDays(last, 1)}T00:00:00+07:00`)).toISOString())
@@ -94,7 +94,7 @@ async function monthData(month: string | null, see: CostSee, skipPay = false) {
   const plan: CostPlanSlot[] = planRows.filter((x) => x.live_date >= first).map((x) => (
     { agency: x.agency, platform: x.platform, date: x.live_date, start: x.start_time.slice(0, 5), end: x.end_time.slice(0, 5) }
   ));
-  return { range, summary, plan, rates: new Map(rateRows.map((x) => [x.agency as string, Number(x.rate)])), sessions, spans: planRows.map(ownerSpanOf) };
+  return { range, summary, plan, rates: rateMapOf(rateRows), rateFrom: rateRows, sessions, spans: planRows.map(ownerSpanOf) };
 }
 
 /** ยอดรวม · ดู GMV ได้เฉพาะช่องทางเดียว = ไม่มี GMV รวม (ค่าใช้จ่ายรวมทุกช่องทาง หารกันแล้ว ROI ผิด) */
@@ -110,20 +110,32 @@ export async function costReport(month: string | null, see: CostSee): Promise<Co
   const prev = await monthData(prevKey, see);
   const cut = costCut(Date.now(), cur.range.last, cur.sessions);
   const prevCut = cut === Infinity ? Infinity : sameTimePrevMonth(cut, prev.range.last)[0];
-  const { rows: allRows, salaried, unrated } = costRows({ ...cur, cut, see, sheet: sheet.months.get(cur.range.key) });
+  // เดือนที่ยังไม่เริ่ม: ค่าจ้างทีมเรายังมีแค่คิวที่จองแล้วบางส่วน ยอดทั้งเดือนใช้ Forecast ตามแพลนในชีตแทน (cost-calc.ts)
+  const upcoming = cut < Date.parse(`${cur.range.first}T00:00:00+07:00`);
+  const { rows: allRows, salaried, unrated } = costRows({ ...cur, cut, see, sheet: sheet.months.get(cur.range.key), upcoming });
   const rows = visibleRows(allRows, see);
   // เดือนก่อนนับถึงเวลาเดียวกัน: ยอดในชีตเป็นยอดทั้งเดือน เทียบกันไม่ได้ ใช้ตัวเลขระบบ
-  const prevRows = visibleRows(costRows({ ...prev, cut: prevCut, see, sheet: prevCut === Infinity ? sheet.months.get(prevKey) : null }).rows, see);
+  //   เดือนนี้ยังไม่เริ่ม = เทียบยอดทั้งเดือนตามแพลน: เดือนก่อนคิดแบบเดียวกับที่หน้าของเดือนนั้นแสดง (รวม Forecast ในชีต)
+  const prevOwnCut = costCut(Date.now(), prev.range.last, prev.sessions);
+  const prevRows = visibleRows((upcoming
+    ? costRows({
+      ...prev, cut: prevOwnCut, see, sheet: sheet.months.get(prevKey),
+      upcoming: prevOwnCut < Date.parse(`${prev.range.first}T00:00:00+07:00`),
+    })
+    : costRows({ ...prev, cut: prevCut, see, sheet: prevCut === Infinity ? sheet.months.get(prevKey) : null })).rows, see);
   // ช่องใส่เรท: กลุ่มในแพลนของเดือนนี้ + กลุ่มที่เคยตั้งเรทไว้ (ชั่วโมงตามแพลน ไม่ใช่ชั่วโมงในชีต)
   const hours = new Map<string, number>();
   for (const s of cur.plan) if (hasBudget(s.agency)) hours.set(s.agency, (hours.get(s.agency) ?? 0) + spanLen(s) / 60);
   const names = new Set([...hours.keys(), ...cur.rates.keys()].filter((a) => !see.hideOwners?.includes(a)));
   return {
-    month: cur.range.key, prevMonth: prevKey, upTo: cut === Infinity ? null : cut, see,
+    month: cur.range.key, prevMonth: prevKey, upTo: cut === Infinity ? null : cut, upcoming, see,
     rows, totals: scopedTotals(rows, see), prev: scopedTotals(prevRows, see), prevRows,
     salaried, unrated,
     agencies: see.agency
-      ? [...names].sort().map((agency) => ({ agency, label: ownerText(agency), rate: cur.rates.get(agency) ?? null, hours: hours.get(agency) ?? 0 }))
+      ? [...names].sort().map((agency) => {
+        const from = cur.rateFrom.get(agency)?.from;
+        return { agency, label: ownerText(agency), rate: cur.rates.get(agency) ?? null, hours: hours.get(agency) ?? 0, ...(from && from !== cur.range.key ? { from } : {}) };
+      })
       : [],
     sheet: { ready: sheet.ready, error: sheet.error },
   };

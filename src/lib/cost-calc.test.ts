@@ -193,6 +193,16 @@ describe("ตัวเลขจากชีตของทีม", () => {
     const { rows } = run({ summary: summaryOf([mc, mcLater]), sheet: [entry("TikTok", null, "mc", null, 9000)] });
     expect(find(rows, null)).toMatchObject({ mc: 200, full: 500 });
   });
+  test("เดือนที่ยังไม่เริ่ม: ทีมเรายังจองไม่ครบ ยอดทั้งเดือนใช้ Forecast ตามแพลน · Agency ยังใช้เรท × แพลน", () => {
+    const early = at("2026-10-25", "12:00");
+    const { rows } = run({
+      summary: summaryOf([mcLater]), cut: early, upcoming: true,
+      plan: [plan("TDH", "2026-11-03", "10:00", "12:00")], rates: new Map([["TDH", 1000]]),
+      sheet: [entry("TikTok", null, "mc", null, 9000), entry("TikTok", "TDH", "agency", null, 5000, null, 5)],
+    });
+    expect(find(rows, null)).toMatchObject({ mc: 0, full: 9000, sources: { mc: "forecast" } });
+    expect(find(rows, "TDH")).toMatchObject({ agency: 0, full: 2000, rate: 1000, planHours: 2 });
+  });
   test("Actual ของ Admin แทนยอดระบบ · ค่ารถที่ระบบคิดไม่นับซ้ำ เว้นแต่ชีตกรอกค่าเดินทาง", () => {
     const admin = detail("Admin", "แอน", "2026-11-01", 4, { travel: 80 });
     const blank = run({ summary: summaryOf([admin]), cut: Infinity, sheet: [entry("TikTok", null, "admin", 700, null)] }).rows;

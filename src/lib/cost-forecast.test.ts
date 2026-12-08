@@ -1,8 +1,10 @@
 // เทส Forecast ในแท็บ Sum 2: วันล็อค / ชั่วโมงจากแพลน / ช่องที่ต้องเขียน / ชุดที่ล็อค (bun test)
 //   ตัวเลขทั้งหมดเป็นตัวเลขสมมติ (repo เป็น public ไม่ใส่เรท / ยอดจริงของทีม)
 import { describe, expect, test } from "bun:test";
+import { carryRates } from "@/lib/agency-budget";
 import {
-  bkkMonth, colLetter, forecastEntriesOf, forecastHours, forecastTotal, forecastWrites, lockAt, lockDue, rateInFormula, sheetForecastHours, withLockedForecasts,
+  bkkMonth, colLetter, forecastEntriesOf, forecastHours, forecastTotal, forecastWrites, lockAt, lockDue, rateInFormula, sheetForecastHours, shiftFormula,
+  withLockedForecasts,
 } from "@/lib/cost-forecast";
 import { parseCostSheet } from "@/lib/cost-sheet";
 
@@ -65,7 +67,6 @@ const hours = forecastHours(
     ...Array.from({ length: 250 }, () => ({ platform: "GLORY MALL", shopeeTab: false, start: "09:30", end: "11:30", salaried: false })), // 500
   ],
   [
-    { agency: "In house", platform: "Shopee", start: "00:00", end: "10:00" }, // ทีมเรา ไม่นับซ้ำ
     { agency: "Infinite", platform: "Shopee", start: "06:00", end: "12:00" },
     { agency: "MCN", platform: "Shopee", start: "12:00", end: "16:00" },
     { agency: "Vis", platform: "Shopee", start: "16:00", end: "18:00" },
@@ -83,10 +84,20 @@ describe("Forecast Sum 2", () => {
     expect(bkkMonth(bkk("2026-12-05T10:00:00"), 1)).toBe("2027-01");
   });
 
-  test("ชั่วโมงจากแพลน: Shopee / TikTok / Fulltime / กลุ่มภายนอก (ไม่นับ In house ซ้ำ)", () => {
-    expect(hours.shopeeInHouse).toBe(300);
+  test("ชั่วโมงจากแพลน: Shopee / TikTok / Fulltime / กลุ่มภายนอก", () => {
+    expect(hours.shopeeInHouse).toBe(300); // ไม่มีแพลน In house = คิว Mc Shopee
     expect(hours.tiktokInHouse).toBe(600);
     expect(hours.tiktokFulltime).toBe(100);
+    expect(hours.tiktokAssigned).toBe(true);
+    // มีแพลน In house ในแท็บ Shopee = ใช้แพลน (ไม่บวกคิว Mc Shopee ซ้ำ) · ยังไม่มีคิวไหนลงชื่อ Mc = ไม่รู้ Fulltime
+    const planned = forecastHours(
+      [
+        { platform: "Shopee", shopeeTab: true, start: "10:00", end: "20:00", salaried: false },
+        { platform: "GLORY MALL", shopeeTab: false, start: "09:30", end: "11:30", salaried: false, assigned: false },
+      ],
+      [{ agency: "In house", platform: "Shopee", start: "00:00", end: "04:00" }, { agency: "In house", platform: "Shopee", start: "20:00", end: "02:00" }],
+    );
+    expect(planned).toMatchObject({ shopeeInHouse: 10, tiktokInHouse: 2, tiktokAssigned: false, agencies: [] });
     expect(hours.agencies).toEqual([
       { agency: "Infinite", app: "Shopee", hours: 6 },
       { agency: "MCN", app: "Shopee", hours: 4 },
@@ -119,6 +130,61 @@ describe("Forecast Sum 2", () => {
     expect(cells).not.toContain("C4");
     expect(cells).not.toContain("C5"); // =1000*C26 เดิม
     expect(plan.warnings.some((x) => x.includes("Infinite") && x.includes("1000"))).toBe(true);
+  });
+
+  test("เดือนใหม่ที่คอลัมน์ยังว่าง: ช่องจากแพลนเขียนตามแพลน · ช่องอื่นเติมตาม Forecast เดือนก่อน (เลื่อนคอลัมน์) · ช่องที่ทีมกรอกแล้วไม่แตะ", () => {
+    // B/C = ม.ค. 2027 (ว่าง) · D/E = ธ.ค. 2026 · แถวตามแบบในชีตจริงแบบย่อ (ตัวเลขสมมติ)
+    const head = (name: string) => [["", "Actual", "Forecast", "Actual", "Forecast"], [name, "Jan 2027", "Jan 2027", "Dec 2026", "Dec 2026"]];
+    const rows: unknown[][] = [
+      ...head("THB"), // แถว 1–2
+      ["Shopee"],
+      ["  In-house ", "", "", "", "=600*E14"], // 4
+      ["Total", "", "", "", "=SUM(E4:E4)"], // 5
+      ["Tiktok"],
+      ["  In-house Fulltime", "", "", "", 0], // 7
+      ["  In-house partime", "", "", "", "=750*E17"], // 8
+      ["Admin Tiktok"],
+      ["  In-house partime", "", "=999*C20", "", "=200*E20"], // 10 (ทีมกรอกเองแล้ว)
+      ...head("HR"), // 11–12
+      ["Shopee"],
+      ["  In-house ", "", "", "", 400], // 14
+      ["Tiktok"],
+      ["  In-house Fulltime", "", "", "", 120], // 16
+      ["  In-house partime", "", "", "", "=600-E16"], // 17
+      ["Admin Tiktok"],
+      ["  In-house Fulltime", "", "", "", 410], // 19
+      ["  In-house partime", "", "", "", "=SUM(E16:E17)-E19"], // 20
+    ];
+    const jan = forecastHours(
+      Array.from({ length: 50 }, () => ({ platform: "GLORY MALL", shopeeTab: false, start: "09:30", end: "11:30", salaried: false, assigned: false })),
+      Array.from({ length: 30 }, () => ({ agency: "In house", platform: "Shopee", start: "10:00", end: "20:00" })),
+    );
+    const plan = forecastWrites({ values: rows, formulas: rows }, "2027-01", jan, new Map());
+    expect(plan.missing).toBeNull();
+    expect(Object.fromEntries(plan.writes.map((x) => [x.cell, x.value]))).toEqual({
+      C14: 300, C17: "=100-C16", C4: "=600*C14", C8: "=750*C17", // จากแพลน (เรท In-house จากสูตรเดือนก่อน)
+      C5: "=SUM(C4:C4)", C7: 0, C16: 120, C19: 410, C20: "=SUM(C16:C17)-C19", // เติมตามเดือนก่อน (Fulltime ยังไม่รู้ = ใช้ของเดือนก่อน)
+    });
+    expect(plan.filled).toBe(5);
+  });
+
+  test("เลื่อนสูตรเหมือนคัดลอกคอลัมน์", () => {
+    expect(shiftFormula("=600*E31", -2)).toBe("=600*C31");
+    expect(shiftFormula("=SUM(E6:E9)", -2)).toBe("=SUM(C6:C9)");
+    expect(shiftFormula("=$E$1+E$2+LOG10(E3)", -2)).toBe("=$E$1+C$2+LOG10(C3)");
+    expect(shiftFormula("=A1", -1)).toBeNull();
+    expect(shiftFormula("='Sum 1'!E2", -2)).toBeNull();
+    expect(shiftFormula(410, -2)).toBe(410);
+  });
+
+  test("เรท Agency: เดือนที่ไม่ได้ตั้ง = ยึดเรทล่าสุดของเดือนก่อน", () => {
+    const list = [
+      { agency: "TDH", month: "2026-11", rate: 2000 }, { agency: "TDH", month: "2026-12", rate: 2100 },
+      { agency: "MCN", month: "2026-11", rate: 500 }, { agency: "TDH", month: "2027-02", rate: 9000 },
+    ];
+    expect(Object.fromEntries(carryRates(list, "2027-01"))).toEqual({ TDH: { rate: 2100, from: "2026-12" }, MCN: { rate: 500, from: "2026-11" } });
+    expect(carryRates(list, "2027-02").get("TDH")).toEqual({ rate: 9000, from: "2027-02" });
+    expect(carryRates(list, "2026-10").size).toBe(0);
   });
 
   test("ชีตยังไม่มีคอลัมน์ของเดือนนั้น = ไม่เขียน บอกเหตุผล", () => {
