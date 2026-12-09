@@ -1,20 +1,24 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Trash2Icon, UploadIcon } from "lucide-react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { CalendarIcon, ChevronDownIcon, Trash2Icon, UploadIcon } from "lucide-react";
+import { th } from "react-day-picker/locale";
 import { fmtMetric, readXlsx } from "@/lib/live-stats";
 import {
-  colAt, groupBySlot, parseTrend, slotOf, trendCol, trendOrder, trendSpans, type TrendCol, type TrendKind, type TrendRow, type TrendSlot,
+  alignByClock, colAt, compareDay, dayMinute, groupBySlot, parseTrend, sameTimeLive, slotOf, trendCol, trendOrder, trendSpans,
+  type CompareKind, type TrendCol, type TrendKind, type TrendRow, type TrendSlot,
 } from "@/lib/live-trend";
 import type { ExportBook, Cell, NumFmt } from "@/lib/export";
 import { useLocal, writeLocal } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import { BarChart, TipRow } from "@/components/LiveCharts";
+import { BarChart, ChangeText, Legend, TipRow } from "@/components/LiveCharts";
 import { ExportMenu } from "@/components/ExportMenu";
 import { StatStrip } from "@/components/kpi";
 import { STICKY_CELL, STICKY_HEAD } from "@/components/SortHead";
 import { IconButton, LoadError, LoadingBlock, StateBox, api, useConfirm, useToast } from "@/components/shared";
 import { Button } from "@/components/ui/button";
+import { Calendar, CalendarDayButton } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -29,7 +33,13 @@ type Detail = {
 };
 
 const PICK_KEY = "glory_live_trend_pick";
+// vs รายวัน: แบบเทียบ + ไลฟ์ที่เลือกเอง (จำไว้ในเครื่อง)
+const CMP_KEY = "glory_live_trend_cmp";
+const CMP_PICK_KEY = "glory_live_trend_cmp_pick";
+type CmpMode = "none" | CompareKind | "pick";
+const CMP_MODES: [CmpMode, string][] = [["none", "ไม่เทียบ"], ["dod", "วันก่อน (DoD)"], ["wow", "สัปดาห์ก่อน (WoW)"], ["mom", "วันเดียวกันเดือนก่อน"], ["pick", "เลือกเอง"]];
 const CUR = "var(--viz-cur)";
+const PREV = "var(--viz-prev)";
 const keyOf = (x: { accountId: string; startedAt: string }) => `${x.accountId}|${x.startedAt}`;
 const detailCache = new Map<string, Detail>();
 
@@ -55,9 +65,51 @@ function fmt(kind: TrendKind, v: number | null | undefined) {
 }
 const axisOf = (kind: TrendKind) => (v: number) => (kind === "rate" ? `${Math.round(v * 100)}%` : fmtMetric(kind === "money" ? "baht" : "int", v, true));
 const xlsxFmt = (kind: TrendKind): NumFmt => (kind === "money" ? "money" : kind === "rate" ? "pct" : "int");
-/** ชื่อคิวแบบสั้น (แถบใต้กราฟ) */
-const whoShort = (s: TrendSlot | null) => (s ? s.mc.replace(/^(Mc|Agency) /, "") : "ไม่มีคิว");
+/** ชื่อคิวแบบสั้น: Mc · Admin (ผู้ใช้ขอ 2026-12-09: แนบชื่อ Admin ที่อยู่กับ Mc) */
+const whoShort = (s: TrendSlot | null) => (s ? `${s.mc.replace(/^(Mc|Agency) /, "")}${s.admin ? ` · ${s.admin}` : ""}` : "ไม่มีคิว");
 const whoLong = (s: TrendSlot | null) => (s ? `${s.mc}${s.admin ? ` · ${s.admin}` : ""}` : "ไม่มีคิวในเว็บ");
+
+// ปฏิทินเลือกวัน (ผู้ใช้ขอ 2026-12-09 แทน dropdown): กดได้เฉพาะวันที่มีข้อมูล · ใต้เลขวัน = จำนวนไลฟ์
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const keyToDate = (k: string) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
+const dateToKey = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const DayCounts = createContext<Map<string, number>>(new Map());
+
+function TrendDayButton({ children, ...props }: ComponentProps<typeof CalendarDayButton>) {
+  const n = useContext(DayCounts).get(dateToKey(props.day.date));
+  return <CalendarDayButton {...props}>{children}{n ? <span className="text-[10px]">{n} ไลฟ์</span> : null}</CalendarDayButton>;
+}
+
+function DayPick({ counts, value, onPick, label = "วันที่" }: { counts: Map<string, number>; value: string; onPick: (day: string) => void; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const keys = [...counts.keys()].sort();
+  const text = value ? `${bkkDay.format(keyToDate(value))} · ${counts.get(value) ?? 0} ไลฟ์` : "เลือกวัน";
+  return (
+    <DayCounts.Provider value={counts}>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button variant="outline" aria-label={`${label}: ${text}`} className="w-full min-w-0 justify-between rounded-full bg-card font-normal sm:w-60">
+            <span className="flex min-w-0 items-center gap-2">
+              <CalendarIcon className="text-muted-foreground" /><span className="truncate">{text}</span>
+            </span>
+            <ChevronDownIcon className="text-muted-foreground" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-auto overflow-hidden p-0">
+          <Calendar
+            mode="single" required locale={th} className="[--cell-size:--spacing(10)]"
+            selected={value ? keyToDate(value) : undefined} defaultMonth={value ? keyToDate(value) : undefined}
+            startMonth={keys.length ? keyToDate(keys[0]) : undefined} endMonth={keys.length ? keyToDate(keys.at(-1)!) : undefined}
+            disabled={(d) => !counts.has(dateToKey(d))}
+            components={{ DayButton: TrendDayButton }}
+            onSelect={(d) => { onPick(dateToKey(d)); setOpen(false); }}
+          />
+          <p className="border-t px-3 py-2 text-xs text-muted-foreground">กดได้เฉพาะวันที่อัปโหลดไฟล์แล้ว · ใต้วันที่ = จำนวนไลฟ์</p>
+        </PopoverContent>
+      </Popover>
+    </DayCounts.Provider>
+  );
+}
 
 export function LiveTrend({ readOnly }: { readOnly: boolean }) {
   const toast = useToast();
@@ -88,8 +140,23 @@ export function LiveTrend({ readOnly }: { readOnly: boolean }) {
     for (const l of sorted) m.set(dayOf(l.startedAt), [...(m.get(dayOf(l.startedAt)) ?? []), l]);
     return [...m.entries()].map(([day, list]) => ({ day, list: list.reverse() }));
   }, [sorted]);
+  const dayCounts = useMemo(() => new Map(days.map((x) => [x.day, x.list.length])), [days]);
   const pickDay = pick ? dayOf(pick.startedAt) : "";
   const sessions = days.find((x) => x.day === pickDay)?.list ?? [];
+
+  // vs รายวัน (ผู้ใช้ขอ 2026-12-09 เหมือนเทียบวันของ Analytics) · ค่าเริ่ม = วันก่อน · เทียบช่วงเวลาเดียวกันของวัน
+  const savedMode = useLocal(CMP_KEY) as CmpMode | null;
+  const cmpMode: CmpMode = savedMode && CMP_MODES.some(([id]) => id === savedMode) ? savedMode : "dod";
+  const cmpSaved = useLocal(CMP_PICK_KEY);
+  const presetOf = (k: CompareKind) => (pick ? sameTimeLive(sorted, pick, compareDay(pickDay, k)) : null);
+  const cmpLife = !pick || cmpMode === "none" ? null
+    : cmpMode === "pick" ? sorted.find((l) => keyOf(l) === cmpSaved && l !== pick) ?? null
+      : presetOf(cmpMode);
+  const cmpDay = cmpLife ? dayOf(cmpLife.startedAt) : "";
+  const cmpSessions = (days.find((x) => x.day === cmpDay)?.list ?? []).filter((l) => l !== pick);
+  // ชื่อสั้นในกราฟ / ตาราง: วันที่ · วันเดียวกัน (คนละไลฟ์) = ใส่เวลาเริ่มด้วย
+  const shortName = (l: Life, other: Life | null) =>
+    `${bkkDate.format(new Date(l.startedAt))}${other && dayOf(other.startedAt) === dayOf(l.startedAt) ? ` ${timeOf(Date.parse(l.startedAt))}` : ""}`;
 
   async function upload(list: FileList | null) {
     const files = Array.from(list ?? []);
@@ -156,19 +223,10 @@ export function LiveTrend({ readOnly }: { readOnly: boolean }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={pickDay} onValueChange={(v) => { const first = days.find((x) => x.day === v)?.list[0]; if (first) writeLocal(PICK_KEY, keyOf(first)); }}>
-          <SelectTrigger className="w-full rounded-full bg-card sm:w-56" aria-label="วันที่">
-            <SelectValue placeholder="เลือกวัน" />
-          </SelectTrigger>
-          <SelectContent>
-            {days.map(({ day, list }) => (
-              <SelectItem key={day} value={day}>
-                {bkkDay.format(new Date(list[0].startedAt))}
-                <span className="text-muted-foreground"> · {list.length} ไลฟ์</span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <DayPick
+          counts={dayCounts} value={pickDay}
+          onPick={(v) => { const first = days.find((x) => x.day === v)?.list[0]; if (first) writeLocal(PICK_KEY, keyOf(first)); }}
+        />
         <Select value={pick ? keyOf(pick) : ""} onValueChange={(v) => writeLocal(PICK_KEY, v)}>
           <SelectTrigger className="w-full min-w-0 rounded-full bg-card sm:w-auto sm:min-w-72 sm:max-w-md sm:flex-1" aria-label="ไลฟ์ (session)">
             <SelectValue placeholder="เลือกไลฟ์" />
@@ -185,40 +243,108 @@ export function LiveTrend({ readOnly }: { readOnly: boolean }) {
         {uploadButton}
         {readOnly || !pick ? null : <IconButton label="ลบข้อมูลราย 30 นาทีของไลฟ์นี้" onClick={remove}><Trash2Icon /></IconButton>}
       </div>
-      {pick ? <TrendView key={`${keyOf(pick)}|${attempt}`} life={pick} /> : null}
+
+      {/* vs: ปุ่มลัดแบบเดียวกับเทียบวันของ Analytics + เลือกเองจากปฏิทิน */}
+      <section className="rounded-2xl border bg-card p-3" aria-label="เทียบกับไลฟ์อื่น">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
+            <span className="size-2.5 rounded-[3px] bg-viz-prev" aria-hidden />เทียบกับ
+          </span>
+          {CMP_MODES.map(([id, text]) => {
+            const on = cmpMode === id;
+            const day = id !== "none" && id !== "pick" && pickDay ? compareDay(pickDay, id) : "";
+            return (
+              <Button
+                key={id} size="sm" variant="outline" aria-pressed={on} onClick={() => writeLocal(CMP_KEY, id)}
+                className={cn("rounded-full", on && "border-transparent bg-tint text-tint-foreground hover:bg-tint hover:text-tint-foreground")}
+              >
+                {text}{day ? <span className="font-normal text-muted-foreground">{bkkDate.format(keyToDate(day))}</span> : null}
+              </Button>
+            );
+          })}
+        </div>
+        {cmpMode === "pick" ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <DayPick
+              label="วันที่เทียบ" counts={dayCounts} value={cmpDay}
+              onPick={(v) => { const l = pick ? sameTimeLive(sorted, pick, v) : null; if (l) writeLocal(CMP_PICK_KEY, keyOf(l)); }}
+            />
+            {cmpSessions.length > 1 ? (
+              <Select value={cmpLife ? keyOf(cmpLife) : ""} onValueChange={(v) => writeLocal(CMP_PICK_KEY, v)}>
+                <SelectTrigger className="w-full min-w-0 rounded-full bg-card sm:w-auto sm:min-w-72" aria-label="ไลฟ์ที่เทียบ"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {cmpSessions.map((l) => (
+                    <SelectItem key={keyOf(l)} value={keyOf(l)}>
+                      {timeOf(Date.parse(l.startedAt))} · {l.accountName}{l.durationSec ? ` · ${hoursText(l.durationSec)}` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+          </div>
+        ) : null}
+        <p className="mt-2 text-xs text-muted-foreground">
+          {cmpMode === "none" ? "ดูไลฟ์เดียว ไม่เทียบ"
+            : cmpLife ? <>เทียบกับ <span className="font-medium text-foreground">{lifeLabel(cmpLife)}</span> · นับเฉพาะช่วงเวลาเดียวกันของวัน</>
+              : cmpMode === "pick" ? "เลือกวันที่จะเทียบในปฏิทิน (กดได้เฉพาะวันที่อัปโหลดไฟล์แล้ว)"
+                : "ไม่มีข้อมูลราย 30 นาทีของบัญชีนี้ในวันนั้น — อัปโหลดไฟล์ของวันนั้น หรือกด \"เลือกเอง\""}
+        </p>
+      </section>
+
+      {pick ? (
+        <TrendView
+          key={`${keyOf(pick)}|${attempt}`} life={pick} cmp={cmpLife}
+          names={[shortName(pick, cmpLife), cmpLife ? shortName(cmpLife, pick) : ""]}
+        />
+      ) : null}
     </div>
   );
 }
 
-function useDetail(life: Life) {
-  const key = keyOf(life);
-  const [state, setState] = useState<{ data?: Detail; error?: string }>({});
+/** ข้อมูลราย 30 นาทีของไลฟ์ (null = ไม่โหลด เช่น ไม่ได้เทียบ) · ผลของไลฟ์ก่อนหน้าไม่ถูกใช้กับไลฟ์ใหม่ (ผูกกับ key) */
+function useDetail(life: Life | null) {
+  const key = life ? keyOf(life) : "";
+  const account = life?.accountId ?? "", started = life?.startedAt ?? "";
+  const [state, setState] = useState<{ key: string; data?: Detail; error?: string }>({ key: "" });
   const [attempt, setAttempt] = useState(0);
-  const cached = detailCache.get(key);
+  const cached = key ? detailCache.get(key) : undefined;
   useEffect(() => {
-    if (cached) return;
+    if (!key || cached) return;
     let alive = true;
-    api<Detail>(`/api/live-stats/trend?account=${encodeURIComponent(life.accountId)}&started=${encodeURIComponent(life.startedAt)}`)
+    api<Detail>(`/api/live-stats/trend?account=${encodeURIComponent(account)}&started=${encodeURIComponent(started)}`)
       .then((res) => {
         if (!res.ok) throw new Error(res.message);
         const d = { trend: res.trend, session: res.session, slots: res.slots };
         detailCache.set(key, d);
-        if (alive) setState({ data: d });
+        if (alive) setState({ key, data: d });
       })
-      .catch((err) => { if (alive) setState({ error: (err as Error).message }); });
+      .catch((err) => { if (alive) setState({ key, error: (err as Error).message }); });
     return () => { alive = false; };
-  }, [key, cached, life.accountId, life.startedAt, attempt]);
-  return { data: cached ?? state.data, error: state.error, retry: () => { setState({}); setAttempt((n) => n + 1); } };
+  }, [key, cached, account, started, attempt]);
+  const mine = state.key === key ? state : { key };
+  return { data: cached ?? mine.data, error: mine.error, retry: () => { setState({ key: "" }); setAttempt((n) => n + 1); } };
 }
 
-function TrendView({ life }: { life: Life }) {
+/** ไลฟ์ที่เทียบ (โหลดแล้ว) + ชื่อสั้นในกราฟ / ตาราง */
+type Cmp = { d: Detail; name: string; life: Life };
+
+function TrendView({ life, cmp, names }: { life: Life; cmp: Life | null; names: [string, string] }) {
   const { data, error, retry } = useDetail(life);
+  const other = useDetail(cmp);
   if (error) return <LoadError title="โหลดข้อมูลไลฟ์นี้ไม่สำเร็จ" message={error} onRetry={retry} />;
   if (!data) return <LoadingBlock />;
-  return <TrendBody d={data} accountName={life.accountName} />;
+  return (
+    <>
+      {cmp && other.error ? <LoadError title="โหลดไลฟ์ที่เทียบไม่สำเร็จ" message={other.error} onRetry={other.retry} /> : null}
+      <TrendBody
+        d={data} accountName={life.accountName} mainName={names[0]}
+        c={cmp && other.data ? { d: other.data, name: names[1], life: cmp } : null} cmpLoading={!!cmp && !other.data && !other.error}
+      />
+    </>
+  );
 }
 
-function TrendBody({ d, accountName }: { d: Detail; accountName: string }) {
+function TrendBody({ d, accountName, mainName, c, cmpLoading }: { d: Detail; accountName: string; mainName: string; c: Cmp | null; cmpLoading: boolean }) {
   const { columns } = d.trend;
   const all = d.trend.rows;
   const startMs = Date.parse(d.trend.startedAt);
@@ -259,30 +385,80 @@ function TrendBody({ d, accountName }: { d: Detail; accountName: string }) {
   const values = rows.map((r) => r.v[metric] ?? null);
   const avg = mc.sum ? values.reduce<number>((a, v) => a + (v ?? 0), 0) / Math.max(1, rows.length) : null;
 
+  // ---------- vs: ไลฟ์ที่เทียบ ตัดเฉพาะช่วงเวลาเดียวกันของวัน แล้ววางเข้าช่วง 30 นาทีของไลฟ์นี้ ----------
+  const cmp = useMemo(() => {
+    if (!c) return null;
+    const ct = c.d.trend;
+    const cStart = Date.parse(ct.startedAt);
+    const cSpans = trendSpans(ct.startedAt, ct.rows.map((r) => r.t), c.d.session ? cStart + c.d.session.durationSec * 1000 : null);
+    const idx = alignByClock(
+      spans.map((s) => dayMinute(d.trend.startedAt, s.start)), dayMinute(d.trend.startedAt, spans.at(-1)!.end),
+      cSpans.map((s) => dayMinute(ct.startedAt, s.start)),
+    );
+    const keep = idx.flatMap((v, i) => (v >= 0 ? [i] : []));
+    const rowsC = keep.map((i) => ct.rows[i]);
+    const spansC = keep.map((i) => cSpans[i]);
+    // คอลัมน์ของไลฟ์นี้ j → คอลัมน์ในไฟล์ของไลฟ์ที่เทียบ (จับด้วยชื่อ)
+    const map = columns.map((k) => colAt(ct.columns, k));
+    const val = (r: TrendRow, j: number) => (j < 0 || map[j] < 0 ? null : r.v[map[j]] ?? null);
+    /** ค่าต่อช่วงของไลฟ์นี้ (คอลัมน์ j) · บวกได้ = รวม · บวกไม่ได้ = เฉลี่ย · ไม่มีแถว = null */
+    const bucket = (j: number) => spans.map((_, i) => {
+      const vs = keep.filter((k) => idx[k] === i).map((k) => val(ct.rows[k], j)).filter((v): v is number => v !== null);
+      if (!vs.length) return null;
+      const s = vs.reduce((a, v) => a + v, 0);
+      return cols[j].sum ? s : s / vs.length;
+    });
+    const sum = (j: number) => (j < 0 || !rowsC.length ? null : rowsC.reduce((a, r) => a + (val(r, j) ?? 0), 0));
+    const peak = (j: number) => (j < 0 || !rowsC.length ? null : Math.max(...rowsC.map((r) => val(r, j) ?? 0)));
+    const cgi = colAt(ct.columns, "Attributed GMV");
+    const byLabel = new Map(groupBySlot(ct.columns, rowsC, spansC, c.d.slots)
+      .filter((g) => g.slot).map((g) => [g.slot!.label, { gmv: cgi >= 0 ? g.sums[cgi] : null, slot: g.slot! }]));
+    // คิวของไลฟ์ที่เทียบในแต่ละช่วง (กล่องตัวเลขของกราฟ)
+    const whoAt = spans.map((_, i) => {
+      const k = keep.find((x) => idx[x] === i);
+      if (k === undefined) return null;
+      const s = slotOf(c.d.slots, cSpans[k]);
+      return s >= 0 ? c.d.slots[s] : null;
+    });
+    return { name: c.name, rows: rowsC.length, bucket, sum, peak, byLabel, whoAt, sec: spansC.reduce((a, s) => a + (s.end - s.start) / 1000, 0) };
+  }, [c, spans, columns, cols, d.trend.startedAt]);
+  const cGmv = cmp?.sum(gi) ?? null;
+  /** ใต้ตัวเลข: % เทียบ (ถ้าเทียบ) + ข้อความเดิม */
+  const vs = (cur: number | null, prev: number | null, extra?: ReactNode) => (
+    <span className="flex flex-col items-start gap-0.5">
+      {cmp ? <ChangeText cur={cur} prev={cmp.rows ? prev : null} suffix={`vs ${cmp.name}`} /> : null}
+      {extra ? <span className="text-xs text-muted-foreground">{extra}</span> : null}
+    </span>
+  );
+  const perHour = liveSec > 0 ? gmv / (liveSec / 3600) : null;
+  const cPerHour = cmp && cmp.sec > 0 && cGmv !== null ? cGmv / (cmp.sec / 3600) : null;
+  const bestBucket = cmp ? Math.max(0, ...cmp.bucket(gi).map((v) => v ?? 0)) : null;
+
   const cells = [
     {
       key: "gmv", label: whole ? "GMV (รวมราย 30 นาที)" : "GMV ช่วงที่เลือก", value: fmtMetric("baht", gmv),
-      sub: !whole
-        ? <span className="text-xs text-muted-foreground">{gmvAll ? `${((gmv / gmvAll) * 100).toFixed(1)}% ของ` : ""}ทั้งไลฟ์ {fmtMetric("baht", gmvAll)}</span>
-        : d.session ? <span className="text-xs text-muted-foreground">ไฟล์ Export ทั้งไลฟ์ {fmtMetric("baht", d.session.gmv)}</span> : null,
+      sub: vs(gmv, cGmv, !whole
+        ? `${gmvAll ? `${((gmv / gmvAll) * 100).toFixed(1)}% ของ` : ""}ทั้งไลฟ์ ${fmtMetric("baht", gmvAll)}`
+        : d.session ? `ไฟล์ Export ทั้งไลฟ์ ${fmtMetric("baht", d.session.gmv)}` : null),
     },
-    { key: "orders", label: "ออเดอร์", value: fmt("int", sumOf(at("Attributed orders"))) },
-    { key: "views", label: "ยอดเข้าชม (Views)", value: fmt("int", sumOf(at("Views"))) },
-    { key: "perHour", label: "GMV / ชม.", value: fmtMetric("baht", liveSec > 0 ? gmv / (liveSec / 3600) : null), sub: <span className="text-xs text-muted-foreground">{hoursText(liveSec)}</span> },
+    { key: "orders", label: "ออเดอร์", value: fmt("int", sumOf(at("Attributed orders"))), sub: vs(sumOf(at("Attributed orders")), cmp?.sum(at("Attributed orders")) ?? null) },
+    { key: "views", label: "ยอดเข้าชม (Views)", value: fmt("int", sumOf(at("Views"))), sub: vs(sumOf(at("Views")), cmp?.sum(at("Views")) ?? null) },
+    { key: "perHour", label: "GMV / ชม.", value: fmtMetric("baht", perHour), sub: vs(perHour, cPerHour, hoursText(liveSec)) },
     {
       key: "best", label: "30 นาทีที่ขายดีสุด", value: fmtMetric("baht", rows[best].v[gi]),
-      sub: <span className="text-xs text-muted-foreground">{spanText(best)} · {whoShort(who[best])}</span>,
+      sub: vs(rows[best].v[gi], bestBucket, `${spanText(best)} · ${whoShort(who[best])}`),
     },
-    { key: "viewers", label: "Viewers สูงสุดในช่วง", value: fmt("int", peakOf(at("Viewers"))) },
+    { key: "viewers", label: "Viewers สูงสุดในช่วง", value: fmt("int", peakOf(at("Viewers"))), sub: vs(peakOf(at("Viewers")), cmp?.peak(at("Viewers")) ?? null) },
   ];
 
   // รวมต่อคน (คิวของเราเท่านั้นที่มี Mc · แพลนกลุ่มภายนอก = ชื่อกลุ่ม)
   const people = useMemo(() => {
-    const m = new Map<string, { name: string; gmv: number; minutes: number; orders: number; slots: number }>();
+    const m = new Map<string, { name: string; admins: Set<string>; gmv: number; minutes: number; orders: number; slots: number }>();
     const oi = colAt(columns, "Attributed orders");
     for (const g of groups) {
       if (!g.slot) continue;
-      const p = m.get(g.slot.mc) ?? { name: g.slot.mc, gmv: 0, minutes: 0, orders: 0, slots: 0 };
+      const p = m.get(g.slot.mc) ?? { name: g.slot.mc, admins: new Set<string>(), gmv: 0, minutes: 0, orders: 0, slots: 0 };
+      if (g.slot.admin) p.admins.add(g.slot.admin);
       p.gmv += g.sums[gi] ?? 0;
       p.minutes += g.minutes;
       p.orders += oi >= 0 ? g.sums[oi] ?? 0 : 0;
@@ -294,20 +470,30 @@ function TrendBody({ d, accountName }: { d: Detail; accountName: string }) {
 
   const build = (): ExportBook => {
     const cell = (c: TrendCol, v: number | null): Cell => ({ v, f: xlsxFmt(c.kind) });
+    // เทียบอยู่ = เพิ่มคอลัมน์ GMV (และคิว) ของไลฟ์ที่เทียบ ช่วงเวลาเดียวกันของวัน
+    const cBucket = cmp ? cmp.bucket(gi) : [];
     const detail: Cell[][] = [
-      ["เริ่ม", "จบ", "คิว", "Admin", ...order.map((i) => cols[i].label)],
-      ...rows.map((r, i) => [timeOf(spans[i].start), timeOf(spans[i].end), who[i]?.mc ?? "ไม่มีคิว", who[i]?.admin ?? "", ...order.map((j) => cell(cols[j], r.v[j]))]),
-      ["รวม", "", "", "", ...order.map((j) => (cols[j].sum ? cell(cols[j], sumOf(j)) : ""))],
+      ["เริ่ม", "จบ", "คิว", "Admin", ...(cmp ? [`GMV ${cmp.name}`, `คิว ${cmp.name}`] : []), ...order.map((i) => cols[i].label)],
+      ...rows.map((r, i) => [
+        timeOf(spans[i].start), timeOf(spans[i].end), who[i]?.mc ?? "ไม่มีคิว", who[i]?.admin ?? "",
+        ...(cmp ? [{ v: cBucket[i], f: "money" as const }, cmp.whoAt[i] ? whoLong(cmp.whoAt[i]) : ""] : []),
+        ...order.map((j) => cell(cols[j], r.v[j])),
+      ]),
+      ["รวม", "", "", "", ...(cmp ? [{ v: cGmv, f: "money" as const }, ""] : []), ...order.map((j) => (cols[j].sum ? cell(cols[j], sumOf(j)) : ""))],
     ];
     const sumCols = order.filter((j) => cols[j].sum);
     const bySlot: Cell[][] = [
-      ["คิว", "Mc / กลุ่ม", "Admin", "นาที", "GMV/ชม.", "GMV ที่ Mc กรอก", ...sumCols.map((j) => cols[j].label)],
-      ...groups.map((g) => [
-        g.slot ? g.slot.label : `${timeOf(spans[g.rows[0]].start)}–${timeOf(spans[g.rows.at(-1)!].end)}`,
-        g.slot?.mc ?? "ไม่มีคิว", g.slot?.admin ?? "", Math.round(g.minutes),
-        { v: g.minutes ? (g.sums[gi] ?? 0) / (g.minutes / 60) : null, f: "money" as const }, { v: g.slot?.gmv ?? null, f: "money" as const },
-        ...sumCols.map((j) => cell(cols[j], g.sums[j])),
-      ]),
+      ["คิว", "Mc / กลุ่ม", "Admin", "นาที", "GMV/ชม.", "GMV ที่ Mc กรอก", ...(cmp ? [`GMV ${cmp.name}`, `Mc / Admin ${cmp.name}`] : []), ...sumCols.map((j) => cols[j].label)],
+      ...groups.map((g) => {
+        const o = cmp && g.slot ? cmp.byLabel.get(g.slot.label) : undefined;
+        return [
+          g.slot ? g.slot.label : `${timeOf(spans[g.rows[0]].start)}–${timeOf(spans[g.rows.at(-1)!].end)}`,
+          g.slot?.mc ?? "ไม่มีคิว", g.slot?.admin ?? "", Math.round(g.minutes),
+          { v: g.minutes ? (g.sums[gi] ?? 0) / (g.minutes / 60) : null, f: "money" as const }, { v: g.slot?.gmv ?? null, f: "money" as const },
+          ...(cmp ? [{ v: o?.gmv ?? null, f: "money" as const }, o ? whoLong(o.slot) : ""] : []),
+          ...sumCols.map((j) => cell(cols[j], g.sums[j])),
+        ];
+      }),
     ];
     const day = bkkDay.format(new Date(d.trend.startedAt));
     return { title: `เจาะไลฟ์ ${accountName} ${day} ${timeOf(startMs)}${whole ? "" : ` (ช่วง ${timeOf(spans[0].start)}-${timeOf(spans.at(-1)!.end)})`}`, sheets: [{ name: "ราย 30 นาที", rows: detail }, { name: "สรุปตามคิว", rows: bySlot }] };
@@ -364,7 +550,10 @@ function TrendBody({ d, accountName }: { d: Detail; accountName: string }) {
         </div>
       </section>
 
-      <StatStrip cells={cells} />
+      <StatStrip
+        cells={cells}
+        head={cmp ? <>เทียบกับ {cmp.name} ช่วงเวลาเดียวกันของวัน · ไลฟ์ที่เทียบมีข้อมูล {hoursText(cmp.sec)} จาก {hoursText(liveSec)}{cmp.sec < liveSec * 0.9 ? " (ไลฟ์สั้นกว่า ตัวเลขรวมจึงต่างมาก ดู GMV / ชม. ประกอบ)" : ""}</> : undefined}
+      />
 
       <section className="rounded-2xl border bg-card p-3 sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -377,12 +566,19 @@ function TrendBody({ d, accountName }: { d: Detail; accountName: string }) {
           </Select>
         </div>
         <BarChart
-          label={`${mc.label} ราย 30 นาที`} categories={rows.map((r) => r.t)} compare={false} height={240}
+          label={`${mc.label} ราย 30 นาที`} categories={rows.map((r) => r.t)} compare={!!cmp} height={240}
           tooltipTitles={rows.map((_, i) => spanText(i))}
-          series={[{ name: mc.label, color: CUR, values }]}
+          series={cmp
+            ? [{ name: mainName, color: CUR, values }, { name: cmp.name, color: PREV, values: cmp.bucket(metric) }]
+            : [{ name: mc.label, color: CUR, values }]}
           format={(v) => fmt(mc.kind, v)} formatAxis={axisOf(mc.kind)}
-          avg={avg ? { value: avg, label: `เฉลี่ย ${fmt(mc.kind, avg)}` } : null}
-          extra={(i) => <TipRow label="คิว">{whoLong(who[i])}</TipRow>}
+          avg={avg && !cmp ? { value: avg, label: `เฉลี่ย ${fmt(mc.kind, avg)}` } : null}
+          extra={(i) => (
+            <>
+              <TipRow label={cmp ? `คิว ${mainName}` : "คิว"}>{whoLong(who[i])}</TipRow>
+              {cmp ? <TipRow label={`คิว ${cmp.name}`}>{cmp.whoAt[i] ? whoLong(cmp.whoAt[i]) : "–"}</TipRow> : null}
+            </>
+          )}
         />
         {/* แถบคิวใต้กราฟ: ตรงกับแท่ง (กราฟเว้นซ้าย 52px ขวา 8px) */}
         <div className="mt-1 ml-[52px] mr-2 flex gap-0.5" aria-label="คิว Mc ในแต่ละช่วง">
@@ -399,6 +595,8 @@ function TrendBody({ d, accountName }: { d: Detail; accountName: string }) {
         <p className="mt-2 text-xs text-muted-foreground">
           แถบใต้กราฟ = คิวในเว็บ (สีชมพู = คิวทีมเรา · สีเทา = แพลนกลุ่มภายนอก) · ไฟล์ตัดช่วงที่ :29 / :59 จึงนับช่วงตามเวลากลางช่วง
         </p>
+        {cmp ? <div className="mt-2"><Legend series={[{ name: mainName, color: CUR }, { name: `${cmp.name} (เวลาเดียวกันของวัน)`, color: PREV }]} /></div> : null}
+        {cmpLoading ? <p className="mt-2 text-xs text-muted-foreground">กำลังโหลดไลฟ์ที่เทียบ…</p> : null}
       </section>
 
       <section className="rounded-2xl border bg-card p-3 sm:p-4">
@@ -411,6 +609,7 @@ function TrendBody({ d, accountName }: { d: Detail; accountName: string }) {
                 <TableHead className={STICKY_HEAD}>คิว</TableHead>
                 <TableHead>Mc / Admin</TableHead>
                 <TableHead className="text-right">GMV</TableHead>
+                {cmp ? <TableHead className="text-right whitespace-nowrap">vs {cmp.name}</TableHead> : null}
                 <TableHead className="text-right">% ของไลฟ์</TableHead>
                 <TableHead className="text-right">GMV / ชม.</TableHead>
                 <TableHead className="text-right">Mc กรอก</TableHead>
@@ -436,6 +635,21 @@ function TrendBody({ d, accountName }: { d: Detail; accountName: string }) {
                         {g.slot ? <>{g.slot.mc}{g.slot.admin ? <span className="text-muted-foreground"> · {g.slot.admin}</span> : null}</> : <span className="text-muted-foreground">ไม่มีคิวในเว็บ</span>}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{fmtMetric("baht", v)}</TableCell>
+                      {cmp ? (
+                        // คิวเวลาเดียวกันของไลฟ์ที่เทียบ: GMV + % เปลี่ยน + Mc · Admin ของวันนั้น
+                        <TableCell className="text-right tabular-nums whitespace-nowrap">
+                          {(() => {
+                            const o = g.slot ? cmp.byLabel.get(g.slot.label) : undefined;
+                            if (!o || o.gmv === null) return <span className="text-muted-foreground">–</span>;
+                            return (
+                              <>
+                                {fmtMetric("baht", o.gmv)} <ChangeText cur={v} prev={o.gmv} />
+                                <span className="block text-xs text-muted-foreground">{whoShort(o.slot)}</span>
+                              </>
+                            );
+                          })()}
+                        </TableCell>
+                      ) : null}
                       <TableCell className="text-right tabular-nums text-muted-foreground">{gmvAll ? `${((v / gmvAll) * 100).toFixed(1)}%` : "–"}</TableCell>
                       <TableCell className={cn("text-right tabular-nums", g.slot && rate(g) === top && "font-bold")}>{fmtMetric("baht", rate(g))}</TableCell>
                       <TableCell className="text-right tabular-nums whitespace-nowrap">
@@ -463,6 +677,7 @@ function TrendBody({ d, accountName }: { d: Detail; accountName: string }) {
               {people.map((p) => (
                 <li key={p.name} className="rounded-lg border px-2 py-1 text-xs tabular-nums">
                   <span className="font-semibold">{p.name}</span>
+                  {p.admins.size ? <span className="text-muted-foreground"> กับ {[...p.admins].join(", ")}</span> : null}
                   <span className="text-muted-foreground"> · {(p.minutes / 60).toLocaleString("th-TH", { maximumFractionDigits: 1 })} ชม. · </span>
                   {fmtMetric("baht", p.gmv)}
                   <span className="text-muted-foreground"> · {fmtMetric("baht", p.minutes ? p.gmv / (p.minutes / 60) : null)}/ชม.</span>

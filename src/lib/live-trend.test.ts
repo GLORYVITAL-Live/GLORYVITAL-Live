@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { bkkIso } from "@/lib/live-stats";
-import { cleanTrend, groupBySlot, parseTrend, pickSession, slotOf, trendCol, trendFileName, trendOrder, trendSpans, type TrendSlot } from "@/lib/live-trend";
+import {
+  alignByClock, cleanTrend, compareDay, dayMinute, groupBySlot, parseTrend, pickSession, sameTimeLive, slotOf, trendCol, trendFileName, trendOrder, trendSpans,
+  type TrendSlot,
+} from "@/lib/live-trend";
 
 const HEAD = ["Time", "Attributed GMV", "Attributed orders", "Viewers", "Views", "LIVE CTR"];
 const FILE = "glory_vital_officialth_7716723365234379540_trend_stats.xlsx";
@@ -78,6 +81,33 @@ describe("pickSession", () => {
   });
   test("ไม่มีไลฟ์เวลาเดียวกัน = null", () => {
     expect(pickSession([{ startedAt: bkkIso(2026, 12, 8, 9, 0), views: 150 }], trend)).toBeNull();
+  });
+});
+
+describe("vs รายวัน", () => {
+  test("dayMinute: นาทีของวันที่ไลฟ์เริ่ม · ข้ามเที่ยงคืนเกิน 1440", () => {
+    const start = bkkIso(2026, 12, 8, 23, 29);
+    expect(dayMinute(start, Date.parse(start))).toBe(23 * 60 + 29);
+    expect(dayMinute(start, Date.parse(bkkIso(2026, 12, 9, 0, 29)))).toBe(24 * 60 + 29);
+  });
+  test("alignByClock: แถวที่เทียบเข้าช่วงหลักตามเวลาของวัน · นอกช่วง = -1", () => {
+    // ช่วงหลัก 09:29, 09:59, 10:29 จบ 10:59
+    const starts = [569, 599, 629];
+    expect(alignByClock(starts, 659, [539, 569, 600, 629, 659])).toEqual([-1, 0, 1, 2, -1]);
+    expect(alignByClock([], 0, [1])).toEqual([-1]);
+  });
+  test("compareDay: วันก่อน / สัปดาห์ก่อน / เดือนก่อน (เดือนสั้นกว่า = วันสุดท้าย)", () => {
+    expect(compareDay("2026-12-01", "dod")).toBe("2026-11-30");
+    expect(compareDay("2026-12-02", "wow")).toBe("2026-11-25");
+    expect(compareDay("2026-12-31", "mom")).toBe("2026-11-30");
+    expect(compareDay("2026-03-30", "mom")).toBe("2026-02-28");
+  });
+  test("sameTimeLive: บัญชีเดียวกัน วันนั้น เวลาเริ่มใกล้สุด", () => {
+    const mk = (accountId: string, d: number, h: number) => ({ accountId, startedAt: bkkIso(2026, 12, d, h, 29) });
+    const of = mk("A", 2, 9);
+    const list = [of, mk("A", 1, 7), mk("A", 1, 10), mk("B", 1, 9), mk("A", 3, 9)];
+    expect(sameTimeLive(list, of, "2026-12-01")).toBe(list[2]);
+    expect(sameTimeLive(list, of, "2026-11-30")).toBeNull();
   });
 });
 

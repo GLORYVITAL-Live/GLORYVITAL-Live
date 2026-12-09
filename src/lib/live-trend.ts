@@ -192,6 +192,47 @@ export function groupBySlot(columns: string[], rows: TrendRow[], spans: { start:
   return out;
 }
 
+// ---------- vs รายวัน (ผู้ใช้ขอ 2026-12-09: เทียบได้เหมือน Analytics รายเดือน) ----------
+
+/** นาทีนับจาก 00:00 (เวลาไทย) ของวันที่ไลฟ์เริ่ม · ข้ามเที่ยงคืน = เกิน 1440 — ใช้วางไลฟ์คนละวันให้ตรงเวลาของวัน */
+export function dayMinute(startedAt: string, ms: number) {
+  const s = bkkParts(startedAt);
+  return Math.round((ms - Date.parse(bkkIso(s.y, s.m, s.d))) / 60_000);
+}
+
+/**
+ * จับแถวของไลฟ์ที่เทียบเข้าช่วงของไลฟ์หลักตามเวลาของวัน
+ *   ช่วงหลัก i = [starts[i], starts[i + 1]) · ช่วงสุดท้ายถึง end (นาทีของวัน)
+ *   คืน index ช่วงหลักของแต่ละแถวที่เทียบ (-1 = นอกช่วงเวลาที่ดู)
+ */
+export function alignByClock(starts: number[], end: number, other: number[]) {
+  return other.map((m) => {
+    if (!starts.length || m < starts[0] || m >= end) return -1;
+    let i = starts.length - 1;
+    while (i > 0 && starts[i] > m) i--;
+    return i;
+  });
+}
+
+export type CompareKind = "dod" | "wow" | "mom";
+/** วันที่ใช้เทียบ "YYYY-MM-DD": วันก่อน / วันเดียวกันสัปดาห์ก่อน / วันเดียวกันเดือนก่อน (เดือนก่อนสั้นกว่า = วันสุดท้ายของเดือนนั้น) */
+export function compareDay(day: string, kind: CompareKind) {
+  const [y, m, d] = day.split("-").map(Number);
+  if (kind === "mom") {
+    const last = new Date(Date.UTC(y, m - 1, 0)).getUTCDate();
+    return new Date(Date.UTC(y, m - 2, Math.min(d, last))).toISOString().slice(0, 10);
+  }
+  return new Date(Date.UTC(y, m - 1, d - (kind === "dod" ? 1 : 7))).toISOString().slice(0, 10);
+}
+
+/** ไลฟ์ของบัญชีเดียวกันในวันนั้น (day = วันที่เริ่มตามเวลาไทย) ที่เริ่มเวลาของวันใกล้สุด · ไม่มี = null */
+export function sameTimeLive<T extends { accountId: string; startedAt: string }>(list: T[], of: T, day: string): T | null {
+  const dayOfIso = (iso: string) => { const p = bkkParts(iso); return `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`; };
+  const at = (l: T) => dayMinute(l.startedAt, Date.parse(l.startedAt));
+  const same = list.filter((l) => l.accountId === of.accountId && l !== of && dayOfIso(l.startedAt) === day);
+  return same.sort((a, b) => Math.abs(at(a) - at(of)) - Math.abs(at(b) - at(of)))[0] ?? null;
+}
+
 /** ยอดรวมทั้งไลฟ์ของคอลัมน์ (บวกได้ = ผลรวม · บวกไม่ได้ = null) */
 export function trendTotal(columns: string[], rows: TrendRow[], key: string) {
   const i = colAt(columns, key);

@@ -155,9 +155,11 @@ export function LiveStats({ readOnly = false, analytics = true, cost = false, on
   if (!analytics) return <div className="pt-3"><CostPage /></div>;
 
   const tabs: [string, ReactNode][] = [
+    // ลำดับตามที่ผู้ใช้ขอ 2026-12-09: ภาพรวม / เทียบ > เจาะไลฟ์ > Cost / ROI > แคมเปญ > CEO Live > อัปโหลด
     ["overview", "ภาพรวม / เทียบ"],
+    ...(ceo ? [["trend", "เจาะไลฟ์"]] as [string, ReactNode][] : []),
     ...(cost ? [["cost", <><span className="sm:hidden">Cost</span><span className="max-sm:hidden">Cost / ROI</span></>] as [string, ReactNode]] : []),
-    ["campaign", "แคมเปญ"], ...(ceo ? [["trend", "เจาะไลฟ์"], ["ceo", "CEO Live"]] as [string, ReactNode][] : []), ...(readOnly ? [] : [["upload", "อัปโหลด"] as [string, ReactNode]]),
+    ["campaign", "แคมเปญ"], ...(ceo ? [["ceo", "CEO Live"]] as [string, ReactNode][] : []), ...(readOnly ? [] : [["upload", "อัปโหลด"] as [string, ReactNode]]),
   ];
   const dataMonths = months ? [...new Set(months.map((m) => m.month))] : [];
   const empty = <EmptyData readOnly={readOnly} />;
