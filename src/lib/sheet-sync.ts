@@ -6,6 +6,7 @@ import { bkkToday } from "@/lib/data";
 import { withSyncLock } from "@/lib/lock";
 import { createHash } from "node:crypto";
 import { notifyMany, notifySlotChanges, ownerEmails, type SlotChange } from "@/lib/notifications";
+import { platformLabel, platformRaw } from "@/lib/platform";
 import { addDays } from "@/lib/window";
 import {
   SYNC_RELEASE, SYNC_TAKE, diffLines, personDiffs, removeDiffs, sortDiffs, type SheetDiff,
@@ -131,7 +132,8 @@ export function duplicateOwners(tab: TabKey, rows: Row[], slots: Map<number, DbS
 function desiredCells(tab: TabKey, s: DbSlot): Map<number, Cell> {
   const c = COLS[tab];
   const m = new Map<number, Cell>([
-    [c.platform, s.platform],
+    // ชื่อช่องปัจจุบัน (GLORY MALL -> GLORY VITAL, Skin Expert -> GLORY LOVE) · แถวที่เป็นชื่อเดิมอยู่แล้วไม่เขียนทับ (sameCell)
+    [c.platform, platformLabel(s.platform)],
     [c.date, dateSerial(s.live_date)],
     [c.start, timeSerial(s.start_time)],
     [c.end, timeSerial(s.end_time)],
@@ -150,6 +152,7 @@ function desiredCells(tab: TabKey, s: DbSlot): Map<number, Cell> {
 
 function sameCell(tab: TabKey, col: number, have: Cell, want: Cell) {
   const c = COLS[tab];
+  if (col === c.platform) return platformRaw(str(have)) === platformRaw(str(want));
   if (col === c.start || col === c.end) return minutes(have) === minutes(want);
   if (col === c.date) return typeof have === "number" && Math.floor(have) === want;
   if (col === c.confirm) {
@@ -168,7 +171,7 @@ function sameCell(tab: TabKey, col: number, have: Cell, want: Cell) {
 type Item = { vals: Row; isNew?: boolean };
 
 /** ลำดับกลุ่มแพลตฟอร์มในแต่ละวัน: GLORY MALL อยู่บนสุดเสมอ แพลตฟอร์มอื่นต่อท้ายตามลำดับที่ลงชีต */
-const platformRank = (p: string) => (p.trim().toUpperCase() === "GLORY MALL" ? 0 : 1);
+const platformRank = (p: string) => (platformRaw(p.trim()).toUpperCase() === "GLORY MALL" ? 0 : 1);
 
 /**
  * ตำแหน่งแทรกแถวใหม่ ให้อยู่ในกลุ่ม วันเดียวกัน -> แพลตฟอร์มเดียวกัน -> เรียงตามเวลาเริ่ม (แบบที่ทีมจัดในชีต)
@@ -189,7 +192,7 @@ export function insertIndex(tab: TabKey, items: Item[], s: Pick<DbSlot, "platfor
     const d = Math.floor(dv);
     if (d === day) {
       lastOfDay = i;
-      const p = str(it.vals[c.platform]);
+      const p = platformRaw(str(it.vals[c.platform]));
       if (firstLower < 0 && platformRank(p) > rank) firstLower = i;
       if (p !== s.platform) return;
       if (firstSame < 0) firstSame = i;

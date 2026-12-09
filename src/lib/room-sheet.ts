@@ -1,9 +1,9 @@
-import { isShopeePlatform, platformRaw } from "@/lib/platform";
+import { isShopeePlatform, platformLabel, platformRaw } from "@/lib/platform";
 
 // ตารางห้องไลฟ์ (ผู้ใช้ขอ 2026-11-16): แท็บ "Live <เดือน> <ปี> (เว็บ)" ในชีตตารางไลฟ์ของแอดมินประจำ
 //   หน้าตาเหมือนแท็บ "Live Nov 2026" ที่ทีมทำมือ: แถวหัว = ชั่วโมง 05:00 ถึง 05:00 วันถัดไป
 //   วันละ 3 ห้อง ห้องละ 3 แถว (ช่อง + Mc / เวลาเริ่ม-จบ / แอดมิน) · วันอาทิตย์ช่องวันสีเหลือง
-//   ห้อง 1 = GLORY MALL, ห้อง 2 = Skin Expert, ห้อง 3 = Cherry Glory · ช่องอื่นของ TikTok = แถว "อื่นๆ"
+//   ห้อง 1 = GLORY VITAL (รหัส GLORY MALL), ห้อง 2 = GLORY LOVE (รหัส Skin Expert), ห้อง 3 = Cherry Glory · ช่องอื่นของ TikTok = แถว "อื่นๆ"
 //   ไม่รวม Shopee (ผู้ใช้เลือก) และแพลนของ Agency ที่ใช้สตูดิโอของตัวเอง
 //   ช่องที่ทีมใส่เองนอกช่องคิว (กิจกรรม ฯลฯ) เว็บเก็บไว้ (keepTeamCells)
 //     ยกเว้น Agency TDH: ไลฟ์ที่ห้อง 1 ลงตารางด้วย (ผู้ใช้ขอ 2026-11-20) ช่องสีฟ้า "Agency TDH" (แบบรูปที่ผู้ใช้ส่ง)
@@ -139,12 +139,12 @@ export function roomPlace(s: Pick<RoomSlot, "date" | "start" | "end">) {
   };
 }
 
-/** ช่องในแถวแรกของคิว: "TIK TOK GLORY MALL\nMc ปิ่น" · คิว CEO = ชื่อแคมเปญตัวใหญ่ (ช่องสีแดงในชีตเดิม) */
+/** ช่องในแถวแรกของคิว: "TIK TOK GLORY VITAL\nMc ปิ่น" (ชื่อช่องปัจจุบัน ผู้ใช้ขอ 2026-12-09) · คิว CEO = ชื่อแคมเปญตัวใหญ่ (ช่องสีแดงในชีตเดิม) */
 function slotTitle(s: RoomSlot) {
   const ceo = !s.agency && /ceo/i.test(s.campaign);
   // คิวของ Agency: ช่องเขียนแค่ชื่อ Agency (ไม่มีชื่อช่อง / Mc ของทีมเรา)
   if (s.agency) return { ceo, text: `Agency ${s.agency}` };
-  const head = ceo ? s.campaign.trim().toUpperCase() : `TIK TOK ${platformRaw(s.platform.trim())}`;
+  const head = ceo ? s.campaign.trim().toUpperCase() : `TIK TOK ${platformLabel(platformRaw(s.platform.trim()))}`;
   return { ceo, text: `${head}\nMc ${s.mc?.trim() || "(ว่าง)"}` };
 }
 

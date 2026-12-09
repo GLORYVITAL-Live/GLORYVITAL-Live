@@ -1714,8 +1714,8 @@ const AGENCY_COLOR: Record<string, string> = { [AGENCY_OURS]: "var(--cost-mc)", 
 const agencyColor = (key: string) => AGENCY_COLOR[key] ?? "var(--muted-foreground)";
 /** คำอธิบายใต้กราฟ · merged = กราฟเส้นที่รวมแพลตฟอร์ม (ของเรารวม Shopee In house) */
 const agencyNote = (trend: { key: string }[], merged: boolean) => (trend.some((t) => t.key === AGENCY_OURS)
-  ? merged ? "ของเรา = ไลฟ์ที่ไม่ใช่ Agency ทั้ง TikTok (รวม Cherry, Skin Expert) และ Shopee In house"
-    : "ไลฟ์ที่ไม่ใช่ Agency = ทีมเรา: TikTok = ของเรา (รวม Cherry, Skin Expert) · Shopee = In house"
+  ? merged ? "ของเรา = ไลฟ์ที่ไม่ใช่ Agency ทั้ง TikTok (รวม Cherry, GLORY LOVE) และ Shopee In house"
+    : "ไลฟ์ที่ไม่ใช่ Agency = ทีมเรา: TikTok = ของเรา (รวม Cherry, GLORY LOVE) · Shopee = In house"
   : "");
 
 /**

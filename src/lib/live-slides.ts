@@ -889,7 +889,7 @@ function addAgencySlides(pres: PptxGenJS, target: ChartTarget, charts: AgencyCha
       border: { type: "solid", pt: 0.5, color: C.grid }, valign: "middle", margin: [0, 0.06, 0, 0.06],
     });
     const note = [
-      "ไลฟ์ที่ไม่ใช่ Agency = ทีมเรา: TikTok = ของเรา (รวม Cherry, Skin Expert) · Shopee = In house",
+      "ไลฟ์ที่ไม่ใช่ Agency = ทีมเรา: TikTok = ของเรา (รวม Cherry, GLORY LOVE) · Shopee = In house",
       c.labels.some((l) => l.endsWith("*")) ? "* ยังไม่จบเดือน" : "",
     ].filter(Boolean).join(" · ");
     if (note) text(note, { x: M, y: 6.6, w: W - 2 * M, h: 0.3, fontSize: 11, italic: true, color: C.muted, fit: "shrink" });
@@ -991,7 +991,7 @@ function addBreakdownSlides(pres: PptxGenJS, o: { a: LiveSession[]; b: LiveSessi
         ], { x, y: 1.65, w: colW, h: 0.4, fontSize: 12, fontFace: FONT, margin: 0, valign: "middle", fit: "shrink", isTextBox: true });
         if (rows.length) shapeBars(pres, s, { labels: rows.map(short), series: series(rows), box: { x, y: 1.75, w: colW, h: 4.75 }, showValue: true, format: compactOf(k), legend: false });
       });
-      s.addText("กลุ่มที่ไม่ใช่ Agency = ทีมเรา: TikTok = ของเรา (รวม Cherry, Skin Expert) · Shopee = In house · ไลฟ์ที่คร่อมหลายกลุ่มแบ่งตัวเลขตามนาที", {
+      s.addText("กลุ่มที่ไม่ใช่ Agency = ทีมเรา: TikTok = ของเรา (รวม Cherry, GLORY LOVE) · Shopee = In house · ไลฟ์ที่คร่อมหลายกลุ่มแบ่งตัวเลขตามนาที", {
         x: M, y: 6.6, w: W - 2 * M, h: 0.3, fontSize: 11, italic: true, color: C.muted, fontFace: FONT, margin: 0, fit: "shrink", isTextBox: true,
       });
     }

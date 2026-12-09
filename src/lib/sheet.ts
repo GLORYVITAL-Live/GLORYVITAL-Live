@@ -2,6 +2,7 @@ import { google } from "googleapis";
 import { canonicalCampaign } from "@/lib/campaign";
 import { googleAuth } from "@/lib/google";
 import { parseBonusMinutes, parseLateMinutes } from "@/lib/pay";
+import { platformRaw } from "@/lib/platform";
 
 /**
  * โครงสร้างชีต "LIVE GLORY 2026" + ตัวแปลงค่า (ใช้ร่วมกันระหว่างซิงค์สองทางและสคริปต์)
@@ -99,7 +100,8 @@ export function parseRow(tab: TabKey, r: Row): SheetSlot | null {
   if (tab === "shopee" && live_date < SHOPEE_FROM) return null;
   const idNum = Number(str(r[c.id]));
   return {
-    platform: str(r[c.platform]),
+    // ชื่อช่องใหม่ในชีต (GLORY VITAL / GLORY LOVE) = ช่องเดิมในฐานข้อมูล (GLORY MALL / Skin Expert) — src/lib/platform.ts
+    platform: platformRaw(str(r[c.platform])),
     live_date, start_time, end_time,
     // ชีตเก็บ "10.10" เป็นตัวเลข 10.1 ได้ -> แปลงชื่อเป็นมาตรฐานก่อนเข้า DB (แท็บ MC Shopee ไม่มีช่อง Campaign)
     campaign: tab === "mc" ? canonicalCampaign(r[COLS.mc.campaign]) : "",

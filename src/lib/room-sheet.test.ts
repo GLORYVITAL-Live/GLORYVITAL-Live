@@ -55,7 +55,7 @@ describe("ตารางห้องไลฟ์ (แท็บ Live <เดื�
     ]);
     expect(t.placed).toBe(4);
     const r = 2;
-    expect(t.rows[r][colOf(9)]).toMatchObject({ text: "TIK TOK GLORY MALL\nMc เอ", bg: "#d5a6bd" });
+    expect(t.rows[r][colOf(9)]).toMatchObject({ text: "TIK TOK GLORY VITAL\nMc เอ", bg: "#d5a6bd" });
     expect(t.merges).toContainEqual({ r0: r, r1: r + 1, c0: colOf(9), c1: colOf(9) + 2 });
     expect(t.rows[r + 1][colOf(9)]?.text).toBe("09:30");
     expect(t.rows[r + 1][colOf(10)]?.text).toBe("11:30");
@@ -63,7 +63,7 @@ describe("ตารางห้องไลฟ์ (แท็บ Live <เดื�
     expect(t.rows[r][colOf(11)]).toMatchObject({ text: "CEO LIVE PHONE IN\nMc เอ", bg: "#ff0000", fg: "#ffffff" });
     expect(t.rows[r + 2][colOf(11)]?.text).toBe("บี / ซี");
     expect(t.rows[r + 6][colOf(19)]).toMatchObject({ text: "TIK TOK Cherry Glory\nMc (ว่าง)", bg: "#000000" });
-    expect(t.rows[11 + 3][colOf(9)]?.text).toBe("TIK TOK Skin Expert\nMc เอ");
+    expect(t.rows[11 + 3][colOf(9)]?.text).toBe("TIK TOK GLORY LOVE\nMc เอ");
     // Shopee 06:00 ไม่ลง
     expect(t.rows[r][colOf(6)]).toBeNull();
   });
@@ -79,7 +79,7 @@ describe("ตารางห้องไลฟ์ (แท็บ Live <เดื�
     expect(t.rows[2 + 9][2]?.text).toBe("อื่นๆ");
     expect(t.rows[2 + 9][colOf(9)]?.text).toBe("TIK TOK Glory Shop\nMc เอ");
     // 09:00 ได้ช่อง 9–10 · 10:00 เลื่อนไป 11 (กว้างได้ 2 ช่องถึง 12)
-    expect(t.rows[2][colOf(11)]?.text).toBe("TIK TOK GLORY MALL\nMc ดี");
+    expect(t.rows[2][colOf(11)]?.text).toBe("TIK TOK GLORY VITAL\nMc ดี");
     expect(t.rows[3][colOf(11)]?.text).toBe("10:00");
     // ตี 3 ของวันไลฟ์ 31 ต.ค. = แถวของ 31 ต.ค. (นอกเดือน) ไม่ลง
     expect(t.placed).toBe(3);
@@ -272,7 +272,7 @@ describe("ช่องที่ทีมใส่เองในตาราง 
     expect(now.rows[5][colOf(16)]).toMatchObject({ text: "กิจกรรม ลอยกระทง", raw: { value: { stringValue: "กิจกรรม ลอยกระทง" } } });
     expect(now.rows[6][colOf(18)]?.text).toBe("19:00");
     expect(now.rows[2][colOf(13)]).toBeNull();
-    expect(now.rows[2][colOf(9)]?.text).toBe("TIK TOK GLORY MALL\nMc เอ");
+    expect(now.rows[2][colOf(9)]?.text).toBe("TIK TOK GLORY VITAL\nMc เอ");
     expect(now.merges).toContainEqual({ r0: 5, r1: 6, c0: colOf(16), c1: colOf(16) + 3 });
     expect(now.merges).not.toContainEqual({ r0: 2, r1: 3, c0: colOf(13), c1: colOf(13) + 2 });
     expect(roomSheetText(now.rows)[5][colOf(16)]).toBe("กิจกรรม ลอยกระทง");

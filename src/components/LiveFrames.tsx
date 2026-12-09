@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 
 const MAX_IMAGES = 12;
 
-/** ชื่อช่องแบบสั้น (ปุ่มกรองบนมือถือ): Cherry Glory → Cherry · Skin Expert → Skin · GLORY VITAL คงเดิม */
+/** ชื่อช่องแบบสั้น (ปุ่มกรองบนมือถือ): Cherry Glory → Cherry · GLORY VITAL / GLORY LOVE คงเดิม */
 const shortName = (label: string) => (/^glory\b/i.test(label) ? label : label.split(" ")[0]);
 
 /** "25–31 ต.ค." / "9 ต.ค." / "28 ต.ค. – 3 พ.ย." */

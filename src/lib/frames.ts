@@ -26,7 +26,7 @@ export function framePlatform(raw: string) {
   const s = raw.trim();
   if (/mall|vital/i.test(s)) return "GLORY MALL";
   if (/cherry/i.test(s)) return "Cherry Glory";
-  if (/skin/i.test(s)) return "Skin Expert";
+  if (/skin|love/i.test(s)) return "Skin Expert"; // ช่องเปลี่ยนชื่อเป็น GLORY LOVE (2026-12-09)
   if (/shopee/i.test(s)) return "Shopee";
   return s;
 }

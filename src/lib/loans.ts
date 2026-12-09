@@ -1,6 +1,7 @@
 // ขอยืมอุปกรณ์จากทีมอื่นในบริษัท — ใช้ทั้งเซิร์ฟเวอร์และหน้าเว็บ (เทสได้) · SQL 20261110000000_equipment_loans
 //   ทีมอื่น (บัญชี borrower) ส่งคำขอ → คนที่เข้าหน้าอุปกรณ์ได้ อนุมัติ / ไม่อนุมัติ → ส่งของ (ยืมออก) → รับคืน
 //   ของที่อนุมัติแล้ว / ยืมออกไปแล้ว = กันจำนวนไว้ในช่วงนั้น (คำขอที่รออนุมัติยังไม่กัน แต่บอกให้รู้)
+import { platformRaw } from "@/lib/platform";
 
 export const LOAN_STATUSES = ["pending", "approved", "rejected", "borrowed", "returned", "cancelled"] as const;
 export type LoanStatus = (typeof LOAN_STATUSES)[number];
@@ -153,11 +154,14 @@ export function leftOf(stock: Stock, c: CatalogItem, startMs: number, endMs: num
 /** ที่เก็บที่เป็นห้องไลฟ์ (ของในห้องนี้ = ของประจำห้อง) */
 export const isLiveRoom = (location: string) => /ห้องไลฟ์/.test(location);
 // ชื่อช่องใน slot → คำในชื่อห้อง (ช่อง GLORY MALL แสดงเป็น GLORY VITAL · ห้องชื่อ "ห้องไลฟ์ Glory Vital (Mall)")
-const ROOM_ALIASES: Record<string, string[]> = { "glory mall": ["mall", "glory vital"], "cherry glory": ["cherry"], "skin expert": ["skin expert"] };
+//   Skin Expert เปลี่ยนชื่อเป็น GLORY LOVE (2026-12-09) ห้องอาจชื่อแบบเดิมหรือแบบใหม่
+const ROOM_ALIASES: Record<string, string[]> = {
+  "glory mall": ["mall", "glory vital"], "cherry glory": ["cherry"], "skin expert": ["skin expert", "glory love"],
+};
 
-/** ห้องไลฟ์ของช่องนี้ (ไม่เจอ = null) */
+/** ห้องไลฟ์ของช่องนี้ (ไม่เจอ = null) · รับได้ทั้งชื่อรหัสและชื่อที่แสดง */
 export function roomForPlatform(platform: string, rooms: string[]) {
-  const p = platform.trim().toLowerCase();
+  const p = platformRaw(platform.trim()).toLowerCase();
   const keys = [p, ...(ROOM_ALIASES[p] ?? [])];
   return rooms.find((r) => keys.some((k) => r.toLowerCase().includes(k))) ?? null;
 }
