@@ -26,8 +26,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { fmtDayLong, fmtDayMonth, fmtWeekShort, monthKey, monthLabel, num, parseKey, todayKey } from "@/lib/format";
 import { readLocal, useLocal, writeLocal } from "@/lib/hooks";
 import { canonicalCampaign, standardCampaigns } from "@/lib/campaign";
-import { platformLabel, platformRaw } from "@/lib/platform";
+import { FACEBOOK_LIVE, platformLabel, platformRaw } from "@/lib/platform";
 import { clashes, firstClash, ownerText } from "@/lib/plan-clash";
+import { STUDIO_ROOMS, roomFull, roomOverflow } from "@/lib/studio-rooms";
 import { cn } from "@/lib/utils";
 
 // ---------- ข้อมูล ----------
@@ -118,11 +119,14 @@ const fmtRange = (r: { from: string; to: string }) => r.from === r.to ? fmtDayMo
 /** ช่วง 2 ชม. ที่เริ่มเวลานี้ */
 const two = (start: string) => ({ start, end: fmtMin(toMin(start) + 120) });
 
-/** หน้าแพลน: TikTok (ช่อง GLORY MALL / Skin Expert / Cherry Glory ลงชีต) หรือ Shopee (แพลนในเว็บ ไม่ลงชีต) */
+/**
+ * หน้าแพลน: TikTok (ช่อง GLORY MALL / Skin Expert / Cherry Glory + Facebook Live ลงชีต Deal Mc) หรือ Shopee (แพลนในเว็บ ไม่ลงชีต)
+ *   Facebook Live อยู่แท็บเดียวกับ TikTok (ผู้ใช้เลือก 2026-12-09: ช่องของเรา ลงชีต Mc จองได้) ชื่อแท็บจึงเป็น "TikTok / FB"
+ */
 type Mode = "tiktok" | "shopee";
 const SHOPEE = "Shopee";
 const modeOf = (platform: string): Mode => (platform.trim().toLowerCase() === "shopee" ? "shopee" : "tiktok");
-const MODE_LABEL: Record<Mode, string> = { tiktok: "TikTok", shopee: "Shopee" };
+const MODE_LABEL: Record<Mode, string> = { tiktok: "TikTok / FB", shopee: "Shopee" };
 /** โหมดของ key ในร่าง: ของเรา = "แพลตฟอร์ม|วัน|..." / Agency = "@ชื่อ|แพลตฟอร์ม|วัน|..." */
 const keyMode = (k: string): Mode => modeOf(k.split("|")[k.startsWith("@") ? 1 : 0]);
 /** แท็บของช่วง Campaign (ร่างเก่าที่ไม่มี mode = TikTok) */
@@ -155,6 +159,8 @@ const CHANNELS: Column[] = [
   { platform: "GLORY MALL", agency: "TDH", times: DAY_TIMES },
   { platform: "Skin Expert", times: DAY_TIMES },
   { platform: "Cherry Glory", times: DAY_TIMES },
+  // ช่องของเรา ใช้ห้องสตูร่วมกับ 3 ช่องข้างบน (ห้องมี 3 ห้อง — src/lib/studio-rooms.ts)
+  { platform: FACEBOOK_LIVE, times: DAY_TIMES },
   { platform: SHOPEE, agency: "In house", times: SHOPEE_TIMES },
   { platform: SHOPEE, agency: "Infinite", times: SHOPEE_TIMES },
   { platform: SHOPEE, agency: "MCN", times: SHOPEE_TIMES },
@@ -605,6 +611,42 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
       ? `เวลาทับกับ ${ownerText(hit.owner)} ${hit.start}–${hit.end} (${platformLabel(slot.platform)} บัญชีเดียวกัน ไลฟ์ต่อกันได้ แต่ทับกันไม่ได้)`
       : null;
   }
+  /**
+   * ห้องสตูมี 3 ห้อง (ผู้ใช้ขอ 2026-12-09 ตอนเพิ่ม Facebook Live): slot ของเรา (ไม่ใช่ Agency / Shopee) ที่จะเพิ่ม
+   *   ถ้าเวลานั้นมีไลฟ์ของเราใช้ห้องครบแล้ว = ติ๊กไม่ได้ · คืน slot ที่ใช้ห้องอยู่ (ยังว่าง = null) — src/lib/studio-rooms.ts
+   */
+  function roomBusy(d: Draft, slot: { date: string; platform: string; start: string; end: string }, agency: string | null) {
+    if (agency) return null;
+    const others = [
+      ...(plan?.slots ?? []).filter((s) => !d.del.includes(s.key) && !s.mc?.cancelled).map((s) => ({ ...s, owner: null })),
+      ...d.add.filter((s) => !s.agency && !existingMap.has(keyOf(s))).map((s) => ({ ...s, owner: null })),
+    ];
+    return roomFull({ ...slot, owner: null }, others);
+  }
+  /** เด้งเตือนห้องเต็ม: ช่องเดียว = บอกว่าใครใช้ห้องอยู่ · หลายช่อง (ลาก / ทั้งคอลัมน์ / เติมทั้งเดือน) = รายการช่องที่ข้าม */
+  function roomAlert(skipped: SlotRef[], peak?: SlotRef[] | null) {
+    const at = (s: SlotRef) => `${fmtDayNum(s.date)} ${s.start}–${s.end} ${platformLabel(s.platform)}`;
+    const one = skipped.length === 1 && peak?.length ? peak : null;
+    const shown = skipped.slice(0, 8);
+    void confirm({
+      title: one ? `ห้องสตูเต็มแล้ว (${STUDIO_ROOMS} ห้อง)` : `ห้องสตูเต็ม — ข้าม ${skipped.length} ช่อง`,
+      description: one ? (
+        <>
+          แพลน {at(skipped[0])} ไม่ได้ เวลานี้มีไลฟ์ใช้ห้องครบ {STUDIO_ROOMS} ห้องแล้ว:
+          {one.map((p) => <span key={keyOf(p)} className="block font-medium text-foreground">• {platformLabel(p.platform)} {p.start}–{p.end}</span>)}
+          <span className="mt-2 block">เอาติ๊กช่องใดช่องหนึ่งออกก่อน หรือเลือกเวลาอื่น</span>
+        </>
+      ) : (
+        <>
+          ช่องเหล่านี้ไม่ได้ติ๊ก เพราะเวลานั้นมีไลฟ์ของเราใช้ห้องครบ {STUDIO_ROOMS} ห้องแล้ว:
+          {shown.map((s) => <span key={keyOf(s)} className="block font-medium text-foreground">• {at(s)}</span>)}
+          {skipped.length > shown.length ? <span className="block">และอีก {skipped.length - shown.length} ช่อง</span> : null}
+        </>
+      ),
+      confirmText: "รับทราบ",
+      alert: true,
+    });
+  }
   /** ติ๊ก: ร่างใหม่ / ยกเลิกการลบ slot เดิม */
   function withOn(d: Draft, slot: Omit<NewSlot, "campaign">, agency: string | null, campaign?: string): Draft {
     const k = keyOf(slot);
@@ -714,6 +756,9 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
       const moved = withOn(withOff(draft, k, other), slot, null);
       const clash = channelClash(moved, slot, null);
       if (clash) { toast(clash, "error"); return; }
+      // ย้ายจาก Agency (ไม่ใช้ห้องเรา) มาเป็นของเรา = ใช้ห้องเพิ่ม 1 ห้อง
+      const full = roomBusy(withOff(draft, k, other), slot, null);
+      if (full) { roomAlert([slot], full); return; }
       update((d) => withMc(withOn(withOff(d, k, other), slot, null), k, mcId));
       toast(`ย้าย ${platformLabel(slot.platform)} ${slot.start}–${slot.end} จาก ${ownerName(other)} เป็น ${name}`);
       return;
@@ -721,12 +766,15 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
     if (!on) {
       const clash = channelClash(draft, slot, null);
       if (clash) { toast(clash, "error"); return; }
+      const full = roomBusy(draft, slot, null);
+      if (full) { roomAlert([slot], full); return; }
     }
     update((d) => withMc(on ? d : withOn(d, slot, null), k, mcId));
   }
-  /** ลงชื่อ / เอาชื่อ Mc ประจำหลายช่อง (ช่องที่แก้ไม่ได้ข้าม นับไว้ใน kept) */
+  /** ลงชื่อ / เอาชื่อ Mc ประจำหลายช่อง (ช่องที่แก้ไม่ได้ข้าม นับไว้ใน kept · ห้องสตูเต็ม = full) */
   function paintMc(d: Draft, slots: SlotRef[], mcId: number, off: boolean) {
     let kept = 0, changed = 0;
+    const full: SlotRef[] = [];
     let next = d;
     for (const s of slots) {
       const k = keyOf(s);
@@ -743,10 +791,11 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
       } else if (mcOf(next, k) !== mcId) {
         if ((ex?.mc && !ex.mc.free) || otherOwner(next, k, null, s.platform) !== undefined || mcBusy(next, mcId, s)) kept++;
         else if (!isOn(next, k, null) && channelClash(next, s, null)) kept++; // ทับกับ Agency ในบัญชีเดียวกัน
+        else if (!isOn(next, k, null) && roomBusy(next, s, null)) full.push(s); // ห้องสตูเต็ม
         else { next = withMc(isOn(next, k, null) ? next : withOn(next, s, null), k, mcId); changed++; }
       }
     }
-    return { next, kept, changed };
+    return { next, kept, changed, full };
   }
   /** หัวคอลัมน์ด้วย Mc ประจำ: ลงชื่อทุกวัน (ตั้งแต่วันนี้) ถ้าลงครบแล้ว = ยกเลิกทั้งหมด */
   function brushColumn(platform: string, t: { start: string; end: string }, mcId: number) {
@@ -754,11 +803,12 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
     const slots = daysOf(month).filter((d) => d >= today).map((date) => ({ date, platform, start: t.start, end: t.end }));
     if (!slots.length) { toast("เดือนนี้ผ่านไปแล้ว", "error"); return; }
     const allOn = slots.every((s) => mcOf(draft, keyOf(s)) === mcId);
-    const { next, kept } = paintMc(draft, slots, mcId, allOn);
+    const { next, kept, full } = paintMc(draft, slots, mcId, allOn);
     update(() => next);
     const name = `Mc ${regulars.find((m) => m.id === mcId)?.name ?? ""}`;
     toast(`${allOn ? `ยกเลิก ${name}` : `ลงชื่อ ${name}`} ${platformLabel(platform)} ${t.start}–${t.end} ตั้งแต่วันนี้ถึงสิ้นเดือน`
       + (kept ? ` (ข้าม ${kept} slot ที่มีคนจอง / เป็นของ Agency / เวลาทับ)` : ""));
+    if (full.length) roomAlert(full);
   }
 
   /** ติ๊ก / เอาติ๊กออก 1 ช่อง ถ้าอีกฝั่งติ๊กเวลานี้อยู่ = ย้ายมาฝั่งนี้ (เอาออกจากอีกฝั่ง) */
@@ -778,18 +828,23 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
       // ย้ายเวลาเดียวกันมาอีกฝั่ง: ตรวจหลังเอาของอีกฝั่งออกแล้ว (ช่วงอื่นของอีกฝั่งอาจยังทับอยู่)
       const clash = channelClash(withOff(draft, k, other), slot, agency);
       if (clash) { toast(clash, "error"); return; }
+      const full = roomBusy(withOff(draft, k, other), slot, agency);
+      if (full) { roomAlert([slot], full); return; }
       update((d) => withOn(withOff(d, k, other), slot, agency));
       toast(`ย้าย ${platformLabel(platform)} ${t.start}–${t.end} จาก ${ownerName(other)} เป็น ${ownerName(agency)}`);
       return;
     }
     const clash = channelClash(draft, slot, agency);
     if (clash) { toast(clash, "error"); return; }
+    const full = roomBusy(draft, slot, agency);
+    if (full) { roomAlert([slot], full); return; }
     update((d) => withOn(d, slot, agency));
   }
 
-  /** ติ๊ก / เอาติ๊กออกหลายช่อง (ช่องที่แก้ไม่ได้ข้าม นับไว้ใน kept · ไม่ย้ายจากอีกฝั่งให้ทีละหลายช่อง) */
+  /** ติ๊ก / เอาติ๊กออกหลายช่อง (ช่องที่แก้ไม่ได้ข้าม นับไว้ใน kept · ห้องสตูเต็ม = full · ไม่ย้ายจากอีกฝั่งให้ทีละหลายช่อง) */
   function paintTick(d: Draft, slots: SlotRef[], agency: string | null, off: boolean) {
     let kept = 0, changed = 0;
+    const full: SlotRef[] = [];
     let next = d;
     for (const s of slots) {
       const k = keyOf(s);
@@ -799,9 +854,10 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
         else { next = withOff(next, k, agency); changed++; }
       } else if (otherOwner(next, k, agency, s.platform) !== undefined) kept++; // เป็นของอีกฝั่งอยู่แล้ว
       else if (channelClash(next, s, agency)) kept++; // ทับเวลากับอีกฝั่งในบัญชีเดียวกัน
+      else if (roomBusy(next, s, agency)) full.push(s); // ห้องสตูเต็ม
       else { next = withOn(next, s, agency); changed++; }
     }
-    return { next, kept, changed };
+    return { next, kept, changed, full };
   }
 
   /** กดหัวคอลัมน์: ติ๊กเวลานี้ทุกวัน (ตั้งแต่วันนี้) ถ้าติ๊กครบแล้ว = เอาติ๊กออกทั้งหมด (slot ที่มีคนจอง / เป็นของอีกฝั่ง คงไว้) */
@@ -812,10 +868,11 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
     const slots = daysOf(month).filter((d) => d >= today).map((date) => ({ date, platform, start: t.start, end: t.end }));
     if (!slots.length) { toast("เดือนนี้ผ่านไปแล้ว", "error"); return; }
     const allOn = slots.every((s) => isOn(draft, keyOf(s), agency));
-    const { next, kept } = paintTick(draft, slots, agency, allOn);
+    const { next, kept, full } = paintTick(draft, slots, agency, allOn);
     update(() => next);
     toast(`${allOn ? "เอาติ๊กออก" : "ติ๊ก"} ${agency ? `${ownerLabel(agency)} ` : ""}${platformLabel(platform)} ${t.start}–${t.end} ตั้งแต่วันนี้ถึงสิ้นเดือน`
       + (kept ? ` (ข้าม ${kept} slot ที่มีคนจองแล้ว / เป็นของอีกฝั่ง / เวลาทับกับอีกฝั่ง)` : ""));
+    if (full.length) roomAlert(full);
   }
 
   /** ช่องนี้ติ๊กอยู่ไหม (ติ๊กเป็น Mc ประจำ = ดูว่าลงชื่อ Mc คนนี้ในร่างแล้วหรือยัง) — ช่องแรกที่กดลากใช้ตัดสินว่าติ๊ก หรือเอาติ๊กออก */
@@ -827,32 +884,41 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
   function paintCells(cells: SlotRef[], agency: string | null, off: boolean) {
     const today = todayKey();
     const slots = cells.filter((s) => s.date >= today);
-    const { next, kept, changed } = !agency && brushId ? paintMc(draft, slots, brushId, off) : paintTick(draft, slots, agency, off);
+    const { next, kept, changed, full } = !agency && brushId ? paintMc(draft, slots, brushId, off) : paintTick(draft, slots, agency, off);
     if (changed) update(() => next);
     const past = cells.length - slots.length;
     const notes = [past ? `ข้าม ${past} ช่องของวันที่ผ่านไปแล้ว` : "", kept ? `ข้าม ${kept} ช่องที่มีคนจอง / เป็นของอีกฝั่ง / เวลาทับ` : ""].filter(Boolean);
     if (notes.length) toast(`${off ? "เอาติ๊กออก" : "ติ๊ก"} ${changed} ช่อง (${notes.join(" · ")})`, changed ? undefined : "error");
+    // ลากช่องเดียว (คลิก) ที่ห้องเต็ม = บอกว่าใครใช้ห้องอยู่ · หลายช่อง = รายการช่องที่ข้าม
+    if (full.length) roomAlert(full, full.length === 1 ? roomBusy(next, full[0], null) : null);
   }
 
   // เพิ่ม slot ลงร่าง (ข้ามที่มีอยู่แล้ว / เวลาที่อีกฝั่งใช้อยู่ ถ้าเป็นของเดิมที่กดลบไว้ = ยกเลิกการลบ)
   function addSlots(list: NewSlot[]) {
     let next = draft;
     let added = 0, skipped = 0, clashed = 0;
+    const full: SlotRef[] = [];
     for (const s of list) {
       const k = keyOf(s);
       const agency = s.agency ?? null;
       if (isOn(next, k, agency) || otherOwner(next, k, agency, s.platform) !== undefined) { skipped++; continue; }
       if (channelClash(next, s, agency)) { clashed++; continue; }
+      if (roomBusy(next, s, agency)) { full.push(s); continue; } // ห้องสตูเต็ม
       next = withOn(next, s, agency, s.campaign);
       added++;
     }
     const result = next;
     update(() => result);
-    return { added, skipped, clashed };
+    // เพิ่มทีละช่อง (กล่องรายวัน) ที่ห้องเต็ม = บอกว่าใครใช้ห้องอยู่
+    if (full.length) roomAlert(full, list.length === 1 ? roomBusy(next, full[0], null) : null);
+    return { added, skipped, clashed, full: full.length };
   }
-  const report = ({ added, skipped, clashed }: { added: number; skipped: number; clashed: number }) => {
-    const notes = [skipped ? `ข้าม ${skipped} ที่มีอยู่แล้ว` : "", clashed ? `ข้าม ${clashed} ที่เวลาทับกับอีกฝั่งในบัญชีเดียวกัน` : ""].filter(Boolean);
-    toast(`${added ? `เพิ่มลงร่าง ${added} slot` : "ไม่มี slot ใหม่"}${notes.length ? ` (${notes.join(" · ")})` : ""}`, clashed && !added ? "error" : undefined);
+  const report = ({ added, skipped, clashed, full }: { added: number; skipped: number; clashed: number; full: number }) => {
+    const notes = [
+      skipped ? `ข้าม ${skipped} ที่มีอยู่แล้ว` : "", clashed ? `ข้าม ${clashed} ที่เวลาทับกับอีกฝั่งในบัญชีเดียวกัน` : "",
+      full ? `ข้าม ${full} ที่ห้องสตูเต็ม` : "",
+    ].filter(Boolean);
+    toast(`${added ? `เพิ่มลงร่าง ${added} slot` : "ไม่มี slot ใหม่"}${notes.length ? ` (${notes.join(" · ")})` : ""}`, (clashed || full) && !added ? "error" : undefined);
   };
 
   const removeNew = (key: string) => update((d) => ({ ...d, add: d.add.filter((s) => s.agency || keyOf(s) !== key) }));
@@ -1062,6 +1128,9 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
   const agencyNames = [...new Set(agencyLive.map((x) => x.agency!))];
   const days = daysOf(month);
   const overlaps = shownItems.filter((x) => x.overlap).length;
+  // ไลฟ์ของเราพร้อมกันเกินจำนวนห้องสตู (ข้อมูลเดิม เช่น ทีมพิมพ์ลงชีตเอง · ติ๊กในเว็บเกินไม่ได้อยู่แล้ว)
+  const roomOver = mode === "tiktok" ? [...roomOverflow(live)] : [];
+  const roomOverDays = [...new Set(roomOver.map((x) => x.date))].sort();
   // slot ใหม่ที่ทับกันของโหมดนี้ = บันทึกโหมดนี้ไม่ได้ (ทับกันได้แค่ในช่องเดียวกัน จึงไม่ข้ามโหมด)
   const newClashes = changes.clashes;
   const allHours = [...live, ...agencyLive].reduce((h, x) => h + lenOf(x) / 60, 0);
@@ -1096,7 +1165,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
             aria-label="แพลนของ"
             className="bg-card"
           >
-            <ToggleGroupItem value="tiktok" className="font-semibold">TikTok</ToggleGroupItem>
+            <ToggleGroupItem value="tiktok" className="font-semibold">{MODE_LABEL.tiktok}</ToggleGroupItem>
             <ToggleGroupItem value="shopee" className="font-semibold">Shopee</ToggleGroupItem>
           </ToggleGroup>
         )}
@@ -1237,6 +1306,12 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
             </div>
           ) : null}
           <Legend tick={view === "tick" || mode === "shopee"} />
+          {roomOver.length ? (
+            <Notice variant="warning">
+              ห้องสตูมี {STUDIO_ROOMS} ห้อง แต่มี {roomOver.length} slot ที่ไลฟ์ของเราพร้อมกันเกิน {STUDIO_ROOMS} ช่อง
+              ({roomOverDays.slice(0, 6).map(fmtDayNum).join(", ")}{roomOverDays.length > 6 ? ` และอีก ${roomOverDays.length - 6} วัน` : ""}) — เอาติ๊กช่องใดช่องหนึ่งออก
+            </Notice>
+          ) : null}
           {overlaps ? (
             <Notice variant="warning">
               มี {overlaps} slot ที่เวลาทับกันในช่องเดียวกัน (กรอบสีส้ม) — ช่องเดียวกันใช้บัญชีเดียวกัน (เช่น GLORY VITAL กับ Agency TDH) ไลฟ์ทับกันไม่ได้
@@ -1249,7 +1324,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
               <p className="mb-2 text-xs text-muted-foreground">
                 {readOnly ? "ชี้ที่ช่องเพื่อดูรายละเอียด · กดวันที่ = ดู slot + Campaign ของวันนั้น" : mode === "shopee"
                   ? "แพลน Shopee (In house / Agency Infinite / MCN / Vis (KOL)) เก็บในเว็บไว้ดูภาพรวม ไม่เขียนลงชีต · ช่วงเวลาเดียวกันเป็นของกลุ่มใดกลุ่มหนึ่ง กดช่องของอีกกลุ่ม = ย้ายมา · คลิกค้างแล้วลากด้วยเมาส์ = ติ๊ก / เอาติ๊กออกหลายช่องพร้อมกัน (กด Esc = ยกเลิก) · กดเวลาที่หัวคอลัมน์ = ติ๊กเวลานั้นทุกวันตั้งแต่วันนี้"
-                  : "ติ๊กช่องเพื่อเพิ่ม slot · เอาติ๊กออก = ลบ (ช่องที่มีคนจองแล้ว = เอาคนออกด้วย ตอนบันทึกจะถามยืนยันพร้อมรายชื่อ) ·คลิกค้างแล้วลากด้วยเมาส์ = ติ๊ก / เอาติ๊กออกหลายช่องพร้อมกัน (กด Esc = ยกเลิก) · กดเวลาที่หัวคอลัมน์ = ติ๊กเวลานั้นทุกวันตั้งแต่วันนี้ · กดวันที่ = เพิ่มเวลาอื่น / ใส่ Campaign รายวัน · แพลนของ Agency เก็บในเว็บไว้ดูภาพรวม ไม่เขียนลงชีต · กดป้ายสถานะของ Agency = สลับ Confirmed / Adjusted (ไฟล์ส่งออกแสดงตามนี้)"}
+                  : `ติ๊กช่องเพื่อเพิ่ม slot · เอาติ๊กออก = ลบ (ช่องที่มีคนจองแล้ว = เอาคนออกด้วย ตอนบันทึกจะถามยืนยันพร้อมรายชื่อ) ·คลิกค้างแล้วลากด้วยเมาส์ = ติ๊ก / เอาติ๊กออกหลายช่องพร้อมกัน (กด Esc = ยกเลิก) · กดเวลาที่หัวคอลัมน์ = ติ๊กเวลานั้นทุกวันตั้งแต่วันนี้ · กดวันที่ = เพิ่มเวลาอื่น / ใส่ Campaign รายวัน · แพลนของ Agency เก็บในเว็บไว้ดูภาพรวม ไม่เขียนลงชีต · กดป้ายสถานะของ Agency = สลับ Confirmed / Adjusted (ไฟล์ส่งออกแสดงตามนี้) · ห้องสตูมี ${STUDIO_ROOMS} ห้อง: ไลฟ์ของเรา (รวม Facebook Live ไม่นับ Agency) พร้อมกันได้ไม่เกิน ${STUDIO_ROOMS} ช่อง`}
               </p>
               <TickView
                 month={month}
@@ -2249,7 +2324,7 @@ function DayDialog({ date, items, platforms, tagIndex, readOnly, onAdd, onRemove
   platforms: string[];
   tagIndex: (p: string) => number;
   readOnly: boolean; // ดูได้อย่างเดียว: เห็นรายการ + Campaign แต่แก้ / เพิ่ม / ลบไม่ได้
-  onAdd: (s: NewSlot) => { added: number; skipped: number; clashed: number };
+  onAdd: (s: NewSlot) => { added: number; skipped: number; clashed: number; full: number };
   onRemoveNew: (key: string) => void;
   onToggleDelete: (key: string) => void;
   /** slot เดิมนี้เอาออกได้ไหม (ว่าง / มีคนจองแต่มีสิทธิ์เอาคนออก) */
@@ -2279,6 +2354,7 @@ function DayDialog({ date, items, platforms, tagIndex, readOnly, onAdd, onRemove
     }
     const res = onAdd({ date, platform: platform.trim(), start, end, campaign: campaign.trim() });
     if (!res.added) {
+      if (res.full) return; // ห้องสตูเต็ม: เด้งกล่องเตือนให้แล้ว
       toast(res.clashed ? "เวลาทับกับ slot อื่นในบัญชีเดียวกัน (เช่น Agency TDH) — ไลฟ์ต่อกันได้ แต่ทับกันไม่ได้" : "มี slot นี้อยู่แล้ว", "error");
       return;
     }

@@ -18,6 +18,12 @@ export const platformRaw = (p: string) => RAWS[String(p ?? "").trim().toLowerCas
 /** ช่อง Shopee (slot ที่สร้างในเว็บด้วยช่องนี้ = คิวของหน้าจอง Shopee ลงแท็บ "ลงตาราง MC Shopee") */
 export const isShopeePlatform = (p: string) => String(p ?? "").trim().toLowerCase() === "shopee";
 
+/**
+ * ช่อง Facebook Live (ผู้ใช้เพิ่ม 2026-12-09) = ช่องของเรา ลงแท็บ Deal Mc + Admin เสริม ให้ Mc / Admin จองเหมือนช่อง TikTok
+ *   ใช้ห้องสตูร่วมกับช่อง TikTok ของเรา (src/lib/studio-rooms.ts) · ชื่อนี้ต้องอยู่ใน dropdown คอลัมน์ Platform ของชีตด้วย
+ */
+export const FACEBOOK_LIVE = "Facebook Live";
+
 /** บัญชีในไฟล์ Export -> ชื่อช่องใน slot */
 const SLOT_PLATFORM_OF_ACCOUNT: Record<string, string> = {
   "TikTok|7126874351866037275": "GLORY MALL",

@@ -218,6 +218,7 @@ const CHANNEL_STYLE: Record<string, RowStyle> = {
   "Cherry Glory": { bg: "FFFF00", border: true, align: "center" },
   "Skin Expert": { bg: "93C47D", color: "FFFFFF", border: true, align: "center" },
   Shopee: { bg: "F6B26B", border: true, align: "center" },
+  "Facebook Live": { bg: "CFE2F3", border: true, align: "center" },
 };
 const channelStyle = (p: string) => CHANNEL_STYLE[p.trim()] ?? { bg: "EFEFEF", border: true, align: "center" as const };
 

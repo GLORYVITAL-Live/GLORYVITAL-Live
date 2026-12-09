@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { cleanAgency } from "@/lib/agency-budget";
 import { platformLabel, platformRaw } from "@/lib/platform";
 import { firstClash, ownerText, type PlanSpan } from "@/lib/plan-clash";
+import { STUDIO_ROOMS, roomFull, usesRoom } from "@/lib/studio-rooms";
 import { fail, monthRange, ok, requirePlanner } from "@/lib/api";
 import { deleteCalendarEvent } from "@/lib/calendar";
 import { canonicalCampaign } from "@/lib/campaign";
@@ -298,6 +299,31 @@ export async function POST(request: Request) {
           return fail(`เวลาทับกันในช่องเดียวกัน: ${a.date} ${platformLabel(a.platform)} ${ownerText(a.owner)} ${a.start}–${a.end} ทับ ${ownerText(hit.owner)} ${hit.start}–${hit.end}`
             + " — บัญชีเดียวกันไลฟ์ต่อกันได้ แต่ทับกันไม่ได้ ยังไม่ได้บันทึกอะไร");
         }
+      }
+    } catch (err) {
+      return fail((err as Error).message, 500);
+    }
+  }
+  // ห้องสตูมี 3 ห้อง (ผู้ใช้ขอ 2026-12-09 · src/lib/studio-rooms.ts): slot ของเรา (ไม่ใช่ Shopee) ไลฟ์พร้อมกันเกินจำนวนห้องไม่ได้
+  //   หน้าเว็บกันไว้ตอนติ๊กแล้ว ตรงนี้กันกรณีมีคนบันทึกช่องอื่นเข้ามาระหว่างนั้น · slot ที่จะลบ (DELETE) หน้าเว็บส่งมาก่อนคำขอนี้
+  const roomUsers = create.filter((x) => usesRoom({ platform: x.platform, owner: null }));
+  if (roomUsers.length) {
+    try {
+      const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+      // วันข้างเคียงด้วย (ไลฟ์หลังเที่ยงคืนนับเป็นวันไลฟ์เดิม จึงอาจทับกับวันถัดไป)
+      const near = [...new Set(roomUsers.flatMap((x) => [shift(x.date, -1), x.date, shift(x.date, 1)]))];
+      type Row = { platform: string; live_date: string; start_time: string; end_time: string };
+      const rows = await all<Row>((a, b) => db.from("mc_slots").select("platform, live_date, start_time, end_time")
+        .in("live_date", near).eq("is_cancelled", false).eq("sheet_tab", "mc").order("id").range(a, b));
+      const taken: PlanSpan[] = rows.map((r) => ({ date: r.live_date, platform: r.platform, start: hm(r.start_time), end: hm(r.end_time), owner: null }));
+      for (const x of roomUsers) {
+        const span: PlanSpan = { date: x.date, platform: x.platform, start: x.start, end: x.end, owner: null };
+        const full = roomFull(span, taken);
+        if (full) {
+          return fail(`ห้องสตูเต็ม (${STUDIO_ROOMS} ห้อง): ${x.date} ${platformLabel(x.platform)} ${x.start}–${x.end} — เวลานั้นมี `
+            + `${full.map((f) => `${platformLabel(f.platform)} ${f.start}–${f.end}`).join(", ")} ใช้ห้องอยู่แล้ว ยังไม่ได้บันทึกอะไร`);
+        }
+        taken.push(span);
       }
     } catch (err) {
       return fail((err as Error).message, 500);

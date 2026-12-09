@@ -64,7 +64,8 @@ export const useToast = () => showToast;
 
 // ---------- กล่องยืนยัน (แทน window.confirm) ----------
 
-type ConfirmOptions = { title: string; description?: ReactNode; confirmText?: string; destructive?: boolean };
+/** alert = กล่องแจ้งอย่างเดียว (ไม่มีปุ่มยกเลิก) */
+type ConfirmOptions = { title: string; description?: ReactNode; confirmText?: string; destructive?: boolean; alert?: boolean };
 const ConfirmCtx = createContext<(o: ConfirmOptions) => Promise<boolean>>(async () => false);
 /** const ok = await confirm({ title: "ลบ slot นี้?", destructive: true }) */
 export const useConfirm = () => useContext(ConfirmCtx);
@@ -72,7 +73,9 @@ export const useConfirm = () => useContext(ConfirmCtx);
 /** ครอบทั้งแอป: toast + กล่องยืนยัน */
 export function AppProviders({ children }: { children: ReactNode }) {
   const [req, setReq] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
-  const ask = useCallback((o: ConfirmOptions) => new Promise<boolean>((resolve) => setReq({ ...o, resolve })), []);
+  // เนื้อหาที่แสดง: ไม่ล้างตอนปิด (ระหว่างแอนิเมชันปิดกล่องจะไม่กระพริบเป็นหัวว่าง / ปุ่ม "ยกเลิก ตกลง")
+  const [shown, setShown] = useState<ConfirmOptions | null>(null);
+  const ask = useCallback((o: ConfirmOptions) => new Promise<boolean>((resolve) => { setShown(o); setReq({ ...o, resolve }); }), []);
   const answer = (ok: boolean) => {
     req?.resolve(ok);
     setReq(null);
@@ -86,13 +89,13 @@ export function AppProviders({ children }: { children: ReactNode }) {
         {/* เปิดมาโฟกัสปุ่มยืนยัน (ปกติโฟกัส "ยกเลิก") -> กด Enter = ยืนยัน, Esc = ยกเลิก */}
         <AlertDialogContent onOpenAutoFocus={(e) => { e.preventDefault(); actionRef.current?.focus({ preventScroll: true }); }}>
           <AlertDialogHeader>
-            <AlertDialogTitle>{req?.title}</AlertDialogTitle>
-            {req?.description ? <AlertDialogDescription>{req.description}</AlertDialogDescription> : null}
+            <AlertDialogTitle>{shown?.title}</AlertDialogTitle>
+            {shown?.description ? <AlertDialogDescription>{shown.description}</AlertDialogDescription> : null}
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>ยกเลิก</AlertDialogCancel>
-            <AlertDialogAction ref={actionRef} variant={req?.destructive ? "danger" : "default"} onClick={() => answer(true)}>
-              {req?.confirmText ?? "ตกลง"}
+            {shown?.alert ? null : <AlertDialogCancel>ยกเลิก</AlertDialogCancel>}
+            <AlertDialogAction ref={actionRef} variant={shown?.destructive ? "danger" : "default"} onClick={() => answer(true)}>
+              {shown?.confirmText ?? "ตกลง"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
