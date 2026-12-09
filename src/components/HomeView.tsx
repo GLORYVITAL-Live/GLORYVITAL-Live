@@ -72,6 +72,7 @@ export function HomeView({ go }: { go: Go }) {
   const tawiCount = tawi ? tawi.unmatched.length + tawi.noEmail.length + (tawi.missingMonth ? 1 : 0) : 0;
   const monthsText = (months: string[]) => months.map(tawiMonthLabel).join(", ");
   const newMc = data.newMc ?? [];
+  const waiting = data.newMcWaiting ?? [];
 
   const stats: { label: string; value: string; tone: "ok" | "warn" | "info"; target: string; show: boolean }[] = [
     { label: "ไลฟ์วันนี้", value: `${data.live.length} slot`, tone: "info", target: "home-live", show: scope.mc || scope.proofs },
@@ -179,12 +180,13 @@ export function HomeView({ go }: { go: Go }) {
         </Section>
       ) : null}
 
-      {/* Mc ใหม่ที่มีคิวไลฟ์: เข้าไปดูไลฟ์เช็ก performance (ไลฟ์ครั้งแรก ๆ) */}
-      {scope.mc && newMc.length ? (
+      {/* Mc ใหม่ที่มีคิวไลฟ์: เข้าไปดูไลฟ์เช็ก performance (ไลฟ์ครั้งแรก ๆ) · คนที่ยังไม่เคยมีคิว = แถว "รอคิวแรก" ได้คิวเมื่อไรขึ้นรายการเอง */}
+      {scope.mc && (newMc.length || waiting.length) ? (
         <Section
           id="home-newmc" title="Mc ใหม่ · เข้าไปดูไลฟ์เช็ก performance" icon={<UserPlusIcon />} count={newMc.length}
           action={<GoButton onClick={() => go("owner", "performance")}>ผลงาน Mc</GoButton>}
         >
+          {newMc.length ? null : <Empty>ยังไม่มี Mc ใหม่ที่ได้คิวไลฟ์ TikTok</Empty>}
           <ul className="divide-y">
             {newMc.map((m) => (
               <li key={m.name} className="py-2 text-sm">
@@ -216,6 +218,20 @@ export function HomeView({ go }: { go: Go }) {
               </li>
             ))}
           </ul>
+          {waiting.length ? (
+            <div className="mt-2 rounded-lg bg-muted/50 px-3 py-2 text-sm">
+              <span className="font-semibold">รอคิวแรก {waiting.length} คน</span>
+              <span className="text-xs text-muted-foreground"> · ยังไม่เคยมีคิว ได้คิว TikTok เมื่อไรจะขึ้นในการ์ดนี้เอง</span>
+              <ul className="mt-1.5 flex flex-wrap gap-1.5">
+                {waiting.map((m) => (
+                  <li key={m.name} className="rounded-lg border bg-card px-2 py-1 text-xs">
+                    <span className="font-medium">{m.name}</span>
+                    {m.added ? <span className="text-muted-foreground"> · เพิ่ม {fmtDayMonth.format(parseKey(m.added))}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <p className="mt-2 text-xs text-muted-foreground">
             เฉพาะคิว TikTok · Mc ใหม่ = เริ่มไลฟ์ TikTok ตั้งแต่ต้นเดือนที่แล้ว / ยังไม่เคยไลฟ์ · ไม่รวมคนที่กด &quot;ให้ผ่าน&quot; เทรนนิ่งไว้
           </p>

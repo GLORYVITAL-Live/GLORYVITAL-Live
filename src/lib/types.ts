@@ -139,6 +139,8 @@ export type HomeData = {
     name: string; added: string | null; past: number; pastGmv: number | null; pastHours: number;
     lives: (HomeSlot & { nth: number; status: "live" | "next" })[];
   }[];
+  /** Mc ที่ยังไม่เคยมีคิวเลย (ไม่ได้กด "ให้ผ่าน") — ได้คิว TikTok เมื่อไรย้ายไปอยู่ใน newMc เอง (ผู้ใช้ขอ 2026-12-09) · ใหม่สุดก่อน */
+  newMcWaiting?: { name: string; added: string | null }[];
   issues: {
     /** มีคิวข้างหน้าแต่ไม่มีอีเมล (login ไม่ได้ คิวไม่ลงปฏิทิน) */
     noEmail: { role: "mc" | "admin"; name: string; upcoming: number }[];

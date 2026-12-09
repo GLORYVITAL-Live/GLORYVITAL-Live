@@ -132,10 +132,12 @@ export async function ownerHome(scope: { mc: boolean; admin: boolean; proofs: bo
       byKey.set(c.key, x);
     }
     out.campaigns = [...byKey.values()].sort((a, b) => a.start.localeCompare(b.start));
-    out.newMc = await newMcLives(db, assigned, adminName, today, now).catch((err) => {
+    const fresh = await newMcLives(db, assigned, adminName, today, now, to).catch((err) => {
       console.warn("หา Mc ใหม่ไม่สำเร็จ:", err);
-      return [];
+      return { lives: [], waiting: [] };
     });
+    out.newMc = fresh.lives;
+    out.newMcWaiting = fresh.waiting;
     const checks = await gmvChecks(assigned, now).catch(() => ({ over: [], odd: [] }));
     out.issues.gmvOver = checks.over;
     out.issues.gmvOdd = checks.odd;
@@ -183,18 +185,39 @@ export async function ownerHome(scope: { mc: boolean; admin: boolean; proofs: bo
  *   เฉพาะคิว TikTok (ผู้ใช้: Shopee ช่วงนี้ไม่ต้อง)
  *   ใหม่ = ไลฟ์ TikTok ครั้งแรกตั้งแต่ต้นเดือนที่แล้ว (ผู้ใช้: "เช็คย้อนหลังแค่เดือนตุลาพอ" ตอนเดือน พ.ย.) / ยังไม่เคยไลฟ์
  *     + Owner ไม่ได้กด "ให้ผ่าน" เทรนนิ่ง (คนเก่าที่ประวัติไม่อยู่ในเว็บ) · ไม่รวมบัญชีทดสอบ
- *   assigned = คิวของ Mc ที่นับ (ไม่แคน + ไม่ติ๊กไม่นับ) ช่วง 14 วันก่อน → 45 วันข้างหน้า เรียงตามเวลา
+ *   assigned = คิวของ Mc ที่นับ (ไม่แคน + ไม่ติ๊กไม่นับ) ช่วง 14 วันก่อน → 45 วันข้างหน้า (horizon) เรียงตามเวลา
+ *   waiting = Mc ที่ยังไม่เคยมีคิวเลย (ผู้ใช้ขอ 2026-12-09: ระบบต้องรู้จักคนกลุ่มนี้ · ได้คิวเมื่อไรเด้งเข้าการ์ดเอง)
  */
 async function newMcLives(
-  db: ReturnType<typeof createAdminClient>, assigned: McRow[], adminName: (r: Row) => string | null, today: string, now: number,
-): Promise<NonNullable<HomeData["newMc"]>> {
+  db: ReturnType<typeof createAdminClient>, assigned: McRow[], adminName: (r: Row) => string | null, today: string, now: number, horizon: string,
+): Promise<{ lives: NonNullable<HomeData["newMc"]>; waiting: NonNullable<HomeData["newMcWaiting"]> }> {
   // ดูย้อนหลังถึงต้นเดือนที่แล้ว · เตือนคิวข้างหน้าถึงสิ้นเดือนหน้า (ผู้ใช้: "Alert Mc ใหม่เดือน ธันวาก็ได้" ตอนเดือน พ.ย.)
   const from = `${monthKey(-1, today.slice(0, 7))}-01`;
   const [ny, nm] = monthKey(1, today.slice(0, 7)).split("-").map(Number);
   const until = `${monthKey(1, today.slice(0, 7))}-${String(new Date(Date.UTC(ny, nm, 0)).getUTCDate()).padStart(2, "0")}`;
   const soon = (r: McRow) => r.live_date >= addDays(today, -1) && r.live_date <= until && ms(r.ends_at) > now;
-  const ids = [...new Set(assigned.filter((r) => r.sheet_tab !== "shopee" && soon(r)).map((r) => Number(r.mc_id)))];
-  if (!ids.length) return [];
+  const counted = "confirmed.is.null,confirmed.eq.true";
+  const [far, waitRes] = await Promise.all([
+    // คิว TikTok ที่เลยช่วงที่หน้าแรกโหลด (45 วัน) แต่ยังไม่เกินสิ้นเดือนหน้า — คิวแรกที่ลงไว้ไกล ๆ ก็เด้งทันที
+    until > horizon
+      ? fetchAll<{ mc_id: number }>((a, b) => db.from("mc_slots").select("mc_id").eq("sheet_tab", "mc").eq("is_cancelled", false)
+        .not("mc_id", "is", null).or(counted).gt("live_date", horizon).lte("live_date", until).order("id").range(a, b) as never)
+      : Promise.resolve([]),
+    // ยังไม่เคยมีคิวเลย (ทุกช่อง ไม่นับคิวที่แคน / ติ๊กไม่นับ) + ยังไม่ได้กด "ให้ผ่าน" — anti-join: ไม่มีแถว mc_slots ที่เข้าเงื่อนไข
+    db.from("staff").select("id, name, created_at, mc_slots!left(id)")
+      .eq("role", "mc").or("training_passed.is.null,training_passed.eq.false")
+      .eq("mc_slots.is_cancelled", false).or(counted, { referencedTable: "mc_slots" }).limit(1, { referencedTable: "mc_slots" })
+      .is("mc_slots", null).order("created_at", { ascending: false }),
+  ]);
+  if (waitRes.error) throw waitRes.error;
+  // ชื่อที่เป็นลิงก์ = กรอกผิดช่อง ไม่ใช่คน
+  const waiting = (waitRes.data ?? []).filter((p) => !isTestAccount(p.name) && !/:\/\//.test(p.name))
+    .map((p) => ({ name: `Mc ${p.name}`, added: p.created_at ? String(p.created_at).slice(0, 10) : null }));
+  const ids = [...new Set([
+    ...assigned.filter((r) => r.sheet_tab !== "shopee" && soon(r)).map((r) => Number(r.mc_id)),
+    ...far.map((r) => Number(r.mc_id)),
+  ])];
+  if (!ids.length) return { lives: [], waiting };
   // เคยไลฟ์ TikTok ก่อนต้นเดือนที่แล้ว = คนเก่า · ถามทีละคน (แถวเดียวพอ) — ถามรวมทีเดียวโดนตัดที่ 1,000 แถว คนเก่าบางคนหลุดเป็น "ใหม่"
   const [olderRows, { data: people, error: peopleErr }] = await Promise.all([
     Promise.all(ids.map((id) => db.from("mc_slots").select("mc_id").eq("mc_id", id).eq("sheet_tab", "mc").lt("live_date", from)
@@ -206,7 +229,7 @@ async function newMcLives(
   if (peopleErr) throw peopleErr;
   const veterans = new Set(olderRows.flatMap((x) => (x.data ?? []).map((y) => Number(y.mc_id))));
   const fresh = (people ?? []).filter((p) => !veterans.has(Number(p.id)) && p.training_passed !== true && !isTestAccount(p.name));
-  if (!fresh.length) return [];
+  if (!fresh.length) return { lives: [], waiting };
   // ไลฟ์ TikTok ทั้งหมดของ Mc ใหม่ตั้งแต่ต้นเดือนที่แล้ว (นับครั้งที่ / ไลฟ์ไปแล้วกี่ครั้ง / GMV)
   const rows = await fetchAll<McRow>((a, b) => db.from("mc_slots")
     .select("id, platform, live_date, start_time, end_time, starts_at, ends_at, confirmed, campaign, gmv, mc_id, sheet_tab, person:staff!mc_id(name, is_salaried)")
@@ -230,8 +253,11 @@ async function newMcLives(
     });
   }
   // กำลังไลฟ์ก่อน แล้วตามเวลาไลฟ์ถัดไป
-  return out.sort((a, b) => Number(b.lives[0].status === "live") - Number(a.lives[0].status === "live")
-    || `${a.lives[0].date} ${a.lives[0].start}`.localeCompare(`${b.lives[0].date} ${b.lives[0].start}`));
+  return {
+    lives: out.sort((a, b) => Number(b.lives[0].status === "live") - Number(a.lives[0].status === "live")
+      || `${a.lives[0].date} ${a.lives[0].start}`.localeCompare(`${b.lives[0].date} ${b.lives[0].start}`)),
+    waiting,
+  };
 }
 
 /** งานเขียนชีตที่ค้างเกิน 15 นาที (slot ที่ยังมีอยู่) ของฝั่งที่มีสิทธิ์ — เว็บกับชีตไม่ตรงกันจนกว่าจะเขียนได้ */
