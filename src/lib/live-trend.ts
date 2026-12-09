@@ -1,0 +1,200 @@
+// ข้อมูลราย 30 นาทีของไลฟ์ TikTok (ไฟล์ <handle>_<room id>_trend_stats.xlsx · ผู้ใช้ขอ 2026-12-09: เก็บ data ละเอียดของไลฟ์ช่องหลัก GLORY VITAL)
+//   ไฟล์ไม่มีวันที่ มีแค่เวลาเริ่มของแต่ละช่วง (HH:MM) → จับคู่กับไลฟ์ในไฟล์ Export (live_sessions) ด้วยชื่อบัญชีในชื่อไฟล์ + เวลาเริ่ม
+//   + ยอด Views รวมที่ใกล้สุด (ตรงกับไฟล์ Export พอดี) · ใช้ได้ทั้งฝั่ง server และ browser
+
+import { bkkIso, bkkParts } from "@/lib/live-stats";
+
+export type TrendKind = "money" | "int" | "rate";
+/** sum = บวกกันได้ข้ามช่วง (ยอด / จำนวน) · ไม่ใช่ = อัตรา / ค่าเฉลี่ย / ผู้ชม ณ ช่วงนั้น (รวมไม่ได้) */
+export type TrendCol = { key: string; label: string; kind: TrendKind; sum: boolean };
+export type TrendRow = { t: string; v: (number | null)[] };
+export type ParsedTrend = { handle: string; roomId: string; columns: string[]; rows: TrendRow[] };
+
+/** คอลัมน์ที่รู้จัก (ชื่อตามไฟล์ TikTok) · ลำดับ = ลำดับในตาราง / ตัวเลือกกราฟ · คอลัมน์อื่นที่ TikTok เพิ่มมาเก็บไว้ด้วย ใช้ชื่อเดิม */
+const KNOWN: [string, string, TrendKind, boolean][] = [
+  ["Attributed GMV", "GMV", "money", true],
+  ["Attributed orders", "ออเดอร์", "int", true],
+  ["Attributed SKU orders", "ออเดอร์ SKU", "int", true],
+  ["Attributed items sold", "ชิ้นที่ขาย", "int", true],
+  ["Customers", "ลูกค้า", "int", true],
+  ["AOV", "AOV", "money", false],
+  ["Viewers", "ผู้ชม (Viewers)", "int", false],
+  ["Views", "ยอดเข้าชม (Views)", "int", true],
+  ["Impressions", "Impressions ไลฟ์", "int", true],
+  ["LIVE CTR", "LIVE CTR", "rate", false],
+  ["Product Impressions", "สินค้าถูกเห็น", "int", true],
+  ["Product Clicks", "คลิกสินค้า", "int", true],
+  ["Tap-through rate", "Tap-through rate", "rate", false],
+  ["CTOR", "CTOR", "rate", false],
+  ["CTOR (SKU orders)", "CTOR (SKU)", "rate", false],
+  ["Order rate (SKU orders)", "Order rate (SKU)", "rate", false],
+  ["Payment Rate", "Payment rate", "rate", false],
+  ["Watch GPM", "Watch GPM", "money", false],
+  ["Show GPM", "Show GPM", "money", false],
+  ["New followers", "ผู้ติดตามใหม่", "int", true],
+  ["Follow rate", "Follow rate", "rate", false],
+  ["Likes", "ไลก์", "int", true],
+  ["Like rate", "Like rate", "rate", false],
+  ["Comments", "คอมเมนต์", "int", true],
+  ["Comment rate", "Comment rate", "rate", false],
+  ["Shares", "แชร์", "int", true],
+  ["Share rate", "Share rate", "rate", false],
+];
+const KNOWN_BY = new Map(KNOWN.map(([key, label, kind, sum], i) => [key.toLowerCase(), { col: { key, label, kind, sum }, order: i }]));
+/** คอลัมน์ที่ไม่รู้จัก: ชื่อมีคำว่า rate / CTR / CTOR = อัตรา · GMV / GPM / AOV = เงิน (ไม่บวก) · อื่น ๆ = จำนวน (ไม่บวก กันพลาด) */
+function guessCol(key: string): TrendCol {
+  const k = key.toLowerCase();
+  if (/rate|ctr|ctor|%/.test(k)) return { key, label: key, kind: "rate", sum: false };
+  if (/gmv|gpm|aov|price/.test(k)) return { key, label: key, kind: "money", sum: false };
+  return { key, label: key, kind: "int", sum: false };
+}
+export const trendCol = (key: string): TrendCol => KNOWN_BY.get(key.toLowerCase())?.col ?? guessCol(key);
+/** คอลัมน์ของไฟล์เรียงตามลำดับที่อ่านง่าย (ที่รู้จักก่อนตาม KNOWN แล้วตามด้วยที่ไม่รู้จักตามลำดับในไฟล์) → ลำดับในไฟล์ */
+export function trendOrder(columns: string[]) {
+  return columns.map((c, i) => ({ i, o: KNOWN_BY.get(c.toLowerCase())?.order ?? 1000 + i })).sort((a, b) => a.o - b.o).map((x) => x.i);
+}
+/** ลำดับคอลัมน์ของชื่อนี้ในไฟล์ (ไม่มี = -1) */
+export const colAt = (columns: string[], key: string) => columns.findIndex((c) => c.toLowerCase() === key.toLowerCase());
+
+const TIME_RE = /^(\d{1,2}):(\d{2})(?::\d{2})?$/;
+const MAX_ROWS = 400;
+const MAX_COLS = 80;
+
+/** ตัวเลขในไฟล์: "1,234.5" / "12.3%" (→ 0.123) / "฿99" · ว่าง / อ่านไม่ได้ = null */
+function num(s: string | undefined): number | null {
+  const t = String(s ?? "").trim();
+  if (!t || t === "-" || t === "--") return null;
+  const pct = t.endsWith("%");
+  const n = Number(t.replace(/[฿,%\s]/g, ""));
+  return Number.isFinite(n) ? (pct ? n / 100 : n) : null;
+}
+
+/** "glory_vital_officialth_7716723365234379540_trend_stats.xlsx" → บัญชี + room id (ชื่อไฟล์ไม่ตามแบบ = ว่าง) */
+export function trendFileName(fileName: string) {
+  const m = fileName.replace(/^.*[\\/]/, "").match(/^(.+?)_(\d{6,})_trend_stats/i);
+  return m ? { handle: m[1].trim(), roomId: m[2] } : { handle: "", roomId: "" };
+}
+
+/** ตารางจากไฟล์ (ชีตแรก) → ข้อมูลราย 30 นาที · ไม่ใช่ไฟล์ trend = error */
+export function parseTrend(fileName: string, rows: string[][]): ParsedTrend | { error: string } {
+  const h = rows.slice(0, 10).findIndex((r) => String(r[0] ?? "").trim().toLowerCase() === "time");
+  if (h < 0) return { error: "ไม่ใช่ไฟล์ข้อมูลรายช่วงของไลฟ์ (ไม่พบคอลัมน์ Time) — ใช้ไฟล์ ..._trend_stats.xlsx จาก TikTok" };
+  const head = rows[h].map((c) => String(c ?? "").trim());
+  const cols = head.slice(1).map((c, i) => ({ c, i: i + 1 })).filter((x) => x.c).slice(0, MAX_COLS);
+  if (!cols.some((x) => /gmv/i.test(x.c) && !/gpm/i.test(x.c))) return { error: "ไฟล์นี้ไม่มีคอลัมน์ GMV" };
+  const out: TrendRow[] = [];
+  for (const r of rows.slice(h + 1)) {
+    const m = String(r[0] ?? "").trim().match(TIME_RE);
+    if (!m || +m[1] > 23 || +m[2] > 59) continue;
+    out.push({ t: `${m[1].padStart(2, "0")}:${m[2]}`, v: cols.map((x) => num(r[x.i])) });
+    if (out.length >= MAX_ROWS) break;
+  }
+  if (!out.length) return { error: "ไม่พบข้อมูลรายช่วงในไฟล์" };
+  return { ...trendFileName(fileName), columns: cols.map((x) => x.c), rows: out };
+}
+
+/** ข้อมูลที่ส่งมาจากเบราว์เซอร์ → ตรวจรูปแบบ (ไม่ผ่าน = null) */
+export function cleanTrend(v: unknown): ParsedTrend | null {
+  const x = v as Partial<ParsedTrend> | null;
+  if (!x || !Array.isArray(x.columns) || !Array.isArray(x.rows)) return null;
+  const columns = x.columns.slice(0, MAX_COLS).map((c) => String(c ?? "").trim().slice(0, 80));
+  if (!columns.length || columns.some((c) => !c)) return null;
+  const rows: TrendRow[] = [];
+  for (const r of x.rows.slice(0, MAX_ROWS)) {
+    const t = String((r as TrendRow)?.t ?? "");
+    const vals = (r as TrendRow)?.v;
+    if (!/^\d{2}:\d{2}$/.test(t) || !Array.isArray(vals)) return null;
+    rows.push({ t, v: columns.map((_, i) => (typeof vals[i] === "number" && Number.isFinite(vals[i]) ? vals[i] : null)) });
+  }
+  if (!rows.length) return null;
+  const handle = String(x.handle ?? "").trim().slice(0, 100);
+  const roomId = String(x.roomId ?? "").replace(/\D/g, "").slice(0, 30);
+  return { handle, roomId, columns, rows };
+}
+
+const hhmm = (iso: string) => {
+  const p = bkkParts(iso);
+  return `${String(p.h).padStart(2, "0")}:${String(p.mi).padStart(2, "0")}`;
+};
+
+/**
+ * ไลฟ์ที่ตรงกับไฟล์: เวลาเริ่ม (เวลาไทย) = ช่วงแรกในไฟล์ · หลายไลฟ์เวลาเดียวกัน (คนละวัน) = ยอด Views รวมใกล้สุด
+ *   (ไม่มีคอลัมน์ Views = ไลฟ์ล่าสุด) · ไม่มีไลฟ์ไหนตรง = null
+ */
+export function pickSession<T extends { startedAt: string; views: number | null }>(list: T[], trend: Pick<ParsedTrend, "columns" | "rows">): T | null {
+  const first = trend.rows[0]?.t;
+  const same = list.filter((s) => hhmm(s.startedAt) === first);
+  if (!same.length) return null;
+  const vi = colAt(trend.columns, "Views");
+  const views = vi < 0 ? null : trend.rows.reduce((a, r) => a + (r.v[vi] ?? 0), 0);
+  return [...same].sort((a, b) => (views === null || a.views === null || b.views === null
+    ? 0 : Math.abs(a.views - views) - Math.abs(b.views - views)) || Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
+}
+
+/**
+ * เวลาจริงของแต่ละช่วง (ms) จากเวลาเริ่มไลฟ์: เวลาในไฟล์น้อยกว่าช่วงก่อน = ข้ามเที่ยงคืน
+ *   end = ช่วงถัดไป · ช่วงสุดท้าย = เวลาจบไลฟ์ (รู้เวลาจบ · ไม่เกิน 30 นาที) ไม่รู้ = +30 นาที
+ *   ช่วงสุดท้ายที่เริ่มตอนไลฟ์จบพอดี (ไลฟ์ 24 ชม. ไฟล์มีเศษนาทีท้าย) = 1 นาที
+ */
+export function trendSpans(startedAt: string, times: string[], endMs: number | null) {
+  const s = bkkParts(startedAt);
+  let day = 0, prev = -1;
+  const starts = times.map((t) => {
+    const [h, mi] = t.split(":").map(Number);
+    const m = h * 60 + mi;
+    if (prev >= 0 && m < prev) day++;
+    prev = m;
+    return Date.parse(bkkIso(s.y, s.m, s.d + day, h, mi));
+  });
+  return starts.map((start, i) => {
+    const next = starts[i + 1] ?? start + 30 * 60_000;
+    const end = i === starts.length - 1 && endMs !== null ? Math.min(next, Math.max(endMs, start + 60_000)) : next;
+    return { start, end };
+  });
+}
+
+/** คิวที่ใช้แบ่งช่วง (จาก slot ของช่องนี้) · gmv = GMV ที่ Mc กรอกใน slot (แพลนกลุ่มภายนอก = null) */
+export type TrendSlot = { start: number; end: number; label: string; mc: string; admin: string | null; campaign: string; gmv: number | null; ours: boolean };
+
+/** ช่วงนี้เป็นคิวไหน: ใช้กลางช่วง (ไฟล์ตัดที่ :29 / :59 ส่วน slot ตัดที่ :30 / :00) · ไม่มีคิว = -1 */
+export function slotOf(slots: TrendSlot[], span: { start: number; end: number }) {
+  const mid = (span.start + span.end) / 2;
+  return slots.findIndex((s) => s.start <= mid && mid < s.end);
+}
+
+export type TrendGroup = {
+  slot: TrendSlot | null; rows: number[]; minutes: number;
+  /** ยอดรวมของคอลัมน์ที่บวกได้ (ลำดับตาม columns · คอลัมน์ที่บวกไม่ได้ = null) · peak = ค่าสูงสุดของคอลัมน์ที่บวกไม่ได้ */
+  sums: (number | null)[]; peak: (number | null)[];
+};
+
+/** รวมช่วงตามคิว (ตามลำดับเวลา · ช่วงที่ไม่มีคิวต่อกัน = กลุ่ม "ไม่มีคิว" เดียวกัน) */
+export function groupBySlot(columns: string[], rows: TrendRow[], spans: { start: number; end: number }[], slots: TrendSlot[]): TrendGroup[] {
+  const cols = columns.map(trendCol);
+  const out: TrendGroup[] = [];
+  let last = NaN;
+  rows.forEach((r, i) => {
+    const at = slotOf(slots, spans[i]);
+    let g = out.at(-1);
+    if (!g || last !== at) {
+      g = { slot: at >= 0 ? slots[at] : null, rows: [], minutes: 0, sums: cols.map((c) => (c.sum ? 0 : null)), peak: cols.map(() => null) };
+      out.push(g);
+      last = at;
+    }
+    g.rows.push(i);
+    g.minutes += (spans[i].end - spans[i].start) / 60_000;
+    r.v.forEach((v, j) => {
+      if (v === null) return;
+      if (cols[j].sum) g!.sums[j] = (g!.sums[j] ?? 0) + v;
+      else g!.peak[j] = Math.max(g!.peak[j] ?? -Infinity, v);
+    });
+  });
+  return out;
+}
+
+/** ยอดรวมทั้งไลฟ์ของคอลัมน์ (บวกได้ = ผลรวม · บวกไม่ได้ = null) */
+export function trendTotal(columns: string[], rows: TrendRow[], key: string) {
+  const i = colAt(columns, key);
+  if (i < 0 || !trendCol(key).sum) return null;
+  return rows.reduce((a, r) => a + (r.v[i] ?? 0), 0);
+}

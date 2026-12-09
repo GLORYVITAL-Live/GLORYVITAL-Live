@@ -4,6 +4,7 @@ import { fetchAll } from "@/lib/data";
 import { platformLabel } from "@/lib/platform";
 import { LIVE_OWNER_OURS } from "@/lib/live-owners";
 import { crewKey, type LiveCrew } from "@/lib/live-stats";
+import type { TrendSlot } from "@/lib/live-trend";
 import { ownerText, spanMs } from "@/lib/plan-clash";
 import { createAdminClient } from "@/lib/supabase/server";
 
@@ -18,10 +19,10 @@ type SlotRow = {
   platform: string; live_date: string; start_time: string; end_time: string; starts_at: string; ends_at: string;
   person: { name: string } | null;
 };
-type McRow = SlotRow & { campaign: string | null };
+type McRow = SlotRow & { campaign: string | null; gmv: number | string | null };
 type AgencyRow = { agency: string; platform: string; live_date: string; start_time: string; end_time: string };
-/** ช่วงที่ไลฟ์ (slot ของเรา / แพลนในเว็บ) ที่ใช้จับคู่ */
-type Hit = { startMs: number; endMs: number; start: string; end: string; mc: string; admin: string | null; campaign: string };
+/** ช่วงที่ไลฟ์ (slot ของเรา / แพลนในเว็บ) ที่ใช้จับคู่ · admin = null คือแพลนกลุ่มภายนอก · gmv = ที่ Mc กรอกใน slot */
+type Hit = { startMs: number; endMs: number; start: string; end: string; mc: string; admin: string | null; campaign: string; gmv: number | null };
 
 const MIN_OVERLAP_MS = 10 * 60_000;
 const hm = (t: string) => t.slice(0, 5);
@@ -41,17 +42,11 @@ function names(list: { name: string; start: string; end: string }[]) {
   return new Set(runs.map((r) => r.name)).size <= 1 ? (runs[0]?.name ?? "") : runs.map((r) => `${r.name} (${r.start}–${r.end})`).join(" · ");
 }
 
-export async function liveCrew(fromMs: number, toMs: number): Promise<Record<string, LiveCrew>> {
-  const db = createAdminClient();
-  const from = new Date(fromMs).toISOString(), to = new Date(toMs).toISOString();
-  // slot เผื่อวันก่อน / หลัง: ไลฟ์ข้ามเที่ยงคืน และ slot หลังเที่ยงคืนที่นับเป็นวันก่อน
-  const dayFrom = bkkDate(fromMs - 86400_000), dayTo = bkkDate(toMs + 86400_000);
-  const [sessions, mcRows, adminRows, agencyRows, ownerRows] = await Promise.all([
-    fetchAll<{ platform: string; account_id: string; started_at: string; duration_sec: number }>((a, b) =>
-      db.from("live_sessions").select("platform, account_id, started_at, duration_sec")
-        .gte("started_at", from).lt("started_at", to).order("id").range(a, b) as never),
+/** slot ของเรา + แพลนในเว็บ ช่วงวัน [dayFrom, dayTo] แยกตามช่องใน slot (ตัวพิมพ์เล็ก) */
+async function loadHits(db: ReturnType<typeof createAdminClient>, dayFrom: string, dayTo: string) {
+  const [mcRows, adminRows, agencyRows] = await Promise.all([
     fetchAll<McRow>((a, b) =>
-      db.from("mc_slots").select("platform, live_date, start_time, end_time, starts_at, ends_at, campaign, person:staff!mc_id(name)")
+      db.from("mc_slots").select("platform, live_date, start_time, end_time, starts_at, ends_at, campaign, gmv, person:staff!mc_id(name)")
         .eq("is_cancelled", false).gte("live_date", dayFrom).lte("live_date", dayTo).order("id").range(a, b) as never),
     fetchAll<SlotRow>((a, b) =>
       db.from("admin_slots").select("platform, live_date, start_time, end_time, starts_at, ends_at, person:staff!admin_id(name)")
@@ -60,14 +55,7 @@ export async function liveCrew(fromMs: number, toMs: number): Promise<Record<str
     fetchAll<AgencyRow>((a, b) =>
       db.from("agency_slots").select("agency, platform, live_date, start_time, end_time")
         .gte("live_date", dayFrom).lte("live_date", dayTo).order("id").range(a, b) as never).catch(() => [] as AgencyRow[]),
-    // กลุ่มภายนอกที่บันทึกไว้กับไลฟ์ (ยังไม่ได้รัน SQL 20261127000000_live_owner = ไม่มี)
-    fetchAll<{ platform: string; account_id: string; started_at: string; live_owner: string }>((a, b) =>
-      db.from("live_sessions").select("platform, account_id, started_at, live_owner")
-        .not("live_owner", "is", null).neq("live_owner", LIVE_OWNER_OURS)
-        .gte("started_at", from).lt("started_at", to).order("id").range(a, b) as never).catch(() => []),
   ]);
-  const fixedOwners = new Map(ownerRows.map((s) => [crewKey({ platform: s.platform, accountId: String(s.account_id), startedAt: s.started_at }), s.live_owner]));
-
   const admins = new Map(adminRows.map((r) => [slotKey(r), r.person?.name ?? ""]));
   const byPlatform = new Map<string, Hit[]>();
   const push = (platform: string, h: Hit) => {
@@ -78,12 +66,47 @@ export async function liveCrew(fromMs: number, toMs: number): Promise<Record<str
     push(r.platform, {
       startMs: Date.parse(r.starts_at), endMs: Date.parse(r.ends_at), start: hm(r.start_time), end: hm(r.end_time),
       mc: r.person?.name ? `Mc ${r.person.name}` : "Mc ว่าง", admin: admins.get(slotKey(r)) || "Admin ว่าง", campaign: (r.campaign ?? "").trim(),
+      gmv: r.gmv === null ? null : Number(r.gmv),
     });
   }
   for (const r of agencyRows) {
     const { startMs, endMs } = spanMs({ date: r.live_date, platform: r.platform, start: hm(r.start_time), end: hm(r.end_time) });
-    push(r.platform, { startMs, endMs, start: hm(r.start_time), end: hm(r.end_time), mc: agencyLabel(r.agency), admin: null, campaign: "" });
+    push(r.platform, { startMs, endMs, start: hm(r.start_time), end: hm(r.end_time), mc: agencyLabel(r.agency), admin: null, campaign: "", gmv: null });
   }
+  return byPlatform;
+}
+
+/**
+ * คิวของไลฟ์หนึ่งไลฟ์ (หน้า "เจาะไลฟ์" ราย 30 นาที): slot ของช่องเดียวกันที่ซ้อนกับช่วงไลฟ์ เรียงตามเวลา
+ *   บัญชีที่ไม่ได้ผูกกับช่องใน slot = ไม่มีคิว
+ */
+export async function sessionSlots(platform: string, accountId: string, fromMs: number, toMs: number): Promise<TrendSlot[]> {
+  const ch = slotPlatformOf(platform, accountId);
+  if (!ch) return [];
+  const byPlatform = await loadHits(createAdminClient(), bkkDate(fromMs - 86400_000), bkkDate(toMs + 86400_000));
+  return (byPlatform.get(ch.toLowerCase()) ?? [])
+    .filter((h) => h.endMs > fromMs && h.startMs < toMs)
+    .sort((a, b) => a.startMs - b.startMs)
+    .map((h) => ({ start: h.startMs, end: h.endMs, label: `${h.start}–${h.end}`, mc: h.mc, admin: h.admin, campaign: h.campaign, gmv: h.gmv, ours: h.admin !== null }));
+}
+
+export async function liveCrew(fromMs: number, toMs: number): Promise<Record<string, LiveCrew>> {
+  const db = createAdminClient();
+  const from = new Date(fromMs).toISOString(), to = new Date(toMs).toISOString();
+  // slot เผื่อวันก่อน / หลัง: ไลฟ์ข้ามเที่ยงคืน และ slot หลังเที่ยงคืนที่นับเป็นวันก่อน
+  const dayFrom = bkkDate(fromMs - 86400_000), dayTo = bkkDate(toMs + 86400_000);
+  const [sessions, byPlatform, ownerRows] = await Promise.all([
+    fetchAll<{ platform: string; account_id: string; started_at: string; duration_sec: number }>((a, b) =>
+      db.from("live_sessions").select("platform, account_id, started_at, duration_sec")
+        .gte("started_at", from).lt("started_at", to).order("id").range(a, b) as never),
+    loadHits(db, dayFrom, dayTo),
+    // กลุ่มภายนอกที่บันทึกไว้กับไลฟ์ (ยังไม่ได้รัน SQL 20261127000000_live_owner = ไม่มี)
+    fetchAll<{ platform: string; account_id: string; started_at: string; live_owner: string }>((a, b) =>
+      db.from("live_sessions").select("platform, account_id, started_at, live_owner")
+        .not("live_owner", "is", null).neq("live_owner", LIVE_OWNER_OURS)
+        .gte("started_at", from).lt("started_at", to).order("id").range(a, b) as never).catch(() => []),
+  ]);
+  const fixedOwners = new Map(ownerRows.map((s) => [crewKey({ platform: s.platform, accountId: String(s.account_id), startedAt: s.started_at }), s.live_owner]));
 
   const out: Record<string, LiveCrew> = {};
   for (const s of sessions) {

@@ -59,6 +59,8 @@ type MonthRow = { month: string; platform: string; lives: number; gmv: number };
 const TAB_KEY = "glory_live_stats_tab";
 /** แท็บ Cost / ROI = หน้า Cost ทั้งหน้า (โหลดเมื่อเปิดแท็บ) */
 const CostPage = dynamic(() => import("@/components/CostPage").then((m) => m.CostPage), { loading: () => <LoadingBlock /> });
+/** แท็บเจาะไลฟ์ = ข้อมูลราย 30 นาทีของไลฟ์ TikTok (โหลดเมื่อเปิดแท็บ) */
+const LiveTrend = dynamic(() => import("@/components/LiveTrend").then((m) => m.LiveTrend), { loading: () => <LoadingBlock /> });
 const CUR = "var(--viz-cur)";
 const PREV = "var(--viz-prev)";
 
@@ -133,7 +135,8 @@ export function LiveStats({ readOnly = false, analytics = true, cost = false, on
   const saved = useLocal(TAB_KEY);
   // CEO Live = ไลฟ์ TikTok: คนที่ดูได้เฉพาะ Shopee ไม่มีแท็บนี้
   const ceo = only !== "Shopee";
-  const tab = (saved === "cost" && cost) || saved === "campaign" || (saved === "ceo" && ceo) || (saved === "upload" && !readOnly) ? saved! : "overview";
+  // เจาะไลฟ์ (ราย 30 นาที) = ไลฟ์ TikTok เหมือน CEO Live
+  const tab = (saved === "cost" && cost) || saved === "campaign" || ((saved === "ceo" || saved === "trend") && ceo) || (saved === "upload" && !readOnly) ? saved! : "overview";
   const [months, setMonths] = useState<MonthRow[] | null>(null);
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
   const [error, setError] = useState("");
@@ -154,7 +157,7 @@ export function LiveStats({ readOnly = false, analytics = true, cost = false, on
   const tabs: [string, ReactNode][] = [
     ["overview", "ภาพรวม / เทียบ"],
     ...(cost ? [["cost", <><span className="sm:hidden">Cost</span><span className="max-sm:hidden">Cost / ROI</span></>] as [string, ReactNode]] : []),
-    ["campaign", "แคมเปญ"], ...(ceo ? [["ceo", "CEO Live"] as [string, ReactNode]] : []), ...(readOnly ? [] : [["upload", "อัปโหลด"] as [string, ReactNode]]),
+    ["campaign", "แคมเปญ"], ...(ceo ? [["trend", "เจาะไลฟ์"], ["ceo", "CEO Live"]] as [string, ReactNode][] : []), ...(readOnly ? [] : [["upload", "อัปโหลด"] as [string, ReactNode]]),
   ];
   const dataMonths = months ? [...new Set(months.map((m) => m.month))] : [];
   const empty = <EmptyData readOnly={readOnly} />;
@@ -182,6 +185,7 @@ export function LiveStats({ readOnly = false, analytics = true, cost = false, on
         {stats(() => <CampaignView campaigns={campaigns!} dataMonths={dataMonths} version={version} readOnly={readOnly} onChanged={() => fetchCampaigns().then(setCampaigns, onError)} />)}
       </TabsContent>
       {/* หน้าเดียวกับที่บัญชี Marketing เห็น */}
+      {ceo ? <TabsContent value="trend"><LiveTrend readOnly={readOnly} /></TabsContent> : null}
       {ceo ? <TabsContent value="ceo"><CeoLive key={version} /></TabsContent> : null}
       {readOnly ? null : (
         <TabsContent value="upload">

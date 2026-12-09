@@ -1,0 +1,111 @@
+import { describe, expect, test } from "bun:test";
+import { bkkIso } from "@/lib/live-stats";
+import { cleanTrend, groupBySlot, parseTrend, pickSession, slotOf, trendCol, trendFileName, trendOrder, trendSpans, type TrendSlot } from "@/lib/live-trend";
+
+const HEAD = ["Time", "Attributed GMV", "Attributed orders", "Viewers", "Views", "LIVE CTR"];
+const FILE = "glory_vital_officialth_7716723365234379540_trend_stats.xlsx";
+
+describe("parseTrend", () => {
+  test("อ่านไฟล์ trend: ชื่อบัญชี + room id จากชื่อไฟล์ · ตัวเลข / % / ช่องว่าง", () => {
+    const p = parseTrend(FILE, [HEAD, ["07:29", "18,323.41", "14", "37", "432", "74.18%"], ["7:59", "", "28", "61", "780", "0.368"], ["", "x"]]);
+    if ("error" in p) throw new Error(p.error);
+    expect(p.handle).toBe("glory_vital_officialth");
+    expect(p.roomId).toBe("7716723365234379540");
+    expect(p.columns).toEqual(HEAD.slice(1));
+    expect(p.rows).toEqual([
+      { t: "07:29", v: [18323.41, 14, 37, 432, 0.7418] },
+      { t: "07:59", v: [null, 28, 61, 780, 0.368] },
+    ]);
+  });
+
+  test("ไม่ใช่ไฟล์ trend = error", () => {
+    expect("error" in parseTrend("x.xlsx", [["Creator", "GMV"], ["a", "1"]])).toBe(true);
+    expect("error" in parseTrend("x.xlsx", [["Time", "Views"], ["07:29", "1"]])).toBe(true);
+  });
+
+  test("ชื่อไฟล์ไม่ตามแบบ = ไม่รู้บัญชี", () => {
+    expect(trendFileName("C:\\Downloads\\stats.xlsx")).toEqual({ handle: "", roomId: "" });
+  });
+
+  test("cleanTrend: ตัดค่าที่ไม่ใช่ตัวเลข / เวลาผิดรูปแบบ = null", () => {
+    expect(cleanTrend({ columns: ["A"], rows: [{ t: "07:29", v: ["1"] }] })?.rows[0].v).toEqual([null]);
+    expect(cleanTrend({ columns: ["A"], rows: [{ t: "7:29", v: [1] }] })).toBeNull();
+    expect(cleanTrend({ columns: [], rows: [] })).toBeNull();
+  });
+});
+
+describe("คอลัมน์", () => {
+  test("รู้จัก = ชื่อไทย + บวกได้ไหม · ไม่รู้จัก = เดาจากชื่อ (ไม่บวก)", () => {
+    expect(trendCol("Attributed GMV")).toMatchObject({ label: "GMV", kind: "money", sum: true });
+    expect(trendCol("Viewers").sum).toBe(false);
+    expect(trendCol("New metric rate")).toMatchObject({ kind: "rate", sum: false });
+    expect(trendCol("Something")).toMatchObject({ kind: "int", sum: false });
+  });
+  test("เรียงที่รู้จักก่อน แล้วตามด้วยที่ไม่รู้จัก", () => {
+    expect(trendOrder(["Zzz", "Views", "Attributed GMV"])).toEqual([2, 1, 0]);
+  });
+});
+
+describe("trendSpans", () => {
+  test("ข้ามเที่ยงคืน + ช่วงสุดท้ายจบตามเวลาจบไลฟ์", () => {
+    const start = bkkIso(2026, 12, 8, 23, 29);
+    const end = Date.parse(bkkIso(2026, 12, 9, 0, 40));
+    const s = trendSpans(start, ["23:29", "23:59", "00:29"], end);
+    expect(s.map((x) => new Date(x.start).toISOString())).toEqual([start, bkkIso(2026, 12, 8, 23, 59), bkkIso(2026, 12, 9, 0, 29)]);
+    expect(s[2].end).toBe(end);
+    expect(s[0].end).toBe(s[1].start);
+  });
+  test("ช่วงท้ายที่เริ่มตอนไลฟ์จบ = 1 นาที", () => {
+    const start = bkkIso(2026, 12, 8, 7, 29);
+    const s = trendSpans(start, ["07:29", "07:59"], Date.parse(bkkIso(2026, 12, 8, 7, 59)));
+    expect(s[1].end - s[1].start).toBe(60_000);
+  });
+  test("ไม่รู้เวลาจบ = +30 นาที", () => {
+    const s = trendSpans(bkkIso(2026, 12, 8, 7, 29), ["07:29"], null);
+    expect(s[0].end - s[0].start).toBe(30 * 60_000);
+  });
+});
+
+describe("pickSession", () => {
+  const trend = { columns: ["Views"], rows: [{ t: "07:29", v: [100] }, { t: "07:59", v: [50] }] };
+  test("เวลาเริ่มตรง + Views ใกล้สุด", () => {
+    const list = [
+      { id: 1, startedAt: bkkIso(2026, 12, 8, 7, 29), views: 150 },
+      { id: 2, startedAt: bkkIso(2026, 12, 9, 7, 29), views: 900 },
+      { id: 3, startedAt: bkkIso(2026, 12, 9, 7, 30), views: 150 },
+    ];
+    expect(pickSession(list, trend)?.id).toBe(1);
+  });
+  test("ไม่มีไลฟ์เวลาเดียวกัน = null", () => {
+    expect(pickSession([{ startedAt: bkkIso(2026, 12, 8, 9, 0), views: 150 }], trend)).toBeNull();
+  });
+});
+
+describe("groupBySlot", () => {
+  const start = bkkIso(2026, 12, 8, 7, 29);
+  const ms = (h: number, m: number) => Date.parse(bkkIso(2026, 12, 8, h, m));
+  const slot = (h0: number, h1: number, mc: string): TrendSlot => ({
+    start: ms(h0, 30), end: ms(h1, 30), label: `${h0}:30–${h1}:30`, mc, admin: "A", campaign: "", gmv: null, ours: true,
+  });
+  test("ช่วงที่ตัด :29 / :59 เข้าคิวที่ตัด :30 ตามเวลากลางช่วง · บวกเฉพาะคอลัมน์ที่บวกได้", () => {
+    const columns = ["Attributed GMV", "Viewers"];
+    const rows = [
+      { t: "07:29", v: [100, 10] }, { t: "07:59", v: [200, 30] }, { t: "08:29", v: [50, 20] }, { t: "08:59", v: [5, 1] },
+    ];
+    const spans = trendSpans(start, rows.map((r) => r.t), null);
+    const slots = [slot(7, 8, "Mc A"), slot(8, 9, "Mc B")];
+    expect(slotOf(slots, spans[0])).toBe(0);
+    expect(slotOf(slots, spans[2])).toBe(1);
+    const g = groupBySlot(columns, rows, spans, slots);
+    expect(g.map((x) => x.slot?.mc)).toEqual(["Mc A", "Mc B"]);
+    expect(g[0].sums).toEqual([300, null]);
+    expect(g[0].peak).toEqual([null, 30]);
+    expect(g[0].minutes).toBe(60);
+  });
+  test("ช่วงที่ไม่มีคิว = กลุ่ม slot null", () => {
+    const rows = [{ t: "07:29", v: [1] }];
+    const g = groupBySlot(["Attributed GMV"], rows, trendSpans(start, ["07:29"], null), []);
+    expect(g).toHaveLength(1);
+    expect(g[0].slot).toBeNull();
+  });
+});

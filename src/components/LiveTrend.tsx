@@ -1,0 +1,440 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Trash2Icon, UploadIcon } from "lucide-react";
+import { fmtMetric, readXlsx } from "@/lib/live-stats";
+import {
+  colAt, groupBySlot, parseTrend, slotOf, trendCol, trendOrder, trendSpans, type TrendCol, type TrendKind, type TrendRow, type TrendSlot,
+} from "@/lib/live-trend";
+import type { ExportBook, Cell, NumFmt } from "@/lib/export";
+import { useLocal, writeLocal } from "@/lib/hooks";
+import { cn } from "@/lib/utils";
+import { BarChart, TipRow } from "@/components/LiveCharts";
+import { ExportMenu } from "@/components/ExportMenu";
+import { StatStrip } from "@/components/kpi";
+import { STICKY_CELL, STICKY_HEAD } from "@/components/SortHead";
+import { IconButton, LoadError, LoadingBlock, StateBox, api, useConfirm, useToast } from "@/components/shared";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+
+// Analytics > เจาะไลฟ์: ข้อมูลราย 30 นาทีของไลฟ์ TikTok (ไฟล์ ..._trend_stats.xlsx) — ผู้ใช้ขอ 2026-12-09 สำหรับช่องหลัก GLORY VITAL
+//   กราฟราย 30 นาที + แถบคิว Mc ใต้กราฟ · สรุปตามคิว (เทียบ GMV ที่ Mc กรอก) · รวมต่อคน · ตารางทุกคอลัมน์ในไฟล์ · ส่งออก Excel
+
+type Life = { accountId: string; startedAt: string; accountName: string; durationSec: number | null; gmv: number | null; updatedAt: string };
+type Detail = {
+  trend: { accountId: string; startedAt: string; roomId: string; columns: string[]; rows: TrendRow[]; sourceFile: string; uploadedBy: string; updatedAt: string };
+  session: { accountName: string; durationSec: number; gmv: number; orders: number; views: number | null } | null;
+  slots: TrendSlot[];
+};
+
+const PICK_KEY = "glory_live_trend_pick";
+const CUR = "var(--viz-cur)";
+const keyOf = (x: { accountId: string; startedAt: string }) => `${x.accountId}|${x.startedAt}`;
+const detailCache = new Map<string, Detail>();
+
+const bkkDay = new Intl.DateTimeFormat("th-TH-u-ca-gregory", { weekday: "short", day: "numeric", month: "short", year: "2-digit", timeZone: "Asia/Bangkok" });
+const bkkTime = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Bangkok" });
+const bkkDate = new Intl.DateTimeFormat("th-TH-u-ca-gregory", { day: "numeric", month: "short", timeZone: "Asia/Bangkok" });
+const timeOf = (ms: number) => bkkTime.format(new Date(ms));
+const hoursText = (sec: number) => {
+  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  return m ? `${h} ชม. ${m} นาที` : `${h} ชม.`;
+};
+const lifeLabel = (l: Pick<Life, "startedAt" | "accountName" | "durationSec">) =>
+  `${bkkDay.format(new Date(l.startedAt))} ${timeOf(Date.parse(l.startedAt))} · ${l.accountName}${l.durationSec ? ` · ${hoursText(l.durationSec)}` : ""}`;
+
+/** ตัวเลขตามชนิดคอลัมน์ (อัตราในไฟล์เป็นทศนิยม 0.12 = 12%) */
+function fmt(kind: TrendKind, v: number | null | undefined) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "–";
+  if (kind === "rate") return `${(v * 100).toFixed(Math.abs(v) < 0.01 ? 2 : 1)}%`;
+  return fmtMetric(kind === "money" ? "baht" : "int", v);
+}
+const axisOf = (kind: TrendKind) => (v: number) => (kind === "rate" ? `${Math.round(v * 100)}%` : fmtMetric(kind === "money" ? "baht" : "int", v, true));
+const xlsxFmt = (kind: TrendKind): NumFmt => (kind === "money" ? "money" : kind === "rate" ? "pct" : "int");
+/** ชื่อคิวแบบสั้น (แถบใต้กราฟ) */
+const whoShort = (s: TrendSlot | null) => (s ? s.mc.replace(/^(Mc|Agency) /, "") : "ไม่มีคิว");
+const whoLong = (s: TrendSlot | null) => (s ? `${s.mc}${s.admin ? ` · ${s.admin}` : ""}` : "ไม่มีคิวในเว็บ");
+
+export function LiveTrend({ readOnly }: { readOnly: boolean }) {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [lives, setLives] = useState<Life[] | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const saved = useLocal(PICK_KEY);
+
+  useEffect(() => {
+    let alive = true;
+    api<{ lives: Life[] }>("/api/live-stats/trend")
+      .then((res) => {
+        if (!res.ok) throw new Error(res.message);
+        if (alive) { setLives(res.lives); setError(""); }
+      })
+      .catch((err) => { if (alive) setError((err as Error).message); });
+    return () => { alive = false; };
+  }, [attempt]);
+
+  const pick = lives?.find((l) => keyOf(l) === saved) ?? lives?.[0] ?? null;
+
+  async function upload(list: FileList | null) {
+    const files = Array.from(list ?? []);
+    if (!files.length) return;
+    setBusy(true);
+    let last: string | null = null, done = 0;
+    for (const f of files) {
+      try {
+        const parsed = parseTrend(f.name, readXlsx(new Uint8Array(await f.arrayBuffer())));
+        if ("error" in parsed) { toast(`${f.name}: ${parsed.error}`, "error"); continue; }
+        const res = await api<{ live: Life; replaced: boolean; rows: number }>("/api/live-stats/trend", { fileName: f.name, ...parsed });
+        if (!res.ok) { toast(`${f.name}: ${res.message}`, "error"); continue; }
+        done++;
+        last = keyOf(res.live);
+        detailCache.delete(last);
+        toast(`บันทึก ${res.rows} ช่วงแล้ว → ไลฟ์ ${lifeLabel(res.live)}${res.replaced ? " (แทนที่ของเดิม)" : ""}`);
+      } catch (err) {
+        toast(`${f.name}: ${(err as Error).message}`, "error");
+      }
+    }
+    setBusy(false);
+    if (fileRef.current) fileRef.current.value = "";
+    if (last) writeLocal(PICK_KEY, last);
+    if (done) setAttempt((n) => n + 1);
+  }
+
+  async function remove() {
+    if (!pick) return;
+    const yes = await confirm({
+      title: "ลบข้อมูลราย 30 นาทีของไลฟ์นี้?", destructive: true, confirmText: "ลบ",
+      description: `${lifeLabel(pick)} — ลบเฉพาะข้อมูลรายช่วง ยอดไลฟ์ในไฟล์ Export ยังอยู่ อัปโหลดไฟล์ใหม่ได้ทุกเมื่อ`,
+    });
+    if (!yes) return;
+    const res = await api<{ deleted: number }>("/api/live-stats/trend", { account: pick.accountId, started: pick.startedAt }, "DELETE");
+    if (!res.ok) { toast(res.message ?? "ลบไม่สำเร็จ", "error"); return; }
+    detailCache.delete(keyOf(pick));
+    toast("ลบแล้ว");
+    setAttempt((n) => n + 1);
+  }
+
+  const uploadButton = readOnly ? null : (
+    <>
+      <input
+        ref={fileRef} type="file" multiple className="hidden" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        onChange={(e) => upload(e.target.files)}
+      />
+      <Button variant="outline" className="rounded-full" disabled={busy} onClick={() => fileRef.current?.click()}>
+        <UploadIcon />{busy ? "กำลังอัปโหลด…" : "อัปโหลดไฟล์ trend_stats"}
+      </Button>
+    </>
+  );
+
+  if (error) return <LoadError title="โหลดข้อมูลราย 30 นาทีไม่สำเร็จ" message={error} onRetry={() => setAttempt((n) => n + 1)} />;
+  if (!lives) return <LoadingBlock />;
+  if (!lives.length) {
+    return (
+      <StateBox title="ยังไม่มีข้อมูลราย 30 นาที" action={uploadButton}>
+        ดาวน์โหลดไฟล์ข้อมูลรายช่วงของไลฟ์จาก TikTok (ชื่อไฟล์ลงท้าย _trend_stats.xlsx) แล้วอัปโหลดที่นี่ เลือกได้หลายไฟล์
+        · ต้องมีไลฟ์นั้นในไฟล์ Export (แท็บอัปโหลด) ก่อน ระบบจับคู่ให้เองจากชื่อบัญชี + เวลาเริ่ม
+      </StateBox>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={pick ? keyOf(pick) : ""} onValueChange={(v) => writeLocal(PICK_KEY, v)}>
+          <SelectTrigger className="min-w-0 flex-1 rounded-full bg-card sm:max-w-md" aria-label="เลือกไลฟ์">
+            <SelectValue placeholder="เลือกไลฟ์" />
+          </SelectTrigger>
+          <SelectContent>
+            {lives.map((l) => (
+              <SelectItem key={keyOf(l)} value={keyOf(l)}>
+                {lifeLabel(l)}{l.gmv !== null ? <span className="text-muted-foreground"> · {fmtMetric("baht", l.gmv)}</span> : null}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {uploadButton}
+        {readOnly || !pick ? null : <IconButton label="ลบข้อมูลราย 30 นาทีของไลฟ์นี้" onClick={remove}><Trash2Icon /></IconButton>}
+      </div>
+      {pick ? <TrendView key={`${keyOf(pick)}|${attempt}`} life={pick} /> : null}
+    </div>
+  );
+}
+
+function useDetail(life: Life) {
+  const key = keyOf(life);
+  const [state, setState] = useState<{ data?: Detail; error?: string }>({});
+  const [attempt, setAttempt] = useState(0);
+  const cached = detailCache.get(key);
+  useEffect(() => {
+    if (cached) return;
+    let alive = true;
+    api<Detail>(`/api/live-stats/trend?account=${encodeURIComponent(life.accountId)}&started=${encodeURIComponent(life.startedAt)}`)
+      .then((res) => {
+        if (!res.ok) throw new Error(res.message);
+        const d = { trend: res.trend, session: res.session, slots: res.slots };
+        detailCache.set(key, d);
+        if (alive) setState({ data: d });
+      })
+      .catch((err) => { if (alive) setState({ error: (err as Error).message }); });
+    return () => { alive = false; };
+  }, [key, cached, life.accountId, life.startedAt, attempt]);
+  return { data: cached ?? state.data, error: state.error, retry: () => { setState({}); setAttempt((n) => n + 1); } };
+}
+
+function TrendView({ life }: { life: Life }) {
+  const { data, error, retry } = useDetail(life);
+  if (error) return <LoadError title="โหลดข้อมูลไลฟ์นี้ไม่สำเร็จ" message={error} onRetry={retry} />;
+  if (!data) return <LoadingBlock />;
+  return <TrendBody d={data} accountName={life.accountName} />;
+}
+
+function TrendBody({ d, accountName }: { d: Detail; accountName: string }) {
+  const { columns, rows } = d.trend;
+  const startMs = Date.parse(d.trend.startedAt);
+  const endMs = d.session ? startMs + d.session.durationSec * 1000 : null;
+  const spans = useMemo(() => trendSpans(d.trend.startedAt, rows.map((r) => r.t), endMs), [d.trend.startedAt, rows, endMs]);
+  const groups = useMemo(() => groupBySlot(columns, rows, spans, d.slots), [columns, rows, spans, d.slots]);
+  const who = useMemo(() => spans.map((s) => { const i = slotOf(d.slots, s); return i >= 0 ? d.slots[i] : null; }), [spans, d.slots]);
+  const cols = useMemo(() => columns.map(trendCol), [columns]);
+  const order = useMemo(() => trendOrder(columns), [columns]);
+
+  const gi = Math.max(0, colAt(columns, "Attributed GMV"));
+  const at = (key: string) => colAt(columns, key);
+  const sumOf = (i: number) => (i < 0 ? null : rows.reduce((a, r) => a + (r.v[i] ?? 0), 0));
+  const peakOf = (i: number) => (i < 0 ? null : Math.max(...rows.map((r) => r.v[i] ?? 0)));
+  const gmv = sumOf(gi) ?? 0;
+  const endAt = endMs ?? spans.at(-1)!.end;
+  const liveSec = (endAt - startMs) / 1000;
+  // ไลฟ์ข้ามวัน (เช่น 24 ชม. 07:29 → 07:29) = ใส่วันที่จบด้วย ไม่งั้นอ่านเป็น "07:29–07:29"
+  const endText = bkkDate.format(new Date(endAt)) === bkkDate.format(new Date(startMs)) ? timeOf(endAt) : `${bkkDate.format(new Date(endAt))} ${timeOf(endAt)}`;
+  const best = rows.reduce((b, r, i) => ((r.v[gi] ?? 0) > (rows[b].v[gi] ?? 0) ? i : b), 0);
+  const spanText = (i: number) => `${timeOf(spans[i].start)}–${timeOf(spans[i].end)}`;
+
+  const [metric, setMetric] = useState(gi);
+  const mc = cols[metric] ?? cols[gi];
+  const values = rows.map((r) => r.v[metric] ?? null);
+  const avg = mc.sum ? values.reduce<number>((a, v) => a + (v ?? 0), 0) / Math.max(1, rows.length) : null;
+
+  const cells = [
+    {
+      key: "gmv", label: "GMV (รวมราย 30 นาที)", value: fmtMetric("baht", gmv),
+      sub: d.session ? <span className="text-xs text-muted-foreground">ไฟล์ Export ทั้งไลฟ์ {fmtMetric("baht", d.session.gmv)}</span> : null,
+    },
+    { key: "orders", label: "ออเดอร์", value: fmt("int", sumOf(at("Attributed orders"))) },
+    { key: "views", label: "ยอดเข้าชม (Views)", value: fmt("int", sumOf(at("Views"))) },
+    { key: "perHour", label: "GMV / ชม.", value: fmtMetric("baht", liveSec > 0 ? gmv / (liveSec / 3600) : null), sub: <span className="text-xs text-muted-foreground">{hoursText(liveSec)}</span> },
+    {
+      key: "best", label: "30 นาทีที่ขายดีสุด", value: fmtMetric("baht", rows[best].v[gi]),
+      sub: <span className="text-xs text-muted-foreground">{spanText(best)} · {whoShort(who[best])}</span>,
+    },
+    { key: "viewers", label: "Viewers สูงสุดในช่วง", value: fmt("int", peakOf(at("Viewers"))) },
+  ];
+
+  // รวมต่อคน (คิวของเราเท่านั้นที่มี Mc · แพลนกลุ่มภายนอก = ชื่อกลุ่ม)
+  const people = useMemo(() => {
+    const m = new Map<string, { name: string; gmv: number; minutes: number; orders: number; slots: number }>();
+    const oi = colAt(columns, "Attributed orders");
+    for (const g of groups) {
+      if (!g.slot) continue;
+      const p = m.get(g.slot.mc) ?? { name: g.slot.mc, gmv: 0, minutes: 0, orders: 0, slots: 0 };
+      p.gmv += g.sums[gi] ?? 0;
+      p.minutes += g.minutes;
+      p.orders += oi >= 0 ? g.sums[oi] ?? 0 : 0;
+      p.slots++;
+      m.set(g.slot.mc, p);
+    }
+    return [...m.values()].sort((a, b) => b.gmv / Math.max(1, b.minutes) - a.gmv / Math.max(1, a.minutes));
+  }, [groups, columns, gi]);
+
+  const build = (): ExportBook => {
+    const cell = (c: TrendCol, v: number | null): Cell => ({ v, f: xlsxFmt(c.kind) });
+    const detail: Cell[][] = [
+      ["เริ่ม", "จบ", "คิว", "Admin", ...order.map((i) => cols[i].label)],
+      ...rows.map((r, i) => [timeOf(spans[i].start), timeOf(spans[i].end), who[i]?.mc ?? "ไม่มีคิว", who[i]?.admin ?? "", ...order.map((j) => cell(cols[j], r.v[j]))]),
+      ["รวม", "", "", "", ...order.map((j) => (cols[j].sum ? cell(cols[j], sumOf(j)) : ""))],
+    ];
+    const sumCols = order.filter((j) => cols[j].sum);
+    const bySlot: Cell[][] = [
+      ["คิว", "Mc / กลุ่ม", "Admin", "นาที", "GMV/ชม.", "GMV ที่ Mc กรอก", ...sumCols.map((j) => cols[j].label)],
+      ...groups.map((g) => [
+        g.slot ? g.slot.label : `${timeOf(spans[g.rows[0]].start)}–${timeOf(spans[g.rows.at(-1)!].end)}`,
+        g.slot?.mc ?? "ไม่มีคิว", g.slot?.admin ?? "", Math.round(g.minutes),
+        { v: g.minutes ? (g.sums[gi] ?? 0) / (g.minutes / 60) : null, f: "money" as const }, { v: g.slot?.gmv ?? null, f: "money" as const },
+        ...sumCols.map((j) => cell(cols[j], g.sums[j])),
+      ]),
+    ];
+    const day = bkkDay.format(new Date(d.trend.startedAt));
+    return { title: `เจาะไลฟ์ ${accountName} ${day} ${timeOf(startMs)}`, sheets: [{ name: "ราย 30 นาที", rows: detail }, { name: "สรุปตามคิว", rows: bySlot }] };
+  };
+
+  const gmvMax = Math.max(1, ...rows.map((r) => r.v[gi] ?? 0));
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-lg font-bold">{accountName} · {bkkDay.format(new Date(d.trend.startedAt))} {timeOf(startMs)} – {endText}</h2>
+          <p className="text-xs text-muted-foreground">
+            {rows.length} ช่วง (ละ 30 นาที) · ไฟล์ {d.trend.sourceFile || "-"}{d.trend.uploadedBy ? ` · อัปโหลดโดย ${d.trend.uploadedBy}` : ""}
+            {d.session ? "" : " · ไม่พบไลฟ์นี้ในไฟล์ Export แล้ว"}
+          </p>
+        </div>
+        <ExportMenu label="ส่งออก" build={build} size="default" className="rounded-full" />
+      </div>
+
+      <StatStrip cells={cells} />
+
+      <section className="rounded-2xl border bg-card p-3 sm:p-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">ราย 30 นาที · {mc.label}</h3>
+          <Select value={String(metric)} onValueChange={(v) => setMetric(Number(v))}>
+            <SelectTrigger size="sm" className="w-48 rounded-full" aria-label="ตัวชี้วัดในกราฟ"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {order.map((i) => <SelectItem key={i} value={String(i)}>{cols[i].label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <BarChart
+          label={`${mc.label} ราย 30 นาที`} categories={rows.map((r) => r.t)} compare={false} height={240}
+          tooltipTitles={rows.map((_, i) => spanText(i))}
+          series={[{ name: mc.label, color: CUR, values }]}
+          format={(v) => fmt(mc.kind, v)} formatAxis={axisOf(mc.kind)}
+          avg={avg ? { value: avg, label: `เฉลี่ย ${fmt(mc.kind, avg)}` } : null}
+          extra={(i) => <TipRow label="คิว">{whoLong(who[i])}</TipRow>}
+        />
+        {/* แถบคิวใต้กราฟ: ตรงกับแท่ง (กราฟเว้นซ้าย 52px ขวา 8px) */}
+        <div className="mt-1 ml-[52px] mr-2 flex gap-0.5" aria-label="คิว Mc ในแต่ละช่วง">
+          {groups.map((g, i) => (
+            <div
+              key={i} title={`${g.slot ? g.slot.label : "ไม่มีคิว"} · ${whoLong(g.slot)}`} style={{ flexGrow: g.rows.length, flexBasis: 0 }}
+              className={cn("min-w-0 truncate rounded-md px-1 py-0.5 text-center text-[11px]",
+                !g.slot ? "border border-dashed text-muted-foreground" : g.slot.ours ? "bg-tint text-tint-foreground" : "bg-muted text-muted-foreground")}
+            >
+              {whoShort(g.slot)}
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-muted-foreground">
+          แถบใต้กราฟ = คิวในเว็บ (สีชมพู = คิวทีมเรา · สีเทา = แพลนกลุ่มภายนอก) · ไฟล์ตัดช่วงที่ :29 / :59 จึงนับช่วงตามเวลากลางช่วง
+        </p>
+      </section>
+
+      <section className="rounded-2xl border bg-card p-3 sm:p-4">
+        <h3 className="text-sm font-semibold">สรุปตามคิว</h3>
+        <p className="mb-2 text-xs text-muted-foreground">GMV จากข้อมูลราย 30 นาที เทียบกับ GMV ที่ Mc กรอกในคิว · GMV/ชม. สูงสุดเป็นตัวหนา</p>
+        <div className="overflow-x-auto">
+          <Table className="text-sm">
+            <TableHeader>
+              <TableRow>
+                <TableHead className={STICKY_HEAD}>คิว</TableHead>
+                <TableHead>Mc / Admin</TableHead>
+                <TableHead className="text-right">GMV</TableHead>
+                <TableHead className="text-right">% ของไลฟ์</TableHead>
+                <TableHead className="text-right">GMV / ชม.</TableHead>
+                <TableHead className="text-right">Mc กรอก</TableHead>
+                <TableHead className="text-right">ออเดอร์</TableHead>
+                <TableHead className="text-right">Views</TableHead>
+                <TableHead className="text-right">คลิกสินค้า</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(() => {
+                const rate = (g: (typeof groups)[number]) => (g.minutes ? (g.sums[gi] ?? 0) / (g.minutes / 60) : 0);
+                const top = Math.max(...groups.filter((g) => g.slot).map(rate));
+                const sumAt = (g: (typeof groups)[number], key: string) => { const i = at(key); return i < 0 ? null : g.sums[i]; };
+                return groups.map((g, i) => {
+                  const v = g.sums[gi] ?? 0;
+                  const diff = g.slot?.gmv !== null && g.slot?.gmv !== undefined && v ? (g.slot.gmv - v) / v : null;
+                  return (
+                    <TableRow key={i}>
+                      <TableCell className={cn(STICKY_CELL, "tabular-nums whitespace-nowrap")}>
+                        {g.slot ? g.slot.label : `${timeOf(spans[g.rows[0]].start)}–${timeOf(spans[g.rows.at(-1)!].end)}`}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {g.slot ? <>{g.slot.mc}{g.slot.admin ? <span className="text-muted-foreground"> · {g.slot.admin}</span> : null}</> : <span className="text-muted-foreground">ไม่มีคิวในเว็บ</span>}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtMetric("baht", v)}</TableCell>
+                      <TableCell className="text-right tabular-nums text-muted-foreground">{gmv ? `${((v / gmv) * 100).toFixed(1)}%` : "–"}</TableCell>
+                      <TableCell className={cn("text-right tabular-nums", g.slot && rate(g) === top && "font-bold")}>{fmtMetric("baht", rate(g))}</TableCell>
+                      <TableCell className="text-right tabular-nums whitespace-nowrap">
+                        {g.slot?.gmv !== null && g.slot?.gmv !== undefined ? (
+                          <>
+                            {fmtMetric("baht", g.slot.gmv)}
+                            {diff !== null ? <span className={cn("ml-1 text-xs", Math.abs(diff) > 0.1 ? "text-warning-foreground" : "text-muted-foreground")}>{diff > 0 ? "+" : ""}{(diff * 100).toFixed(0)}%</span> : null}
+                          </>
+                        ) : <span className="text-muted-foreground">–</span>}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{fmt("int", sumAt(g, "Attributed orders"))}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmt("int", sumAt(g, "Views"))}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmt("int", sumAt(g, "Product Clicks"))}</TableCell>
+                    </TableRow>
+                  );
+                });
+              })()}
+            </TableBody>
+          </Table>
+        </div>
+        {people.length > 1 ? (
+          <div className="mt-3">
+            <h4 className="text-xs font-semibold text-muted-foreground">รวมต่อคน · เรียงตาม GMV / ชม.</h4>
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">
+              {people.map((p) => (
+                <li key={p.name} className="rounded-lg border px-2 py-1 text-xs tabular-nums">
+                  <span className="font-semibold">{p.name}</span>
+                  <span className="text-muted-foreground"> · {(p.minutes / 60).toLocaleString("th-TH", { maximumFractionDigits: 1 })} ชม. · </span>
+                  {fmtMetric("baht", p.gmv)}
+                  <span className="text-muted-foreground"> · {fmtMetric("baht", p.minutes ? p.gmv / (p.minutes / 60) : null)}/ชม.</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </section>
+
+      <section className="rounded-2xl border bg-card p-3 sm:p-4">
+        <h3 className="text-sm font-semibold">ข้อมูลทุกคอลัมน์ ราย 30 นาที</h3>
+        <p className="mb-2 text-xs text-muted-foreground">ตามไฟล์ของ TikTok ทุกคอลัมน์ · แถวรวมเฉพาะค่าที่บวกกันได้ (อัตรา / ค่าเฉลี่ยรวมไม่ได้) · เลื่อนซ้าย-ขวาได้</p>
+        <div className="max-h-[70vh] overflow-auto rounded-lg border">
+          <Table className="text-xs">
+            <TableHeader className="sticky top-0 z-30 bg-secondary">
+              <TableRow>
+                <TableHead className={cn(STICKY_HEAD, "z-40")}>ช่วงเวลา</TableHead>
+                <TableHead>คิว</TableHead>
+                {order.map((i) => <TableHead key={i} className="text-right whitespace-nowrap" title={columns[i]}>{cols[i].label}</TableHead>)}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((r, ri) => (
+                <TableRow key={ri} className={cn(ri === best && "bg-tint/40")}>
+                  <TableCell className={cn(STICKY_CELL, "tabular-nums whitespace-nowrap font-medium")}>{spanText(ri)}</TableCell>
+                  <TableCell className="whitespace-nowrap text-muted-foreground">{whoShort(who[ri])}</TableCell>
+                  {order.map((i) => (
+                    <TableCell key={i} className="text-right tabular-nums whitespace-nowrap">
+                      {i === gi ? (
+                        // GMV: แถบยาวตามยอด อ่านช่วงขายดีได้จากตาราง
+                        <span className="relative inline-block min-w-20 pr-0.5">
+                          <span aria-hidden className="absolute inset-y-0 right-0 rounded-sm bg-viz-cur/15" style={{ width: `${((r.v[i] ?? 0) / gmvMax) * 100}%` }} />
+                          <span className="relative">{fmt(cols[i].kind, r.v[i])}</span>
+                        </span>
+                      ) : fmt(cols[i].kind, r.v[i])}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))}
+            </TableBody>
+            <TableFooter>
+              <TableRow>
+                <TableCell className={cn(STICKY_CELL, "bg-secondary font-semibold")}>รวม</TableCell>
+                <TableCell />
+                {order.map((i) => <TableCell key={i} className="text-right tabular-nums font-semibold whitespace-nowrap">{cols[i].sum ? fmt(cols[i].kind, sumOf(i)) : ""}</TableCell>)}
+              </TableRow>
+            </TableFooter>
+          </Table>
+        </div>
+      </section>
+    </div>
+  );
+}
