@@ -1,6 +1,6 @@
 // ข้อมูลราย 30 นาทีของไลฟ์ TikTok (ไฟล์ <handle>_<room id>_trend_stats.xlsx · ผู้ใช้ขอ 2026-12-09: เก็บ data ละเอียดของไลฟ์ช่องหลัก GLORY VITAL)
-//   ไฟล์ไม่มีวันที่ มีแค่เวลาเริ่มของแต่ละช่วง (HH:MM) → จับคู่กับไลฟ์ในไฟล์ Export (live_sessions) ด้วยชื่อบัญชีในชื่อไฟล์ + เวลาเริ่ม
-//   + ยอด Views รวมที่ใกล้สุด (ตรงกับไฟล์ Export พอดี) · ใช้ได้ทั้งฝั่ง server และ browser
+//   ไฟล์ไม่มีวันที่ มีแค่เวลาเริ่มของแต่ละช่วง (HH:MM) → ชื่อไฟล์บอกบัญชี + เลขไลฟ์ (เลขไลฟ์บอกวัน-เวลาเปิดห้อง · locateTrend)
+//   จับคู่กับไลฟ์ในไฟล์ Export (live_sessions) ด้วยบัญชี + เวลาเริ่ม · ใช้ได้ทั้งฝั่ง server และ browser
 
 import { bkkIso, bkkParts } from "@/lib/live-stats";
 
@@ -131,8 +131,54 @@ export function pickSession<T extends { startedAt: string; views: number | null 
     ? 0 : Math.abs(a.views - views) - Math.abs(b.views - views)) || Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
 }
 
+const DAY_MS = 86400_000;
 /**
- * เวลาจริงของแต่ละช่วง (ms) จากเวลาเริ่มไลฟ์: เวลาในไฟล์น้อยกว่าช่วงก่อน = ข้ามเที่ยงคืน
+ * เวลาที่เปิดห้องไลฟ์ (ms) จากเลขไลฟ์ในชื่อไฟล์: เลขของ TikTok เก็บเวลาไว้ในตัว (32 บิตบน = วินาทีแบบ Unix)
+ *   เทียบกับไฟล์ Export 17 ไลฟ์ (2026-12-01 ถึง 08) ตรงทุกไลฟ์ เปิดห้องก่อนเวลาเริ่ม 5–85 วินาที · อ่านไม่ได้ = null
+ */
+export function roomTime(roomId: string) {
+  if (!/^\d{17,20}$/.test(roomId)) return null;
+  const ms = Number(BigInt(roomId) >> BigInt(32)) * 1000;
+  return ms >= Date.UTC(2020, 0, 1) && ms < Date.UTC(2100, 0, 1) ? ms : null;
+}
+
+/** เวลาเริ่มไลฟ์ (ISO) = เวลาของช่วงแรกในไฟล์ ในวันที่ตามเลขไลฟ์ · ห่างจากเวลาเปิดห้องเกิน 30 นาที / อ่านเลขไลฟ์ไม่ได้ = null */
+export function trendStart(roomId: string, first: string) {
+  const room = roomTime(roomId);
+  const m = first.match(/^(\d{2}):(\d{2})$/);
+  if (room === null || !m) return null;
+  const p = bkkParts(new Date(room).toISOString());
+  const gap = (iso: string) => Math.abs(Date.parse(iso) - room);
+  const near = [-1, 0, 1].map((d) => bkkIso(p.y, p.m, p.d + d, +m[1], +m[2])).sort((a, b) => gap(a) - gap(b))[0];
+  return gap(near) <= 30 * 60_000 ? near : null;
+}
+
+/**
+ * ไฟล์นี้เป็นไลฟ์ไหน: เวลาเริ่มจากเลขไลฟ์ (ไม่ต้องรอไฟล์ Export · session = null คือยังไม่มีในไฟล์ Export จับคู่เองภายหลังด้วยเวลาเริ่ม)
+ *   อ่านเวลาจากเลขไลฟ์ไม่ได้ = หาในไฟล์ Export แบบเดิม (รู้วันจากเลขไลฟ์ = ดูเฉพาะไลฟ์ที่ห่างไม่เกิน 1 วัน) · ไม่เจอ = null
+ */
+export function locateTrend<T extends { startedAt: string; views: number | null }>(list: T[], trend: ParsedTrend): { startedAt: string; session: T | null } | null {
+  const start = trendStart(trend.roomId, trend.rows[0]?.t ?? "");
+  if (start) return { startedAt: start, session: list.find((s) => s.startedAt === start) ?? null };
+  const room = roomTime(trend.roomId);
+  const hit = pickSession(room === null ? list : list.filter((s) => Math.abs(Date.parse(s.startedAt) - room) < DAY_MS), trend);
+  return hit ? { startedAt: hit.startedAt, session: hit } : null;
+}
+
+/**
+ * เวลาจบไลฟ์โดยประมาณ (ms) ตอนที่ยังไม่มีไฟล์ Export
+ *   ไฟล์ของ TikTok มีแถวท้ายเป็นเศษไม่ถึงนาที (Views ไม่ถึง 10% ของช่วงก่อน ทั้ง 17 ไลฟ์ที่มี) = จบตอนเริ่มแถวนั้น · ไม่ใช่เศษ = +30 นาที
+ */
+export function trendEnd(startedAt: string, columns: string[], rows: TrendRow[]) {
+  const last = trendSpans(startedAt, rows.map((r) => r.t), null).at(-1);
+  if (!last) return Date.parse(startedAt);
+  const vi = colAt(columns, "Views");
+  const cur = vi < 0 ? null : rows.at(-1)!.v[vi], prev = vi < 0 ? null : rows.at(-2)?.v[vi];
+  return prev && (cur ?? 0) < prev * 0.15 ? last.start : last.end;
+}
+
+/**
+ * เวลาจริงของแต่ละช่วง (ms) จากเวลาเริ่มไลฟ์:เวลาในไฟล์น้อยกว่าช่วงก่อน = ข้ามเที่ยงคืน
  *   end = ช่วงถัดไป · ช่วงสุดท้าย = เวลาจบไลฟ์ (รู้เวลาจบ · ไม่เกิน 30 นาที) ไม่รู้ = +30 นาที
  *   ช่วงสุดท้ายที่เริ่มตอนไลฟ์จบพอดี (ไลฟ์ 24 ชม. ไฟล์มีเศษนาทีท้าย) = 1 นาที
  */

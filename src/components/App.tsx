@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ArrowUpIcon, BriefcaseIcon, CalendarDaysIcon, CalendarRangeIcon, CameraIcon, ChartColumnIcon, CrownIcon, HeadsetIcon, HouseIcon, LogOutIcon, MicIcon, MoonIcon,
+  ActivityIcon, ArrowUpIcon, BriefcaseIcon, CalendarDaysIcon, CalendarRangeIcon, CameraIcon, ChartColumnIcon, CrownIcon, HeadsetIcon, HouseIcon, LogOutIcon, MicIcon, MoonIcon,
   GraduationCapIcon, PackageIcon, PackageOpenIcon, ShoppingBagIcon, SunIcon, type LucideIcon,
 } from "lucide-react";
 import { boardsOf, type Board } from "@/lib/live-team";
+import { trendAccess } from "@/lib/trend-access";
 import type { Badges, Me, OwnerScope, Role } from "@/lib/types";
 import dynamic from "next/dynamic";
 import { BrandLogo } from "@/components/BrandLogo";
@@ -27,6 +28,7 @@ const EquipmentPage = dynamic(() => import("@/components/EquipmentPage").then((m
 const HomeView = dynamic(() => import("@/components/HomeView").then((m) => m.HomeView), { loading: Loading });
 const StaffHome = dynamic(() => import("@/components/StaffHome").then((m) => m.StaffHome), { loading: Loading });
 const LiveStats = dynamic(() => import("@/components/LiveStats").then((m) => m.LiveStats), { loading: Loading });
+const LiveTrend = dynamic(() => import("@/components/LiveTrend").then((m) => m.LiveTrend), { loading: Loading });
 const OwnerView = dynamic(() => import("@/components/OwnerView").then((m) => m.OwnerView), { loading: Loading });
 const PerformanceView = dynamic(() => import("@/components/PerformanceView").then((m) => m.PerformanceView), { loading: Loading });
 const PlanSlots = dynamic(() => import("@/components/PlanSlots").then((m) => m.PlanSlots), { loading: Loading });
@@ -86,6 +88,12 @@ export const MODES = {
     hint: "ยอดไลฟ์ TikTok / Shopee จากไฟล์ Export เทียบเป้า เดือนก่อน และปีก่อน · Cost / ROI ของทีมไลฟ์",
     rule: "",
   },
+  // เจาะไลฟ์ของ Admin (ผู้ใช้ขอ 2026-12-10): หน้าเดียวกับแท็บเจาะไลฟ์ใน Analytics · คนที่มีหน้า Analytics อยู่แล้วดูที่แท็บนั้นแทน
+  trend: {
+    sub: "Live data", title: "เจาะไลฟ์", label: "เจาะไลฟ์",
+    hint: "ข้อมูลราย 30 นาทีของไลฟ์ TikTok · ดาวน์โหลดไฟล์ที่ชื่อลงท้าย _trend_stats.xlsx จาก TikTok แล้วอัปโหลดที่นี่ เลือกได้หลายไฟล์ (อย่าเปลี่ยนชื่อไฟล์)",
+    rule: "",
+  },
   equipment: {
     sub: "Equipment", title: "อุปกรณ์โปรดักชั่น", label: "อุปกรณ์",
     hint: "ทะเบียนอุปกรณ์ไลฟ์ / โปรดักชั่น: มีอะไรบ้าง อยู่ที่ไหน สถานะ ยี่ห้อ รุ่น Serial วันที่ซื้อ ราคา และรูป",
@@ -117,22 +125,22 @@ export const MODES = {
  * หน้าที่เลือกได้จากเมนู = บทบาท + หน้าหลักฐานไลฟ์ (Admin ทุกคน / Owner ฝั่ง Mc) + สถิติไลฟ์ / Plan Slot Live (Owner ที่ติ๊กสิทธิ์)
  *   + CEO Live (บัญชี Marketing — Owner ดูได้ที่แท็บ CEO Live ในหน้าสถิติไลฟ์) + เทรนนิ่ง (ทุกคน)
  */
-type Page = Role | "home" | "me" | "proof" | "stats" | "plan" | "ceo" | "equipment" | "training" | "borrow";
+type Page = Role | "home" | "me" | "proof" | "stats" | "trend" | "plan" | "ceo" | "equipment" | "training" | "borrow";
 /** ลำดับในเมนูเลือกหน้า */
-const PAGE_ORDER: Page[] = ["home", "me", "owner", "stats", "ceo", "plan", "mc", "admin", "proof", "equipment", "borrow", "training"];
+const PAGE_ORDER: Page[] = ["home", "me", "owner", "stats", "ceo", "plan", "mc", "admin", "proof", "trend", "equipment", "borrow", "training"];
 /** ชื่อสั้น + ไอคอนในแถบเมนู */
 const PAGE_SHORT: Record<Page, string> = {
-  home: "หน้าแรก", me: "หน้าแรก", owner: "เจ้าของ", stats: "Analytics", ceo: "CEO Live", plan: "แพลน slot", mc: "Mc", admin: "Admin", proof: "หลักฐานไลฟ์", equipment: "อุปกรณ์",
+  home: "หน้าแรก", me: "หน้าแรก", owner: "เจ้าของ", stats: "Analytics", trend: "เจาะไลฟ์", ceo: "CEO Live", plan: "แพลน slot", mc: "Mc", admin: "Admin", proof: "หลักฐานไลฟ์", equipment: "อุปกรณ์",
   training: "เทรนนิ่ง", borrow: "ขอยืม",
 };
 const PAGE_ICON: Record<Page, LucideIcon> = {
-  home: HouseIcon, me: HouseIcon, owner: BriefcaseIcon, stats: ChartColumnIcon, ceo: CrownIcon, plan: CalendarRangeIcon, mc: MicIcon, admin: HeadsetIcon, proof: CameraIcon, equipment: PackageIcon,
+  home: HouseIcon, me: HouseIcon, owner: BriefcaseIcon, stats: ChartColumnIcon, trend: ActivityIcon, ceo: CrownIcon, plan: CalendarRangeIcon, mc: MicIcon, admin: HeadsetIcon, proof: CameraIcon, equipment: PackageIcon,
   training: GraduationCapIcon, borrow: PackageOpenIcon,
 };
 /** กลุ่มในเมนูด้านซ้าย (จอคอม) */
 const PAGE_GROUP: Record<Page, string> = {
   home: "ภาพรวม", me: "ภาพรวม", stats: "ภาพรวม", ceo: "ภาพรวม",
-  owner: "งานไลฟ์", plan: "งานไลฟ์", mc: "งานไลฟ์", admin: "งานไลฟ์", proof: "งานไลฟ์",
+  owner: "งานไลฟ์", plan: "งานไลฟ์", mc: "งานไลฟ์", admin: "งานไลฟ์", proof: "งานไลฟ์", trend: "งานไลฟ์",
   equipment: "อื่นๆ", borrow: "อื่นๆ", training: "อื่นๆ",
 };
 /** ความหมายของป้ายตัวเลขบนเมนู (src/lib/badges.ts) */
@@ -176,7 +184,7 @@ function useLiveCount(live: [number, number][] | undefined) {
 }
 
 /** หน้าที่เป็นข้อมูล / กราฟ: เปลี่ยนหน้าแล้วเบลอแล้วค่อยชัด (globals.css .page-blur) */
-const DATA_PAGES: Page[] = ["home", "me", "stats", "ceo"];
+const DATA_PAGES: Page[] = ["home", "me", "stats", "trend", "ceo"];
 
 const ROLE_KEY = PAGE_KEY;
 /** หน้าแรกของ Mc / Admin: บทบาทที่ดูอยู่ (บัญชีที่เป็นทั้งสองบทบาท) + พาไปหน้าแรกครั้งแรกหลังมีหน้านี้ (ครั้งเดียวต่อเครื่อง) */
@@ -221,6 +229,7 @@ function Shell({ me }: { me: Me | null }) {
   const ownerPage = !!me?.owner && (me.owner.see.mc || me.owner.see.admin);
   // Cost / ROI: Owner ที่เห็นตัวเลขเงินอย่างน้อยหนึ่งส่วน (จัดการ Mc / Admin / แพลนได้ · ดูอย่างเดียวไม่เห็นเงิน)
   const costAccess = !!me?.owner && (me.owner.mc || me.owner.admin || me.owner.plan);
+  const trend = trendAccess(me);
   const roles = rolesOf(me).filter((r) => !(ownerPage && isPreview(me, r)));
   const pages: Page[] = [
     // หน้าแรก (งานค้าง): Owner ที่จัดการ Mc หรือ Admin · หน้าแรกของตัวเอง: Mc / Admin (เป็น Owner ด้วย = เมนู "งานของฉัน")
@@ -230,6 +239,8 @@ function Shell({ me }: { me: Me | null }) {
     ...(me && (me.admin || me.owner?.see.mc || me.owner?.see.proofs) ? ["proof" as const] : []),
     // Analytics = สถิติไลฟ์ (Owner ที่ติ๊ก Data analytics) + แท็บ Cost / ROI (Owner ที่เห็นตัวเลขเงินอย่างน้อยหนึ่งส่วน) — มีอย่างใดอย่างหนึ่งก็เข้าได้
     ...(me?.owner?.see.analytics || costAccess ? ["stats" as const] : []),
+    // เจาะไลฟ์: Admin ทุกคน (มีหน้า Analytics อยู่แล้ว = ดูที่แท็บเจาะไลฟ์ในหน้านั้น)
+    ...(trend.view && !me?.owner?.see.analytics && !costAccess ? ["trend" as const] : []),
     // CEO Live: บัญชี Marketing (Owner ที่เข้าสถิติไลฟ์ได้ ดูที่แท็บ CEO Live ในหน้านั้นแทน)
     ...(me?.marketing && !me.owner?.see.analytics ? ["ceo" as const] : []),
     // Plan Slot Live: Owner ที่มีสิทธิ์นี้แต่ไม่มีหน้าเจ้าของ (คนอื่นใช้ที่หน้าเจ้าของ > ตาราง slot)
@@ -261,7 +272,7 @@ function Shell({ me }: { me: Me | null }) {
   }, [savedPage, pageKey]);
   const ownerTab = useLocal(OWNER_TAB_KEY), slotView = useLocal(SLOT_VIEW_KEY);
   // แพลนทั้งเดือนเป็นตารางกว้าง ใช้หน้าจอกว้างกว่า · Analytics (สถิติไลฟ์) ใช้ความกว้างเต็มเหมือนกัน กราฟ / ตัวเลขไม่ต้องอัดในคอลัมน์ 760px
-  const wide = page === "plan" || page === "stats" || (page === "owner" && ownerTab === "slots" && slotView === "plan");
+  const wide = page === "plan" || page === "stats" || page === "trend" || (page === "owner" && ownerTab === "slots" && slotView === "plan");
   const role: Role | null = page === "mc" || page === "admin" || page === "owner" ? page : null;
   const preview = isPreview(me, role);
   // หน้าจองตามทีมไลฟ์: Mc ทีม TikTok / Shopee / TikTok + Shopee (สลับได้ จำหน้าล่าสุดไว้ในเครื่อง) · Owner ที่เปิดดูเห็นทั้งสองหน้า
@@ -381,7 +392,7 @@ function Shell({ me }: { me: Me | null }) {
   const registered = pages.length > 0;
   const name = me && role ? displayName(me, role)
     : me && page === "me" && homeRole ? displayName(me, homeRole)
-    : me && page === "proof" ? me.owner?.name || me.admin?.name || ""
+    : me && (page === "proof" || page === "trend") ? me.owner?.name || me.admin?.name || ""
       : me && (page === "home" || page === "stats" || page === "plan") ? me.owner?.name || ""
         : me && page === "ceo" ? me.marketing?.name || ""
           : me && page === "equipment" ? me.owner?.name || me.admin?.name || ""
@@ -564,7 +575,8 @@ function Shell({ me }: { me: Me | null }) {
         />
       ) : null}
       {me && registered && page === "proof" ? <ProofPage /> : null}
-      {me && registered && page === "stats" ? <LiveStats readOnly={!me.owner?.analytics} analytics={!!me.owner?.see.analytics} cost={costAccess} only={me.owner?.analyticsPlatform ?? null} /> : null}
+      {me && registered && page === "stats" ? <LiveStats readOnly={!me.owner?.analytics} analytics={!!me.owner?.see.analytics} cost={costAccess} only={me.owner?.analyticsPlatform ?? null} trend={trend} /> : null}
+      {me && registered && page === "trend" ? <div className="pb-10"><LiveTrend access={trend} /></div> : null}
       {me && registered && page === "plan" ? <PlanSlots readOnly={!me.owner?.plan} release={{ mc: !!me.owner?.mc, admin: !!me.owner?.admin }} only={me.owner?.platform ?? null} /> : null}
       {me && registered && page === "ceo" ? <CeoLive /> : null}
       {me && registered && page === "equipment" ? <EquipmentPage /> : null}

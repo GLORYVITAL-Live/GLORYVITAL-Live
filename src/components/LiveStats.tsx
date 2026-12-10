@@ -17,6 +17,7 @@ import { breakdownRows, mainLeg, type BreakdownRow } from "@/lib/live-breakdown"
 import { PLAN_FULL, planVsActual, type PlanGroupCheck } from "@/lib/live-plan";
 import { FUNNEL_STEPS, funnelCause } from "@/lib/live-funnel";
 import { isShopeePlatform, slotPlatformOf } from "@/lib/platform";
+import type { TrendAccess } from "@/lib/trend-access";
 import { DAY_KINDS, dayKindLabel, dayKindStats, liveDay, tagKey, type DayTag } from "@/lib/live-days";
 import {
   HEAT_METRICS, HEAT_MIN_SEC, HEAT_WEEKDAY_NAMES, HEAT_WEEKDAYS, heatGrid, heatHour, heatImpressionsPerHour, heatOrdersPerHour, heatPerHour, heatSecOf, heatTop, heatValue,
@@ -127,16 +128,17 @@ async function fetchCampaigns() {
 /**
  * หน้า Analytics = สถิติไลฟ์ + แท็บ Cost / ROI (หน้า Cost เดิมทั้งหน้า)
  *   analytics = เห็นสถิติไลฟ์ · readOnly = ดูได้อย่างเดียว (ไม่มีแท็บอัปโหลด / แก้แคมเปญไม่ได้ แต่ส่งออกได้)
- *   cost = เห็นแท็บ Cost (ตัวเลขเงิน) · ไม่มีสิทธิ์สถิติไลฟ์ = มีแค่ Cost
+ *   cost = เห็นแท็บ Cost (ตัวเลขเงิน) · ไม่มีสิทธิ์สถิติไลฟ์ = มีแค่ Cost (เป็น Admin ด้วย = + เจาะไลฟ์)
+ *   trend = สิทธิ์แท็บเจาะไลฟ์ (src/lib/trend-access.ts)
  */
-export function LiveStats({ readOnly = false, analytics = true, cost = false, only = null }: {
-  readOnly?: boolean; analytics?: boolean; cost?: boolean; only?: Platform | null;
+export function LiveStats({ readOnly = false, analytics = true, cost = false, only = null, trend }: {
+  readOnly?: boolean; analytics?: boolean; cost?: boolean; only?: Platform | null; trend: TrendAccess;
 }) {
   const saved = useLocal(TAB_KEY);
   // CEO Live = ไลฟ์ TikTok: คนที่ดูได้เฉพาะ Shopee ไม่มีแท็บนี้
   const ceo = only !== "Shopee";
-  // เจาะไลฟ์ (ราย 30 นาที) = ไลฟ์ TikTok เหมือน CEO Live
-  const tab = (saved === "cost" && cost) || saved === "campaign" || ((saved === "ceo" || saved === "trend") && ceo) || (saved === "upload" && !readOnly) ? saved! : "overview";
+  const tab = !analytics ? (saved === "trend" ? "trend" : "cost")
+    : (saved === "cost" && cost) || saved === "campaign" || (saved === "ceo" && ceo) || (saved === "trend" && trend.view) || (saved === "upload" && !readOnly) ? saved! : "overview";
   const [months, setMonths] = useState<MonthRow[] | null>(null);
   const [campaigns, setCampaigns] = useState<Campaign[] | null>(null);
   const [error, setError] = useState("");
@@ -152,13 +154,14 @@ export function LiveStats({ readOnly = false, analytics = true, cost = false, on
       .catch((err) => setError((err as Error).message));
   }, [attempt, analytics]);
 
-  if (!analytics) return <div className="pt-3"><CostPage /></div>;
+  if (!analytics && !trend.view) return <div className="pt-3"><CostPage /></div>;
 
-  const tabs: [string, ReactNode][] = [
+  const costTab: [string, ReactNode][] = cost ? [["cost", <><span className="sm:hidden">Cost</span><span className="max-sm:hidden">Cost / ROI</span></>]] : [];
+  const trendTab: [string, ReactNode][] = trend.view ? [["trend", "เจาะไลฟ์"]] : [];
+  const tabs: [string, ReactNode][] = !analytics ? [...trendTab, ...costTab] : [
     // ลำดับตามที่ผู้ใช้ขอ 2026-12-09: ภาพรวม / เทียบ > เจาะไลฟ์ > Cost / ROI > แคมเปญ > CEO Live > อัปโหลด
     ["overview", "ภาพรวม / เทียบ"],
-    ...(ceo ? [["trend", "เจาะไลฟ์"]] as [string, ReactNode][] : []),
-    ...(cost ? [["cost", <><span className="sm:hidden">Cost</span><span className="max-sm:hidden">Cost / ROI</span></>] as [string, ReactNode]] : []),
+    ...trendTab, ...costTab,
     ["campaign", "แคมเปญ"], ...(ceo ? [["ceo", "CEO Live"]] as [string, ReactNode][] : []), ...(readOnly ? [] : [["upload", "อัปโหลด"] as [string, ReactNode]]),
   ];
   const dataMonths = months ? [...new Set(months.map((m) => m.month))] : [];
@@ -169,7 +172,8 @@ export function LiveStats({ readOnly = false, analytics = true, cost = false, on
     : !months || !campaigns ? <LoadingBlock /> : body());
   return (
     <OnlyPlatform.Provider value={only}>
-    {only ? <p className="mt-3 -mb-1 text-xs text-muted-foreground">บัญชีนี้ดู Data analytics ได้เฉพาะ {only}</p> : null}
+    {/* เจาะไลฟ์ = ไลฟ์ TikTok (Admin ที่ดู Analytics เฉพาะ Shopee ก็เห็นแท็บนี้) ไม่ต้องขึ้นข้อความนี้ */}
+    {only && tab !== "trend" ? <p className="mt-3 -mb-1 text-xs text-muted-foreground">บัญชีนี้ดู Data analytics ได้เฉพาะ {only}</p> : null}
     <Tabs value={tab} onValueChange={(v) => writeLocal(TAB_KEY, v)} className="gap-0 pb-10">
       <TabsList aria-label="เมนู Analytics" className="my-3 h-auto! w-full rounded-full border bg-card p-1">
         {tabs.map(([id, label]) => (
@@ -179,17 +183,17 @@ export function LiveStats({ readOnly = false, analytics = true, cost = false, on
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value="overview">
+      {analytics ? <TabsContent value="overview">
         {stats(() => (months!.length ? <Overview latest={months![0].month} dataMonths={dataMonths} version={version} readOnly={readOnly} /> : empty))}
-      </TabsContent>
+      </TabsContent> : null}
       {cost ? <TabsContent value="cost"><CostPage /></TabsContent> : null}
-      <TabsContent value="campaign">
+      {analytics ? <TabsContent value="campaign">
         {stats(() => <CampaignView campaigns={campaigns!} dataMonths={dataMonths} version={version} readOnly={readOnly} onChanged={() => fetchCampaigns().then(setCampaigns, onError)} />)}
-      </TabsContent>
+      </TabsContent> : null}
+      {trend.view ? <TabsContent value="trend"><LiveTrend access={trend} /></TabsContent> : null}
       {/* หน้าเดียวกับที่บัญชี Marketing เห็น */}
-      {ceo ? <TabsContent value="trend"><LiveTrend readOnly={readOnly} /></TabsContent> : null}
-      {ceo ? <TabsContent value="ceo"><CeoLive key={version} /></TabsContent> : null}
-      {readOnly ? null : (
+      {analytics && ceo ? <TabsContent value="ceo"><CeoLive key={version} /></TabsContent> : null}
+      {readOnly || !analytics ? null : (
         <TabsContent value="upload">
           {stats(() => <UploadView months={months!} onChanged={() => { setVersion((v) => v + 1); fetchMonths().then(setMonths, onError); }} />)}
         </TabsContent>

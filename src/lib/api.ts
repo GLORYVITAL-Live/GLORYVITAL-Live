@@ -2,6 +2,7 @@ import "server-only";
 import { after, NextResponse } from "next/server";
 import { alertError } from "@/lib/alert";
 import { getMe, isRegistered } from "@/lib/auth";
+import { trendAccess, type TrendAccess } from "@/lib/trend-access";
 import type { Me } from "@/lib/types";
 
 export function ok<T extends object>(data: T) {
@@ -71,6 +72,15 @@ export const analyticsOnly = (me: Me) => (me.owner?.see.analytics ? me.owner.ana
 /** ช่องทางนี้อยู่ในขอบเขตที่บัญชีนี้ดูได้ไหม (only = analyticsOnly) */
 export const inAnalytics = (only: string | null, platform: string) => !only || platform === only;
 export const ANALYTICS_ONLY = (only: string) => `บัญชีนี้ดู Data analytics ได้เฉพาะ ${only}`;
+
+/** หน้าเจาะไลฟ์ (ข้อมูลราย 30 นาที): Owner ที่เข้า Data analytics ได้ + Admin ทุกคน (ดู / อัปโหลด) — src/lib/trend-access.ts */
+export async function requireTrend(need: keyof TrendAccess, denied: string) {
+  const r = await requireMe();
+  if ("res" in r) return r;
+  const a = trendAccess(r.me);
+  if (!a[need]) return { res: fail(a.view ? `${denied} (บัญชีนี้${a.upload ? "ดูและอัปโหลดได้ ลบไม่ได้" : "ดูได้อย่างเดียว"})` : denied, 403) };
+  return { me: r.me };
+}
 
 /** หน้า CEO Live (ดูอย่างเดียว): บัญชี Marketing หรือ Owner ที่เข้า Data analytics ได้ (ทุกช่องทาง / เฉพาะ TikTok — CEO Live เป็นไลฟ์ TikTok) */
 export async function requireCeoLive() {

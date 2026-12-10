@@ -5,9 +5,10 @@ import { CalendarIcon, ChevronDownIcon, Trash2Icon, UploadIcon } from "lucide-re
 import { th } from "react-day-picker/locale";
 import { fmtMetric, readXlsx } from "@/lib/live-stats";
 import {
-  alignByClock, colAt, compareDay, dayMinute, groupBySlot, parseTrend, sameTimeLive, slotOf, trendCol, trendOrder, trendSpans,
+  alignByClock, colAt, compareDay, dayMinute, groupBySlot, parseTrend, sameTimeLive, slotOf, trendCol, trendEnd, trendOrder, trendSpans,
   type CompareKind, type TrendCol, type TrendKind, type TrendRow, type TrendSlot,
 } from "@/lib/live-trend";
+import type { TrendAccess } from "@/lib/trend-access";
 import type { ExportBook, Cell, NumFmt } from "@/lib/export";
 import { useLocal, writeLocal } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -25,7 +26,8 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 // Analytics > เจาะไลฟ์: ข้อมูลราย 30 นาทีของไลฟ์ TikTok (ไฟล์ ..._trend_stats.xlsx) — ผู้ใช้ขอ 2026-12-09 สำหรับช่องหลัก GLORY VITAL
 //   กราฟราย 30 นาที + แถบคิว Mc ใต้กราฟ · สรุปตามคิว (เทียบ GMV ที่ Mc กรอก) · รวมต่อคน · ตารางทุกคอลัมน์ในไฟล์ · ส่งออก Excel
 
-type Life = { accountId: string; startedAt: string; accountName: string; durationSec: number | null; gmv: number | null; updatedAt: string };
+/** exported = มีไลฟ์นี้ในไฟล์ Export แล้ว (ยังไม่มี = ความยาว / GMV จากข้อมูลรายช่วง) */
+type Life = { accountId: string; startedAt: string; accountName: string; durationSec: number | null; gmv: number | null; updatedAt?: string; exported: boolean };
 type Detail = {
   trend: { accountId: string; startedAt: string; roomId: string; columns: string[]; rows: TrendRow[]; sourceFile: string; uploadedBy: string; updatedAt: string };
   session: { accountName: string; durationSec: number; gmv: number; orders: number; views: number | null } | null;
@@ -41,6 +43,8 @@ const CMP_MODES: [CmpMode, string][] = [["none", "ไม่เทียบ"], ["
 const CUR = "var(--viz-cur)";
 const PREV = "var(--viz-prev)";
 const keyOf = (x: { accountId: string; startedAt: string }) => `${x.accountId}|${x.startedAt}`;
+/** ข้อมูลที่โหลดแล้ว: คนอื่นอัปโหลดทับ / ไฟล์ Export เข้ามาทีหลัง = key เปลี่ยน โหลดใหม่เอง (หลายคนช่วยกันอัปโหลด) */
+const cacheKey = (l: Life) => `${keyOf(l)}|${l.updatedAt ?? ""}|${l.exported}`;
 const detailCache = new Map<string, Detail>();
 
 const bkkDay = new Intl.DateTimeFormat("th-TH-u-ca-gregory", { weekday: "short", day: "numeric", month: "short", year: "2-digit", timeZone: "Asia/Bangkok" });
@@ -111,7 +115,7 @@ function DayPick({ counts, value, onPick, label = "วันที่" }: { coun
   );
 }
 
-export function LiveTrend({ readOnly }: { readOnly: boolean }) {
+export function LiveTrend({ access }: { access: TrendAccess }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [lives, setLives] = useState<Life[] | null>(null);
@@ -171,7 +175,6 @@ export function LiveTrend({ readOnly }: { readOnly: boolean }) {
         if (!res.ok) { toast(`${f.name}: ${res.message}`, "error"); continue; }
         done++;
         last = keyOf(res.live);
-        detailCache.delete(last);
         toast(`บันทึก ${res.rows} ช่วงแล้ว → ไลฟ์ ${lifeLabel(res.live)}${res.replaced ? " (แทนที่ของเดิม)" : ""}`);
       } catch (err) {
         toast(`${f.name}: ${(err as Error).message}`, "error");
@@ -192,12 +195,11 @@ export function LiveTrend({ readOnly }: { readOnly: boolean }) {
     if (!yes) return;
     const res = await api<{ deleted: number }>("/api/live-stats/trend", { account: pick.accountId, started: pick.startedAt }, "DELETE");
     if (!res.ok) { toast(res.message ?? "ลบไม่สำเร็จ", "error"); return; }
-    detailCache.delete(keyOf(pick));
     toast("ลบแล้ว");
     setAttempt((n) => n + 1);
   }
 
-  const uploadButton = readOnly ? null : (
+  const uploadButton = !access.upload ? null : (
     <>
       <input
         ref={fileRef} type="file" multiple className="hidden" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -215,7 +217,7 @@ export function LiveTrend({ readOnly }: { readOnly: boolean }) {
     return (
       <StateBox title="ยังไม่มีข้อมูลราย 30 นาที" action={uploadButton}>
         ดาวน์โหลดไฟล์ข้อมูลรายช่วงของไลฟ์จาก TikTok (ชื่อไฟล์ลงท้าย _trend_stats.xlsx) แล้วอัปโหลดที่นี่ เลือกได้หลายไฟล์
-        · ต้องมีไลฟ์นั้นในไฟล์ Export (แท็บอัปโหลด) ก่อน ระบบจับคู่ให้เองจากชื่อบัญชี + เวลาเริ่ม
+        · อย่าเปลี่ยนชื่อไฟล์ ระบบรู้ว่าเป็นไลฟ์ไหนจากชื่อไฟล์
       </StateBox>
     );
   }
@@ -241,7 +243,7 @@ export function LiveTrend({ readOnly }: { readOnly: boolean }) {
           </SelectContent>
         </Select>
         {uploadButton}
-        {readOnly || !pick ? null : <IconButton label="ลบข้อมูลราย 30 นาทีของไลฟ์นี้" onClick={remove}><Trash2Icon /></IconButton>}
+        {!access.remove || !pick ? null : <IconButton label="ลบข้อมูลราย 30 นาทีของไลฟ์นี้" onClick={remove}><Trash2Icon /></IconButton>}
       </div>
 
       {/* vs: ปุ่มลัดแบบเดียวกับเทียบวันของ Analytics + เลือกเองจากปฏิทิน */}
@@ -303,7 +305,7 @@ export function LiveTrend({ readOnly }: { readOnly: boolean }) {
 
 /** ข้อมูลราย 30 นาทีของไลฟ์ (null = ไม่โหลด เช่น ไม่ได้เทียบ) · ผลของไลฟ์ก่อนหน้าไม่ถูกใช้กับไลฟ์ใหม่ (ผูกกับ key) */
 function useDetail(life: Life | null) {
-  const key = life ? keyOf(life) : "";
+  const key = life ? cacheKey(life) : "";
   const account = life?.accountId ?? "", started = life?.startedAt ?? "";
   const [state, setState] = useState<{ key: string; data?: Detail; error?: string }>({ key: "" });
   const [attempt, setAttempt] = useState(0);
@@ -348,7 +350,8 @@ function TrendBody({ d, accountName, mainName, c, cmpLoading }: { d: Detail; acc
   const { columns } = d.trend;
   const all = d.trend.rows;
   const startMs = Date.parse(d.trend.startedAt);
-  const endMs = d.session ? startMs + d.session.durationSec * 1000 : null;
+  // ยังไม่มีในไฟล์ Export = เวลาจบโดยประมาณจากข้อมูลรายช่วง
+  const endMs = useMemo(() => (d.session ? startMs + d.session.durationSec * 1000 : trendEnd(d.trend.startedAt, columns, all)), [d, startMs, columns, all]);
   const allSpans = useMemo(() => trendSpans(d.trend.startedAt, all.map((r) => r.t), endMs), [d.trend.startedAt, all, endMs]);
   const allWho = useMemo(() => allSpans.map((s) => { const i = slotOf(d.slots, s); return i >= 0 ? d.slots[i] : null; }), [allSpans, d.slots]);
   // คิวทั้งไลฟ์ = ปุ่มลัดของตัวกรองเวลา (index แถวใน all)
@@ -371,7 +374,7 @@ function TrendBody({ d, accountName, mainName, c, cmpLoading }: { d: Detail; acc
   const sumOf = (i: number) => (i < 0 ? null : rows.reduce((a, r) => a + (r.v[i] ?? 0), 0));
   const peakOf = (i: number) => (i < 0 ? null : Math.max(...rows.map((r) => r.v[i] ?? 0)));
   const gmv = sumOf(gi) ?? 0;
-  const endAt = endMs ?? allSpans.at(-1)!.end;
+  const endAt = endMs;
   const liveSec = whole ? (endAt - startMs) / 1000 : (spans.at(-1)!.end - spans[0].start) / 1000;
   // เวลาที่อยู่คนละวันกับวันเริ่มไลฟ์ (ไลฟ์ข้ามเที่ยงคืน / 24 ชม.) = ใส่วันที่ด้วย ไม่งั้นอ่านเป็น "07:29–07:29"
   const clock = (ms: number) => (bkkDate.format(new Date(ms)) === bkkDate.format(new Date(startMs)) ? timeOf(ms) : `${bkkDate.format(new Date(ms))} ${timeOf(ms)}`);
@@ -390,7 +393,7 @@ function TrendBody({ d, accountName, mainName, c, cmpLoading }: { d: Detail; acc
     if (!c) return null;
     const ct = c.d.trend;
     const cStart = Date.parse(ct.startedAt);
-    const cSpans = trendSpans(ct.startedAt, ct.rows.map((r) => r.t), c.d.session ? cStart + c.d.session.durationSec * 1000 : null);
+    const cSpans = trendSpans(ct.startedAt, ct.rows.map((r) => r.t), c.d.session ? cStart + c.d.session.durationSec * 1000 : trendEnd(ct.startedAt, ct.columns, ct.rows));
     const idx = alignByClock(
       spans.map((s) => dayMinute(d.trend.startedAt, s.start)), dayMinute(d.trend.startedAt, spans.at(-1)!.end),
       cSpans.map((s) => dayMinute(ct.startedAt, s.start)),
@@ -507,7 +510,7 @@ function TrendBody({ d, accountName, mainName, c, cmpLoading }: { d: Detail; acc
           <h2 className="text-lg font-bold">{accountName} · {bkkDay.format(new Date(d.trend.startedAt))} {timeOf(startMs)} – {endText}</h2>
           <p className="text-xs text-muted-foreground">
             {all.length} ช่วง (ละ 30 นาที){whole ? "" : <> · <span className="font-medium text-foreground">ดูช่วง {rangeText}</span></>} · ไฟล์ {d.trend.sourceFile || "-"}{d.trend.uploadedBy ? ` · อัปโหลดโดย ${d.trend.uploadedBy}` : ""}
-            {d.session ? "" : " · ไม่พบไลฟ์นี้ในไฟล์ Export แล้ว"}
+            {d.session ? "" : " · ยังไม่มีไลฟ์นี้ในไฟล์ Export (เวลาจบโดยประมาณ อัปเดตเองเมื่อมีไฟล์ Export)"}
           </p>
         </div>
         <ExportMenu label="ส่งออก" build={build} size="default" className="rounded-full" />

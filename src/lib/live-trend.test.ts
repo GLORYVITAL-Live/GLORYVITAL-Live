@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { bkkIso } from "@/lib/live-stats";
 import {
-  alignByClock, cleanTrend, compareDay, dayMinute, groupBySlot, parseTrend, pickSession, sameTimeLive, slotOf, trendCol, trendFileName, trendOrder, trendSpans,
+  alignByClock, cleanTrend, compareDay, dayMinute, groupBySlot, locateTrend, parseTrend, pickSession, roomTime, sameTimeLive, slotOf, trendCol, trendEnd,
+  trendFileName, trendOrder, trendSpans, trendStart,
   type TrendSlot,
 } from "@/lib/live-trend";
 
@@ -81,6 +82,45 @@ describe("pickSession", () => {
   });
   test("ไม่มีไลฟ์เวลาเดียวกัน = null", () => {
     expect(pickSession([{ startedAt: bkkIso(2026, 12, 8, 9, 0), views: 150 }], trend)).toBeNull();
+  });
+});
+
+describe("locateTrend (เลขไลฟ์ในชื่อไฟล์บอกวัน)", () => {
+  const file = (roomId: string, t: string, views = 100) => ({ handle: "a", roomId, columns: ["Views"], rows: [{ t, v: [views] }] });
+  test("roomTime / trendStart: วัน-เวลาเริ่มจากเลขไลฟ์ ตรงกับไฟล์ Export จริง", () => {
+    for (const [room, t, at] of [
+      ["7716723365234379540", "07:29", bkkIso(2026, 12, 8, 7, 29)],
+      ["7714374218251438869", "23:32", bkkIso(2026, 12, 1, 23, 32)],
+      ["7715270148608920340", "09:30", bkkIso(2026, 12, 4, 9, 30)],
+    ]) expect(trendStart(room, t)).toBe(at);
+    expect(roomTime("")).toBeNull();
+    expect(roomTime("123456789")).toBeNull();
+  });
+  test("เปิดห้องก่อนเที่ยงคืน ไลฟ์เริ่มหลังเที่ยงคืน = วันถัดไป", () => {
+    const room = (BigInt(Date.parse(bkkIso(2026, 12, 8, 23, 59, 30)) / 1000) << BigInt(32)).toString();
+    expect(trendStart(room, "00:00")).toBe(bkkIso(2026, 12, 9, 0, 0));
+  });
+  test("ยังไม่มีไลฟ์วันนั้นในไฟล์ Export = บันทึกได้ ไม่ไปจับกับวันอื่นที่เริ่มเวลาเดียวกัน", () => {
+    const other = { startedAt: bkkIso(2026, 12, 7, 7, 29), views: 100 };
+    expect(locateTrend([other], file("7716723365234379540", "07:29"))).toEqual({ startedAt: bkkIso(2026, 12, 8, 7, 29), session: null });
+    const same = { startedAt: bkkIso(2026, 12, 8, 7, 29), views: 9999 };
+    expect(locateTrend([other, same], file("7716723365234379540", "07:29"))?.session).toBe(same);
+  });
+  test("เวลาในไฟล์ไม่ตรงกับเลขไลฟ์ = หาในไฟล์ Export เฉพาะวันใกล้ ๆ · ไม่มีเลขไลฟ์ = แบบเดิม", () => {
+    const far = { startedAt: bkkIso(2026, 12, 1, 12, 0), views: 100 }, near = { startedAt: bkkIso(2026, 12, 8, 12, 0), views: 5 };
+    expect(locateTrend([far, near], file("7716723365234379540", "12:00"))?.session).toBe(near);
+    expect(locateTrend([far], file("7716723365234379540", "12:00"))).toBeNull();
+    expect(locateTrend([far, near], file("", "12:00"))?.session).toBe(far);
+  });
+});
+
+describe("trendEnd (ยังไม่มีไฟล์ Export)", () => {
+  const start = bkkIso(2026, 12, 8, 9, 29);
+  const rows = (last: number) => [{ t: "09:29", v: [500] }, { t: "09:59", v: [400] }, { t: "10:29", v: [last] }];
+  test("แถวท้ายเป็นเศษ (Views น้อยมาก) = จบตอนเริ่มแถวนั้น · ไม่ใช่เศษ = +30 นาที", () => {
+    expect(trendEnd(start, ["Views"], rows(20))).toBe(Date.parse(bkkIso(2026, 12, 8, 10, 29)));
+    expect(trendEnd(start, ["Views"], rows(300))).toBe(Date.parse(bkkIso(2026, 12, 8, 10, 59)));
+    expect(trendEnd(start, ["GMV"], rows(0))).toBe(Date.parse(bkkIso(2026, 12, 8, 10, 59)));
   });
 });
 
