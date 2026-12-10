@@ -68,16 +68,16 @@ describe("ตารางห้องไลฟ์ (แท็บ Live <เดื�
     expect(t.rows[r][colOf(6)]).toBeNull();
   });
 
-  test("ช่องอื่นของ TikTok = แถว อื่นๆ · เวลาทับในห้องเดียวกัน = เลื่อนไปช่องว่าง / ลงไม่ได้", () => {
+  test("ช่องใหม่ที่ไม่มีห้องประจำ = ห้องว่าง (ไม่มีแถว อื่นๆ) · เวลาทับในห้องเดียวกัน = เลื่อนไปช่องว่าง / ลงไม่ได้", () => {
     const t = buildRoomSheet("2026-11", [
       slot({ platform: "Glory Shop" }),
       slot({ start: "09:00", end: "11:00" }),
       slot({ start: "10:00", end: "12:00", mc: "ดี" }),
       slot({ start: "03:00", end: "05:00", date: "2026-10-31" }),
     ]);
-    expect(t.rows.length).toBe(2 + 30 * 12);
-    expect(t.rows[2 + 9][2]?.text).toBe("อื่นๆ");
-    expect(t.rows[2 + 9][colOf(9)]?.text).toBe("TIK TOK Glory Shop\nMc เอ");
+    expect(t.rows.length).toBe(2 + 30 * 9);
+    expect(t.rows.some((row) => row[2]?.text === "อื่นๆ")).toBe(false);
+    expect(t.rows[2 + 3][colOf(9)]).toMatchObject({ text: "TIK TOK Glory Shop\nMc เอ", bg: "#efefef" });
     // 09:00 ได้ช่อง 9–10 · 10:00 เลื่อนไป 11 (กว้างได้ 2 ช่องถึง 12)
     expect(t.rows[2][colOf(11)]?.text).toBe("TIK TOK GLORY VITAL\nMc ดี");
     expect(t.rows[3][colOf(11)]?.text).toBe("10:00");
@@ -85,13 +85,42 @@ describe("ตารางห้องไลฟ์ (แท็บ Live <เดื�
     expect(t.placed).toBe(3);
   });
 
-  test("Facebook Live = แถว อื่นๆ ชื่อไม่มี TIK TOK · พื้นฟ้าตัวอักษรขาว · CEO ยังเป็นสีแดง", () => {
-    const t = buildRoomSheet("2026-11", [
-      slot({ platform: "Facebook Live", mc: null }), slot({ platform: "Facebook Live", start: "11:30", end: "13:30", campaign: "CEO Live" }),
-    ]);
-    expect(t.rows[2 + 9][2]).toMatchObject({ text: "อื่นๆ", bg: "#d9d9d9" });
-    expect(t.rows[2 + 9][colOf(9)]).toMatchObject({ text: "Facebook Live\nMc (ว่าง)", bg: "#4a86e8", fg: "#ffffff", size: 10 });
-    expect(t.rows[2 + 9][colOf(11)]).toMatchObject({ text: "CEO LIVE\nMc เอ", bg: "#ff0000" });
+  describe("Facebook Live = ลงห้องที่ว่าง", () => {
+    const fb = (start: string, end: string, x: Partial<RoomSlot> = {}) => slot({ platform: "Facebook Live", mc: null, start, end, ...x });
+    const room = (k: number) => 2 + k * 3; // แถวแรกของห้อง k (0 = ห้อง 1) วันที่ 1
+    const FB = { text: "Facebook Live\nMc (ว่าง)", bg: "#4a86e8", fg: "#ffffff", size: 10 };
+
+    test("ชื่อไม่มี TIK TOK · พื้นฟ้าตัวอักษรขาว · CEO ยังเป็นสีแดง", () => {
+      const t = buildRoomSheet("2026-11", [fb("09:30", "11:30"), fb("11:30", "13:30", { mc: "เอ", campaign: "CEO Live" })]);
+      expect(t.rows.length).toBe(2 + 30 * 9);
+      expect(t.rows[room(1)][colOf(9)]).toMatchObject(FB);
+      expect(t.rows[room(1)][colOf(11)]).toMatchObject({ text: "CEO LIVE\nMc เอ", bg: "#ff0000" });
+    });
+
+    test("เคสจริง 15 ม.ค. 2027: ห้อง 1 + 3 มีคิว = ทั้ง 4 คิวลงห้อง 2", () => {
+      const times = [["09:30", "11:30"], ["11:30", "13:30"], ["19:30", "21:30"], ["21:30", "23:30"]] as const;
+      const t = buildRoomSheet("2026-11", times.flatMap(([start, end]) => [
+        fb(start, end), slot({ start, end }), slot({ platform: "Cherry Glory", start, end }),
+      ]));
+      expect(t.placed).toBe(12);
+      expect(t.skipped).toEqual([]);
+      for (const h of [9, 11, 19, 21]) expect(t.rows[room(1)][colOf(h)]).toMatchObject(FB);
+    });
+
+    test("ทั้งวันอยู่ห้องเดียวถ้าทำได้ · ห้องไม่ว่าง = ไปห้องอื่น · ขนาดตัวอักษรไม่ตามห้อง 3", () => {
+      // ห้อง 2 ไม่ว่าง 11:30 · ห้อง 3 ว่างทั้งวัน → ทั้งสองคิวลงห้อง 3
+      const day = buildRoomSheet("2026-11", [fb("09:30", "11:30"), fb("11:30", "13:30"), slot({ platform: "Skin Expert", start: "11:30", end: "13:30" })]);
+      for (const h of [9, 11]) expect(day.rows[room(2)][colOf(h)]).toMatchObject(FB);
+      // ไม่มีห้องไหนว่างทั้งวัน → แยกห้องตามที่ว่าง
+      const split = buildRoomSheet("2026-11", [
+        fb("09:30", "11:30"), fb("11:30", "13:30"),
+        slot({ platform: "Skin Expert", start: "11:30", end: "13:30" }), slot({ platform: "Cherry Glory", start: "09:30", end: "11:30" }),
+        slot({ start: "07:30", end: "13:30" }),
+      ]);
+      expect(split.rows[room(1)][colOf(9)]).toMatchObject(FB);
+      expect(split.rows[room(2)][colOf(11)]).toMatchObject(FB);
+      expect(split.skipped).toEqual([]);
+    });
   });
 
   test("ข้อความไว้เทียบกับชีต: ตัดช่องว่างท้ายแถว + แถวว่างท้ายตาราง", () => {

@@ -3,7 +3,8 @@ import { FACEBOOK_LIVE, isShopeePlatform, platformLabel, platformRaw } from "@/l
 // ตารางห้องไลฟ์ (ผู้ใช้ขอ 2026-11-16): แท็บ "Live <เดือน> <ปี> (เว็บ)" ในชีตตารางไลฟ์ของแอดมินประจำ
 //   หน้าตาเหมือนแท็บ "Live Nov 2026" ที่ทีมทำมือ: แถวหัว = ชั่วโมง 05:00 ถึง 05:00 วันถัดไป
 //   วันละ 3 ห้อง ห้องละ 3 แถว (ช่อง + Mc / เวลาเริ่ม-จบ / แอดมิน) · วันอาทิตย์ช่องวันสีเหลือง
-//   ห้อง 1 = GLORY VITAL (รหัส GLORY MALL), ห้อง 2 = GLORY LOVE (รหัส Skin Expert), ห้อง 3 = Cherry Glory · ช่องอื่นของ TikTok = แถว "อื่นๆ"
+//   ห้อง 1 = GLORY VITAL (รหัส GLORY MALL), ห้อง 2 = GLORY LOVE (รหัส Skin Expert), ห้อง 3 = Cherry Glory
+//   ช่องที่ไม่มีห้องประจำ (Facebook Live / ช่องใหม่) = ลงห้องที่ว่างในเวลานั้น ไม่มีแถว "อื่นๆ" เพราะสตูมี 3 ห้อง (ผู้ใช้ขอ 2026-12-10)
 //   ไม่รวม Shopee (ผู้ใช้เลือก) และแพลนของ Agency ที่ใช้สตูดิโอของตัวเอง
 //   ช่องที่ทีมใส่เองนอกช่องคิว (กิจกรรม ฯลฯ) เว็บเก็บไว้ (keepTeamCells)
 //     ยกเว้น Agency TDH: ไลฟ์ที่ห้อง 1 ลงตารางด้วย (ผู้ใช้ขอ 2026-11-20) ช่องสีฟ้า "Agency TDH" (แบบรูปที่ผู้ใช้ส่ง)
@@ -90,8 +91,11 @@ const ROOMS: Room[] = [
   { label: "ห้อง 2", head: { bg: "#57bb8a", fg: WHITE }, slot: { bg: "#57bb8a" }, match: (p) => lower(p) === "skin expert" },
   { label: "ห้อง 3", head: { bg: "#000000", fg: WHITE }, slot: { bg: "#000000", fg: WHITE }, match: (p) => lower(p) === "cherry glory" },
 ];
-const OTHER: Room = { label: "อื่นๆ", head: { bg: "#d9d9d9" }, slot: { bg: "#efefef" }, match: () => true };
-/** คิว Facebook Live (อยู่แถว "อื่นๆ"): พื้นฟ้า ตัวอักษรขาว ชื่อ "Facebook Live" ไม่มี TIK TOK (ผู้ใช้แต่งไว้ในชีตแล้วขอให้เว็บใช้ตาม 2026-12-10) */
+/** ช่องที่ไม่มีห้องประจำ ลงห้องไหนก่อน (ลำดับใน ROOMS): ห้อง 2 → 3 → 1 (ห้อง 1 ไลฟ์แน่นสุด) */
+const GUEST_ORDER = [1, 2, 0];
+/** สีคิวของช่องที่ไม่มีห้องประจำ (ไม่ใช้สีของห้อง จะได้ไม่ดูเป็นช่องประจำห้องนั้น) */
+const GUEST_SLOT = { bg: "#efefef" };
+/** คิว Facebook Live: พื้นฟ้า ตัวอักษรขาว ชื่อ "Facebook Live" ไม่มี TIK TOK (ผู้ใช้แต่งไว้ในชีตแล้วขอให้เว็บใช้ตาม 2026-12-10) */
 const FACEBOOK_SLOT = { bg: "#4a86e8", fg: WHITE };
 const isFacebook = (p: string) => lower(p) === FACEBOOK_LIVE.toLowerCase();
 
@@ -155,6 +159,7 @@ function slotTitle(s: RoomSlot) {
 /**
  * สร้างตารางทั้งเดือน (month = YYYY-MM) จากคิวที่จับคู่แล้ว
  *   คิวของวันอื่น / Shopee ถูกข้าม · ห้องเดียวกันเวลาทับกัน = เลื่อนไปช่องว่างถัดไป (ไม่มีช่อง = skipped)
+ *   ช่องที่ไม่มีห้องประจำวางทีหลัง: ห้องที่ว่างตลอดคิว เลือกห้องที่รับคิวของวันนั้นได้มากสุดก่อน (ทั้งวันอยู่ห้องเดียวถ้าทำได้)
  */
 export function buildRoomSheet(month: string, slots: RoomSlot[]): RoomSheet {
   const [y, m] = month.split("-").map(Number);
@@ -168,9 +173,9 @@ export function buildRoomSheet(month: string, slots: RoomSlot[]): RoomSheet {
     .filter((x) => inMonth.has(x.at.day))
     .sort((a, b) => a.at.day.localeCompare(b.at.day) || a.at.col - b.at.col || a.s.platform.localeCompare(b.s.platform));
   // คิวของ Agency ที่ไลฟ์ในห้องของเรา = ห้องที่ตั้งไว้ (TDH = ห้อง 1) · คิวทีมเรา = ห้องตามช่อง
-  const roomOf = (s: RoomSlot) => (s.agency && ROOM_AGENCIES[s.agency] !== undefined ? ROOMS[ROOM_AGENCIES[s.agency]] : ROOMS.find((r) => r.match(s.platform)) ?? OTHER);
-  const rooms = list.some((x) => roomOf(x.s) === OTHER) ? [...ROOMS, OTHER] : ROOMS;
-  const perDay = rooms.length * 3;
+  //   ไม่มีห้องประจำ = -1
+  const roomOf = (s: RoomSlot) => (s.agency && ROOM_AGENCIES[s.agency] !== undefined ? ROOM_AGENCIES[s.agency] : ROOMS.findIndex((r) => r.match(s.platform)));
+  const perDay = ROOMS.length * 3;
   const rowCount = 2 + daysIn * perDay;
 
   const rows: (RoomCell | null)[][] = Array.from({ length: rowCount }, () => Array<RoomCell | null>(ROOM_COLS).fill(null));
@@ -207,7 +212,7 @@ export function buildRoomSheet(month: string, slots: RoomSlot[]): RoomSheet {
     const [yy, mm, dd] = date.split("-").map(Number);
     rows[r0][1] = { text: `${dd}/${mm}/${yy}`, bg: WHITE, ...label };
     merge(r0, r0 + perDay, 1, 2);
-    rooms.forEach((room, k) => {
+    ROOMS.forEach((room, k) => {
       const rr = r0 + k * 3;
       rows[rr][2] = { text: room.label, bg: room.head.bg, ...(room.head.fg ? { fg: room.head.fg } : {}), ...label };
       merge(rr, rr + 3, 2, 3);
@@ -221,11 +226,38 @@ export function buildRoomSheet(month: string, slots: RoomSlot[]): RoomSheet {
   const skipped: string[] = [];
   let placed = 0;
   const lastCol = HOUR_COL + HOUR_COLS;
-  for (const { s, at } of list) {
-    const k = rooms.indexOf(roomOf(s));
+  type Item = (typeof list)[number];
+  const takenOf = (day: string, k: number) => {
+    const key = `${day}|${k}`;
+    const set = used.get(key) ?? new Set<number>();
+    used.set(key, set);
+    return set;
+  };
+  /** ห้อง k ว่างตลอดคิวนี้ไหม (คิวที่เลยท้ายตาราง = ดูถึงคอลัมน์สุดท้าย) */
+  const fits = ({ at }: Item, k: number) => {
+    const taken = takenOf(at.day, k);
+    for (let c = at.col; c < Math.min(at.col + at.width, lastCol); c++) if (taken.has(c)) return false;
+    return true;
+  };
+  const guests = list.filter((x) => roomOf(x.s) < 0);
+  const guestRooms = new Map<string, number[]>();
+  /** ห้องของคิวที่ไม่มีห้องประจำ (ไม่มีห้องว่างตลอดคิว = ห้องแรกของลำดับ แล้วเลื่อนไปช่องว่างแบบคิวปกติ) */
+  const guestRoom = (x: Item) => {
+    let order = guestRooms.get(x.at.day);
+    if (!order) {
+      const mine = guests.filter((g) => g.at.day === x.at.day);
+      const score = new Map(GUEST_ORDER.map((k) => [k, mine.filter((g) => fits(g, k)).length]));
+      order = [...GUEST_ORDER].sort((a, b) => score.get(b)! - score.get(a)!);
+      guestRooms.set(x.at.day, order);
+    }
+    return order.find((k) => fits(x, k)) ?? order[0];
+  };
+  for (const x of [...list.filter((i) => roomOf(i.s) >= 0), ...guests]) {
+    const { s, at } = x;
+    const home = roomOf(s);
+    const k = home >= 0 ? home : guestRoom(x);
     const r = dayRow.get(at.day)! + k * 3;
-    const taken = used.get(`${at.day}|${k}`) ?? new Set<number>();
-    used.set(`${at.day}|${k}`, taken);
+    const taken = takenOf(at.day, k);
     // ช่องแรกที่ว่างตั้งแต่ชั่วโมงที่เริ่ม แล้วกว้างได้จนถึงช่องที่มีคิวแล้ว
     let c0 = at.col;
     while (c0 < lastCol && taken.has(c0)) c0++;
@@ -240,8 +272,8 @@ export function buildRoomSheet(month: string, slots: RoomSlot[]): RoomSheet {
     const { ceo, text } = slotTitle(s);
     const color = s.agency ? { bg: AGENCY_BG }
       : ceo ? { bg: CEO_BG, fg: WHITE }
-        : isFacebook(s.platform) ? FACEBOOK_SLOT : { bg: rooms[k].slot.bg, ...(rooms[k].slot.fg ? { fg: rooms[k].slot.fg } : {}) };
-    rows[r][c0] = { text, ...color, wrap: true, border: true, size: rooms[k] === ROOMS[2] && !ceo ? 11 : 10 };
+        : isFacebook(s.platform) ? FACEBOOK_SLOT : home < 0 ? GUEST_SLOT : ROOMS[home].slot;
+    rows[r][c0] = { text, ...color, wrap: true, border: true, size: home === 2 && !ceo ? 11 : 10 };
     merge(r, r + 1, c0, c0 + w);
     for (let c = c0; c < c0 + w; c++) rows[r + 1][c] = { text: "", bg: TIME_BG, border: true };
     if (w === 1) rows[r + 1][c0] = { text: `${s.start}–${s.end}`, bg: TIME_BG, border: true };

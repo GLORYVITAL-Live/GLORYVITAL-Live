@@ -30,7 +30,7 @@ export function RoomSheetButton({ month, className }: { month: string; className
       if (r) {
         toast(`${r.written || r.summary ? "อัปเดต" : "ไม่มีอะไรเปลี่ยน —"} แท็บ "${r.title}" (${r.placed} คิว)`
           + (r.summary ? " · อัปเดตสรุปวันทำงาน / วันหยุดใต้ตาราง" : "")
-          + (r.skipped.length ? ` · ลงไม่ได้ ${r.skipped.length} คิว (เวลาทับกันในห้องเดียวกัน): ${r.skipped.join(", ")}` : ""), r.skipped.length ? "error" : undefined);
+          + (r.skipped.length ? ` · ลงไม่ได้ ${r.skipped.length} คิว (เวลาทับกัน ไม่มีห้องว่าง): ${r.skipped.join(", ")}` : ""), r.skipped.length ? "error" : undefined);
       }
     } catch (err) {
       toast((err as Error).message, "error");
