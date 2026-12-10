@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  EXTRA_KEY, SUMMARY_COL, buildSummary, isLateEnd, parseSummary, personKey, sheetSerial, summaryInput, summarySig, usualDaysOff,
+  EXTRA_KEY, SUMMARY_COL, buildSummary, isLateEnd, offRules, parseSummary, personKey, sheetSerial, summaryInput, summarySig, usualDaysOff,
   type SummaryCell, type SummaryPrev, type SummarySlot, type SummaryTable,
 } from "@/lib/room-summary";
 
@@ -171,5 +171,21 @@ describe("สรุปวันทำงานใต้ตารางห้อ�
     const later = buildSummary("2026-12", people, slots.slice(1), again, 281);
     expect(cell(later, dayRow(later, "2026-12-01"), G)?.v).toBeUndefined();
     expect(cell(later, dayRow(later, "2026-12-09"), G)?.v).toBe(2);
+  });
+});
+
+describe("กฎสีหยุด / ลา", () => {
+  const rule = (text: string, ...tops: number[]) => ({
+    ranges: tops.map((r) => ({ startRowIndex: r, endRowIndex: r + 5 })), booleanRule: { condition: { type: "TEXT_CONTAINS", values: [{ userEnteredValue: text }] } },
+  });
+  test("อยู่ในสรุปอย่างเดียว = ไม่ต้องตั้งใหม่ · ล้ำขึ้นไปในตาราง = ต้องตั้งใหม่", () => {
+    expect(offRules([rule("AL", 374), rule("off", 374)], 374, 447)).toEqual({ drifted: false, remove: [0, 1] });
+    // เคสจริง ม.ค. 2027: ตารางเพิ่มจาก 281 เป็น 374 แถว กฎเริ่มที่แถว 281 (หลายช่วงเพราะช่องรวม)
+    expect(offRules([rule("AL", 281, 290, 365), rule("off", 281, 365)], 374, 447)).toEqual({ drifted: true, remove: [0, 1] });
+  });
+  test("กฎของทีมในตาราง / ใต้สรุป ไม่แตะ · กฎอื่นที่อยู่ในสรุป = ลบตามเดิม", () => {
+    const blank = { ranges: [{ startRowIndex: 177, endRowIndex: 178 }], booleanRule: { condition: { type: "NOT_BLANK" } } };
+    const inside = { ranges: [{ startRowIndex: 400, endRowIndex: 401 }], booleanRule: { condition: { type: "NOT_BLANK" } } };
+    expect(offRules([rule("AL", 281), blank, rule("ลา", 100), inside, rule("AL", 460)], 374, 447)).toEqual({ drifted: true, remove: [0, 3] });
   });
 });

@@ -1,4 +1,4 @@
-import { isShopeePlatform, platformLabel, platformRaw } from "@/lib/platform";
+import { FACEBOOK_LIVE, isShopeePlatform, platformLabel, platformRaw } from "@/lib/platform";
 
 // ตารางห้องไลฟ์ (ผู้ใช้ขอ 2026-11-16): แท็บ "Live <เดือน> <ปี> (เว็บ)" ในชีตตารางไลฟ์ของแอดมินประจำ
 //   หน้าตาเหมือนแท็บ "Live Nov 2026" ที่ทีมทำมือ: แถวหัว = ชั่วโมง 05:00 ถึง 05:00 วันถัดไป
@@ -91,6 +91,9 @@ const ROOMS: Room[] = [
   { label: "ห้อง 3", head: { bg: "#000000", fg: WHITE }, slot: { bg: "#000000", fg: WHITE }, match: (p) => lower(p) === "cherry glory" },
 ];
 const OTHER: Room = { label: "อื่นๆ", head: { bg: "#d9d9d9" }, slot: { bg: "#efefef" }, match: () => true };
+/** คิว Facebook Live (อยู่แถว "อื่นๆ"): พื้นฟ้า ตัวอักษรขาว ชื่อ "Facebook Live" ไม่มี TIK TOK (ผู้ใช้แต่งไว้ในชีตแล้วขอให้เว็บใช้ตาม 2026-12-10) */
+const FACEBOOK_SLOT = { bg: "#4a86e8", fg: WHITE };
+const isFacebook = (p: string) => lower(p) === FACEBOOK_LIVE.toLowerCase();
 
 /** ชื่อแท็บของเดือน เช่น "2026-12" -> "Live Dec 2026 (เว็บ)" */
 export function roomTabTitle(month: string) {
@@ -144,7 +147,8 @@ function slotTitle(s: RoomSlot) {
   const ceo = !s.agency && /ceo/i.test(s.campaign);
   // คิวของ Agency: ช่องเขียนแค่ชื่อ Agency (ไม่มีชื่อช่อง / Mc ของทีมเรา)
   if (s.agency) return { ceo, text: `Agency ${s.agency}` };
-  const head = ceo ? s.campaign.trim().toUpperCase() : `TIK TOK ${platformLabel(platformRaw(s.platform.trim()))}`;
+  const head = ceo ? s.campaign.trim().toUpperCase()
+    : isFacebook(s.platform) ? FACEBOOK_LIVE : `TIK TOK ${platformLabel(platformRaw(s.platform.trim()))}`;
   return { ceo, text: `${head}\nMc ${s.mc?.trim() || "(ว่าง)"}` };
 }
 
@@ -235,7 +239,8 @@ export function buildRoomSheet(month: string, slots: RoomSlot[]): RoomSheet {
 
     const { ceo, text } = slotTitle(s);
     const color = s.agency ? { bg: AGENCY_BG }
-      : ceo ? { bg: CEO_BG, fg: WHITE } : { bg: rooms[k].slot.bg, ...(rooms[k].slot.fg ? { fg: rooms[k].slot.fg } : {}) };
+      : ceo ? { bg: CEO_BG, fg: WHITE }
+        : isFacebook(s.platform) ? FACEBOOK_SLOT : { bg: rooms[k].slot.bg, ...(rooms[k].slot.fg ? { fg: rooms[k].slot.fg } : {}) };
     rows[r][c0] = { text, ...color, wrap: true, border: true, size: rooms[k] === ROOMS[2] && !ceo ? 11 : 10 };
     merge(r, r + 1, c0, c0 + w);
     for (let c = c0; c < c0 + w; c++) rows[r + 1][c] = { text: "", bg: TIME_BG, border: true };

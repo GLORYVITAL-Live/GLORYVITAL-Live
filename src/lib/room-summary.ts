@@ -132,6 +132,40 @@ const BOTTOM = (bg: string, fg?: string): SummaryStyle => ({ bg, ...(fg ? { fg }
 /** คำที่นับเป็นวันหยุด / ลาในแถว total day off (แบบสูตรของทีม) */
 const OFF_WORDS = `{"off", "Holiday", "Sick leave","Business leave","AL"}`;
 
+// ---------- กฎสีช่องหยุด / ลา (conditional formatting ของชีต) ----------
+
+/** สีช่องที่พิมพ์หยุด / ลา: ช่องที่มีคำนี้ = พื้นสีนี้ (แบบกฎสีที่ทีมตั้งไว้ในแท็บ Dec) */
+export const OFF_COLORS: [text: string, bg: string][] = [
+  ["AL", "#b7e1cd"], ["off", "#f4cccc"], ["sick leave", "#f4cccc"], ["Holiday", "#b7e1cd"], ["business leave", "#b7e1cd"],
+];
+type ColorRule = {
+  ranges?: { startRowIndex?: number | null; endRowIndex?: number | null }[] | null;
+  booleanRule?: { condition?: { type?: string | null; values?: { userEnteredValue?: string | null }[] | null } | null } | null;
+};
+const isOffRule = (r: ColorRule) => {
+  const c = r.booleanRule?.condition;
+  return c?.type === "TEXT_CONTAINS" && OFF_COLORS.some(([t]) => t === c.values?.[0]?.userEnteredValue);
+};
+
+/**
+ * กฎสีของแท็บที่ต้องจัดการ (แถวนับจาก 0 · สรุปอยู่แถว start ถึงก่อน end)
+ *   ตารางเพิ่มแถว (เช่น มีแถว "อื่นๆ") = Google ขยายกฎของสรุปขึ้นมาคลุมตารางด้วย แล้วกฎ "AL" ระบายช่อง "GLORY VITAL" เป็นสีเขียว (เจอ 2026-12-10)
+ *   drifted = มีกฎหยุด / ลาล้ำขึ้นมาในตาราง (ต้องตั้งใหม่แม้สรุปไม่เปลี่ยน)
+ *   remove = ลำดับกฎที่ลบก่อนตั้งใหม่: กฎหยุด / ลาที่แตะตารางหรือสรุป + กฎอื่นที่อยู่ในสรุปทั้งหมด · กฎของทีมในตาราง / ใต้สรุปไม่แตะ
+ */
+export function offRules(rules: ColorRule[], start: number, end: number) {
+  const top = (g: { startRowIndex?: number | null }) => g.startRowIndex ?? 0;
+  const remove: number[] = [];
+  let drifted = false;
+  rules.forEach((r, i) => {
+    const ranges = r.ranges ?? [];
+    if (!ranges.length) return;
+    if (isOffRule(r) && ranges.some((g) => top(g) < start)) drifted = true;
+    if (isOffRule(r) ? ranges.some((g) => top(g) < end) : ranges.every((g) => top(g) >= start && top(g) < end)) remove.push(i);
+  });
+  return { drifted, remove };
+}
+
 /** วันที่ -> เลขวันที่ของ Google Sheets (นับจาก 30 ธ.ค. 1899) */
 export const sheetSerial = (date: string) => Math.round((Date.parse(`${date}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 86400_000);
 const colName = (i: number) => (i < 26 ? String.fromCharCode(65 + i) : String.fromCharCode(64 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26)));

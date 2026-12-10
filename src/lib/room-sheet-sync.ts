@@ -9,7 +9,7 @@ import {
   type GridCell, type RawAgency, type RawSide, type RoomCell, type RoomSheet,
 } from "@/lib/room-sheet";
 import {
-  EXTRA_KEY, SUMMARY_COL, WEB_FG, buildSummary, isLateEnd, parseSummary, personKey, summaryInput, summarySig,
+  EXTRA_KEY, OFF_COLORS, SUMMARY_COL, WEB_FG, buildSummary, isLateEnd, offRules, parseSummary, personKey, summaryInput, summarySig,
   type SummaryCell, type SummaryOut, type SummaryPerson, type SummarySlot,
 } from "@/lib/room-summary";
 import { sheetsApi } from "@/lib/sheet";
@@ -398,13 +398,11 @@ function summaryCellData(c: SummaryOut): sheets_v4.Schema$CellData {
   };
 }
 
-/** สีช่องที่พิมพ์หยุด / ลา (แบบกฎสีที่ทีมตั้งไว้ในแท็บ Dec) */
-const OFF_COLORS: [string, string][] = [["AL", "#b7e1cd"], ["off", "#f4cccc"], ["sick leave", "#f4cccc"], ["Holiday", "#b7e1cd"], ["business leave", "#b7e1cd"]];
-
 /**
  * สรุปใต้ตารางของแท็บนี้: สร้างใหม่ แล้วเขียนเมื่อต่างจากในแท็บ · คืนจำนวนแถวที่เขียน (0 = ไม่มีอะไรเปลี่ยน)
  *   สรุปเดิมยาว / สั้นกว่า = แทรก / ลบแถวท้ายสรุป (ของทีมที่อยู่ใต้สรุปเลื่อนตาม ไม่ถูกทับ)
  *   ยังไม่เคยจดจำนวนแถว (สรุปที่ทีมทำมือ) = หาขอบล่างจากหัวข้อของสรุป (parseSummary)
+ *   สรุปไม่เปลี่ยนแต่กฎสีหยุด / ลาล้ำขึ้นไปคลุมตาราง (offRules) = ตั้งกฎสีใหม่อย่างเดียว
  */
 async function syncSummary(api: Api, spreadsheetId: string, tab: TabInfo, month: string, tableRows: number) {
   const sheetId = tab.props.sheetId!;
@@ -426,9 +424,25 @@ async function syncSummary(api: Api, spreadsheetId: string, tab: TabInfo, month:
   const size = built.rows.length;
   const have = summarySig(Array.from({ length: extent }, (_, r) => (cells[r] ?? []).slice(SUMMARY_COL).map((c) => (c ? c.input + (c.web ? "*" : "") : ""))));
   const want = summarySig(built.rows.map((row) => row.map(summaryInput)));
-  if (extent === size && tab.sumMetaId !== null && JSON.stringify(have) === JSON.stringify(want)) return 0;
-
   const start = tableRows, end = tableRows + extent;
+  // อ่านหลังเขียนตารางแล้ว: ตารางเพิ่มแถวในรอบนี้ กฎสีก็ขยายตามไปแล้ว
+  const cf = await api.spreadsheets.get({ spreadsheetId, fields: "sheets(properties(sheetId),conditionalFormats(ranges,booleanRule(condition)))" });
+  const rules = offRules(cf.data.sheets?.find((s) => s.properties?.sheetId === sheetId)?.conditionalFormats ?? [], start, start + Math.max(extent, 1));
+  // กฎสีหยุด / ลา: ลบกฎเดิม (จากลำดับท้ายก่อน ลำดับของกฎที่เหลือไม่เลื่อน) แล้วตั้งใหม่เฉพาะช่องของคนในสรุป
+  const people = { sheetId, startRowIndex: start, endRowIndex: start + size, startColumnIndex: SUMMARY_COL + 2, endColumnIndex: SUMMARY_COL + built.width };
+  const recolor: sheets_v4.Schema$Request[] = [
+    ...[...rules.remove].reverse().map((index) => ({ deleteConditionalFormatRule: { sheetId, index } })),
+    ...OFF_COLORS.map(([text, bg], index) => ({
+      addConditionalFormatRule: {
+        index, rule: { ranges: [people], booleanRule: { condition: { type: "TEXT_CONTAINS", values: [{ userEnteredValue: text }] }, format: { backgroundColor: rgb(bg) } } },
+      },
+    })),
+  ];
+  if (extent === size && tab.sumMetaId !== null && JSON.stringify(have) === JSON.stringify(want)) {
+    if (rules.drifted) await api.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: recolor } });
+    return 0;
+  }
+
   const requests: sheets_v4.Schema$Request[] = [];
   if (size > extent) {
     requests.push(end >= grid
@@ -452,20 +466,7 @@ async function syncSummary(api: Api, spreadsheetId: string, tab: TabInfo, month:
       mergeCells: { range: { sheetId, startRowIndex: start + m.r0, endRowIndex: start + m.r1, startColumnIndex: m.c0, endColumnIndex: m.c1 }, mergeType: "MERGE_ALL" },
     })),
   );
-  // กฎสีหยุด / ลา: ลบกฎเดิมที่อยู่ในสรุป (ของทีมหรือของเว็บรอบก่อน) แล้วตั้งใหม่เฉพาะช่องของคน
-  const cf = await api.spreadsheets.get({ spreadsheetId, fields: "sheets(properties(sheetId),conditionalFormats(ranges))" });
-  const rules = cf.data.sheets?.find((s) => s.properties?.sheetId === sheetId)?.conditionalFormats ?? [];
-  const inSummary = (r: sheets_v4.Schema$GridRange) => (r.startRowIndex ?? 0) >= start && (r.startRowIndex ?? 0) < start + Math.max(extent, 1);
-  // ลบจากลำดับท้ายก่อน (ลำดับของกฎที่เหลือไม่เลื่อน)
-  for (let i = rules.length - 1; i >= 0; i--) {
-    if (rules[i].ranges?.length && rules[i].ranges!.every(inSummary)) requests.push({ deleteConditionalFormatRule: { sheetId, index: i } });
-  }
-  const people = { sheetId, startRowIndex: start, endRowIndex: start + size, startColumnIndex: SUMMARY_COL + 2, endColumnIndex: SUMMARY_COL + built.width };
-  OFF_COLORS.forEach(([text, bg], index) => requests.push({
-    addConditionalFormatRule: {
-      index, rule: { ranges: [people], booleanRule: { condition: { type: "TEXT_CONTAINS", values: [{ userEnteredValue: text }] }, format: { backgroundColor: rgb(bg) } } },
-    },
-  }));
+  requests.push(...recolor);
   requests.push(tab.sumMetaId !== null && tab.sumMetaId >= 0
     ? {
       updateDeveloperMetadata: {

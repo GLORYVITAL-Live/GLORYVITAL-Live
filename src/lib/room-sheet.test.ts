@@ -85,6 +85,15 @@ describe("ตารางห้องไลฟ์ (แท็บ Live <เดื�
     expect(t.placed).toBe(3);
   });
 
+  test("Facebook Live = แถว อื่นๆ ชื่อไม่มี TIK TOK · พื้นฟ้าตัวอักษรขาว · CEO ยังเป็นสีแดง", () => {
+    const t = buildRoomSheet("2026-11", [
+      slot({ platform: "Facebook Live", mc: null }), slot({ platform: "Facebook Live", start: "11:30", end: "13:30", campaign: "CEO Live" }),
+    ]);
+    expect(t.rows[2 + 9][2]).toMatchObject({ text: "อื่นๆ", bg: "#d9d9d9" });
+    expect(t.rows[2 + 9][colOf(9)]).toMatchObject({ text: "Facebook Live\nMc (ว่าง)", bg: "#4a86e8", fg: "#ffffff", size: 10 });
+    expect(t.rows[2 + 9][colOf(11)]).toMatchObject({ text: "CEO LIVE\nMc เอ", bg: "#ff0000" });
+  });
+
   test("ข้อความไว้เทียบกับชีต: ตัดช่องว่างท้ายแถว + แถวว่างท้ายตาราง", () => {
     expect(roomSheetText([[{ text: "a", bg: "" }, null], [null, { text: "", bg: "" }]])).toEqual([["a"]]);
     expect(roomSheetText([[null, { text: "b", bg: "" }]])).toEqual([["", "b"]]);
