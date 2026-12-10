@@ -40,6 +40,13 @@ const SLOT_PLATFORM_OF_ACCOUNT: Record<string, string> = {
 export const slotPlatformOf = (platform: string, accountId: string) =>
   platform === "Shopee" ? "Shopee" : SLOT_PLATFORM_OF_ACCOUNT[`${platform}|${accountId}`] ?? null;
 
+const TREND_PLATFORMS = new Set(Object.entries(SLOT_PLATFORM_OF_ACCOUNT).filter(([k]) => k.startsWith("TikTok|")).map(([, p]) => p.toLowerCase()));
+/**
+ * ช่องที่ยอด GMV ราย Mc มาจากไฟล์เจาะไลฟ์ (TikTok · ผู้ใช้ขอ 2026-12-10 ไม่ต้องกรอกเองแล้ว) รับได้ทั้งชื่อรหัส / ชื่อที่แสดง
+ *   Shopee / Facebook Live ไม่มีไฟล์แบบนี้ = ยังกรอกในหน้าหลักฐานไลฟ์
+ */
+export const isTrendPlatform = (p: string) => TREND_PLATFORMS.has(platformRaw(String(p ?? "").trim()).toLowerCase());
+
 /**
  * แปลงชื่อช่องในข้อมูลที่ส่งให้หน้าเว็บ: ข้อความที่เป็นชื่อช่องทั้งข้อความเท่านั้น (ไม่แตะรหัสที่มีชื่อช่องปนอยู่ เช่น "GLORY MALL|2026-10-01|...")
  *   ใช้กับข้อมูลอ่านอย่างเดียว (หน้าเว็บไม่ส่งชื่อช่องกลับมาบันทึก)

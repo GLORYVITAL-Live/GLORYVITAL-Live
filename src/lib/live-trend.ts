@@ -3,6 +3,7 @@
 //   จับคู่กับไลฟ์ในไฟล์ Export (live_sessions) ด้วยบัญชี + เวลาเริ่ม · ใช้ได้ทั้งฝั่ง server และ browser
 
 import { bkkIso, bkkParts } from "@/lib/live-stats";
+import type { GmvSource } from "@/lib/trend-gmv";
 
 export type TrendKind = "money" | "int" | "rate";
 /** sum = บวกกันได้ข้ามช่วง (ยอด / จำนวน) · ไม่ใช่ = อัตรา / ค่าเฉลี่ย / ผู้ชม ณ ช่วงนั้น (รวมไม่ได้) */
@@ -199,11 +200,15 @@ export function trendSpans(startedAt: string, times: string[], endMs: number | n
   });
 }
 
-/** คิวที่ใช้แบ่งช่วง (จาก slot ของช่องนี้) · gmv = GMV ที่ Mc กรอกใน slot (แพลนกลุ่มภายนอก = null) */
-export type TrendSlot = { start: number; end: number; label: string; mc: string; admin: string | null; campaign: string; gmv: number | null; ours: boolean };
+/** คิวที่ใช้แบ่งช่วง (จาก slot ของช่องนี้) · gmv = GMV ที่บันทึกไว้ใน slot (แพลนกลุ่มภายนอก = null) */
+export type TrendSlot = {
+  start: number; end: number; label: string; mc: string; admin: string | null; campaign: string; gmv: number | null; ours: boolean;
+  /** ที่มาของ gmv: trend = ดึงจากไฟล์นี้ · manual = Owner แก้เองหลังดึง · null = กรอกในหน้าหลักฐานไลฟ์ */
+  gmvSource?: GmvSource | null;
+};
 
 /** ช่วงนี้เป็นคิวไหน: ใช้กลางช่วง (ไฟล์ตัดที่ :29 / :59 ส่วน slot ตัดที่ :30 / :00) · ไม่มีคิว = -1 */
-export function slotOf(slots: TrendSlot[], span: { start: number; end: number }) {
+export function slotOf(slots: { start: number; end: number }[], span: { start: number; end: number }) {
   const mid = (span.start + span.end) / 2;
   return slots.findIndex((s) => s.start <= mid && mid < s.end);
 }

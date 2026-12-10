@@ -100,11 +100,11 @@ export function McCostView({ month }: { month: string }) {
       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
         ค่าจ้าง Mc {app} (สูตรเดียวกับสรุปรายเดือน) เทียบยอดขายของคิวเดียวกัน · ไม่นับ Mc ประจำ{part.salaried ? ` (${part.salaried} คิว)` : ""}
         {r.upTo ? ` · เดือนนี้ยังไม่จบ นับคิวถึงตอนนี้ เทียบ ${prevLabel}` : ""}
-        <br />ยอดต่อคิว = GMV ที่กรอกใน slot ก่อน ไม่มีใช้ยอดจากไฟล์ Export แบ่งตามนาที (≈ ค่าประมาณ)
+        <br />ยอดต่อคิว = GMV ของคิว (ไฟล์เจาะไลฟ์ / ที่กรอก) ก่อน ไม่มีใช้ยอดจากไฟล์ Export แบ่งตามนาที (≈ ค่าประมาณ)
       </p>
       {part.unknown.slots ? (
         <p className="mt-1 text-xs text-warning-foreground">
-          ยังไม่นับ {part.unknown.slots} คิว (ค่าจ้าง {baht(part.unknown.cost)}) เพราะยังไม่มียอด — ยังไม่ได้กรอก GMV และยังไม่มีไฟล์ Export ของช่วงนั้น
+          ยังไม่นับ {part.unknown.slots} คิว (ค่าจ้าง {baht(part.unknown.cost)}) เพราะยังไม่มียอด — ยังไม่มีไฟล์เจาะไลฟ์ / GMV ที่กรอก และยังไม่มีไฟล์ Export ของช่วงนั้น
         </p>
       ) : null}
 

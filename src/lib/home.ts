@@ -1,7 +1,7 @@
 import "server-only";
 import { assignCampaigns, instLabel } from "@/lib/campaign";
 import { slotPlatformOf } from "@/lib/campaign-data";
-import { bkkToday, fetchAll, getSettings, proofsBySlot, windowAlerts } from "@/lib/data";
+import { bkkToday, fetchAll, getSettings, gmvSources, proofsBySlot, windowAlerts } from "@/lib/data";
 import { monthKey } from "@/lib/format";
 import { gmvCoverage } from "@/lib/gmv";
 import { dataHealth } from "@/lib/health";
@@ -138,7 +138,7 @@ export async function ownerHome(scope: { mc: boolean; admin: boolean; proofs: bo
     });
     out.newMc = fresh.lives;
     out.newMcWaiting = fresh.waiting;
-    const checks = await gmvChecks(assigned, now).catch(() => ({ over: [], odd: [] }));
+    const checks = await gmvSources(db, from, to).then((sources) => gmvChecks(assigned, now, sources)).catch(() => ({ over: [], odd: [] }));
     out.issues.gmvOver = checks.over;
     out.issues.gmvOdd = checks.odd;
   }
@@ -293,11 +293,12 @@ async function sheetStuck(db: ReturnType<typeof createAdminClient>, roles: Set<s
  *   odd  = slot ที่ยอดที่กรอกสูงกว่า 3 เท่า หรือต่ำกว่า 1/4 ของยอดประมาณ (ยอดไลฟ์แบ่งตามนาทีที่ซ้อนกับ slot)
  *          เช่น พิมพ์เลขเกินหลัก (7 ต.ค. 293,769 แทน 193,769) / กรอกตัวเลขอื่นที่ไม่ใช่ GMV (10 ต.ค. 4,792 แต่ไลฟ์จริง 19,263)
  *          ยอดประมาณต่ำกว่า 8,000 = ไม่ตรวจ (ไลฟ์เล็ก ยอดแกว่งง่าย) · Mc คนเดียวไลฟ์ต่อกันแล้วกรอกที่ slot สุดท้าย = รวมเวลาทั้งช่วง
+ *          ยอดที่มาจากไฟล์เจาะไลฟ์ = ไม่ตรวจ (ยอดจริงรายช่วง ช่วงเช้า / ไพรม์ต่างจากยอดเฉลี่ยได้หลายเท่า)
  *   ไฟล์ Export มีไลฟ์ไม่ถึง EXPORT_COVER ของเวลาที่ตรวจ = ไม่ตรวจ (ยังอัปโหลดไม่ครบ / ไฟล์ดึงตอนไลฟ์ยังไม่จบ — ผู้ใช้ขอ 2026-11-16
  *   เช่น 12 พ.ย. Shopee ไฟล์มีไลฟ์แค่ถึง 09:00 แต่ยอดที่กรอกทั้งวัน = เตือนผิด)
  */
 const EXPORT_COVER = 0.8;
-async function gmvChecks(rows: McRow[], now: number): Promise<{ over: HomeData["issues"]["gmvOver"]; odd: HomeData["issues"]["gmvOdd"] }> {
+async function gmvChecks(rows: McRow[], now: number, sources: Awaited<ReturnType<typeof gmvSources>>): Promise<{ over: HomeData["issues"]["gmvOver"]; odd: HomeData["issues"]["gmvOdd"] }> {
   const done = rows.filter((r) => ms(r.ends_at) <= now).sort((a, b) => ms(a.starts_at) - ms(b.starts_at));
   const entered = done.filter((r) => r.gmv !== null);
   if (!entered.length) return { over: [], odd: [] };
@@ -344,6 +345,7 @@ async function gmvChecks(rows: McRow[], now: number): Promise<{ over: HomeData["
   }
   const odd: HomeData["issues"]["gmvOdd"] = [];
   for (const r of entered) {
+    if (sources.get(Number(r.id)) === "trend") continue;
     const a = startOf.get(Number(r.id)) ?? ms(r.starts_at), b = ms(r.ends_at);
     if (cover(r.platform.toUpperCase(), a, b) < EXPORT_COVER) continue;
     const est = lives(r.platform.toUpperCase(), a, b)

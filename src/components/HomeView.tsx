@@ -33,7 +33,8 @@ export type Go = (page: "owner" | "proof", ownerTab?: "summary" | "performance" 
 const LIST_LIMIT = 8;
 const dayText = (d: string) => fmtDayShort.format(parseKey(d));
 
-export function HomeView({ go }: { go: Go }) {
+/** onTrend = ไปหน้าเจาะไลฟ์ (ไม่มีสิทธิ์ = ไม่มีปุ่ม) */
+export function HomeView({ go, onTrend }: { go: Go; onTrend?: () => void }) {
   const [data, setData] = useState<HomeData | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -81,7 +82,7 @@ export function HomeView({ go }: { go: Go }) {
     { label: "ยังไม่มี Mc (7 วัน)", value: String(data.noMc.length), tone: data.noMc.length ? "warn" : "ok", target: "home-nomc", show: scope.mc },
     { label: "ยังไม่มี Admin (7 วัน)", value: String(data.noAdmin.length), tone: data.noAdmin.length ? "warn" : "ok", target: "home-noadmin", show: scope.admin },
     { label: "หลักฐานค้าง (7 วัน)", value: String(data.missingProof.length), tone: data.missingProof.length ? "warn" : "ok", target: "home-pending", show: scope.mc || scope.proofs },
-    { label: "GMV ยังไม่กรอก (7 วัน)", value: String(data.missingGmv.length), tone: data.missingGmv.length ? "warn" : "ok", target: "home-pending", show: scope.mc },
+    { label: "GMV ยังไม่มี (7 วัน)", value: String(data.missingGmv.length), tone: data.missingGmv.length ? "warn" : "ok", target: "home-pending", show: scope.mc },
     {
       label: liveCamp ? "แคมเปญตอนนี้" : "แคมเปญถัดไป", value: liveCamp ? liveCamp.label : nextCamp ? `${nextCamp.label} · อีก ${nextCamp.daysUntil} วัน` : "–",
       tone: "info", target: "home-campaign", show: scope.mc,
@@ -260,8 +261,13 @@ export function HomeView({ go }: { go: Go }) {
               <ByDate items={data.missingProof} empty="แนบหลักฐานครบแล้ว" render={(s) => <SlotLine s={s} who={<>{s.mc} · Admin {s.admin ?? "–"}</>} />} />
             </Group>
             {scope.mc ? (
-              <Group title="GMV ยังไม่กรอก" count={data.missingGmv.length}>
-                <ByDate items={data.missingGmv} empty="กรอก GMV ครบแล้ว (อันดับ Mc จะแม่นขึ้น)" render={(s) => <SlotLine s={s} who={s.mc} />} />
+              // คิว TikTok ไม่ต้องกรอก: อัปโหลดไฟล์เจาะไลฟ์ไฟล์เดียว ยอดขึ้นทุกคิวของไลฟ์นั้น
+              <Group
+                title="GMV ยังไม่มี" count={data.missingGmv.length}
+                note={data.missingGmv.length ? "TikTok ไม่ต้องกรอก → อัปโหลดไฟล์เจาะไลฟ์ของวันนั้น ยอดขึ้นเองทุกคิว · Facebook Live กรอกที่หน้าหลักฐานไลฟ์" : undefined}
+                action={data.missingGmv.length && onTrend ? <GoButton onClick={onTrend}>อัปโหลดไฟล์เจาะไลฟ์</GoButton> : undefined}
+              >
+                <ByDate items={data.missingGmv} empty="GMV ครบทุกคิวแล้ว" render={(s) => <SlotLine s={s} who={s.mc} />} />
               </Group>
             ) : null}
           </Groups>
@@ -642,7 +648,7 @@ function DashboardBody({ d, go }: { d: DashboardData; go: Go }) {
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-semibold">{m.name}</div>
                     <div className="text-xs text-muted-foreground">
-                      {m.slots} คิว{m.gmv !== null ? ` · GMV ที่กรอก ${baht(m.gmv)}` : ""}
+                      {m.slots} คิว{m.gmv !== null ? ` · GMV ${baht(m.gmv)}` : ""}
                       {m.proofNeed ? <> · <span className={cn(m.proofDone < m.proofNeed && "font-semibold text-warning-foreground")}>หลักฐาน {m.proofDone}/{m.proofNeed}</span></> : null}
                     </div>
                   </div>

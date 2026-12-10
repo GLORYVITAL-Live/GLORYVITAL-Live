@@ -327,6 +327,7 @@ function Shell({ me }: { me: Me | null }) {
     const go = params.get("go");
     if (!go) return;
     if (pageKey.split(",").includes(go)) writeLocal(ROLE_KEY, go);
+    else if (go === "trend" && pageKey.split(",").includes("stats")) { writeLocal(STATS_TAB_KEY, "trend"); writeLocal(ROLE_KEY, "stats"); }
     params.delete("go");
     history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : "") + location.hash);
   }, [pageKey]);
@@ -345,6 +346,13 @@ function Shell({ me }: { me: Me | null }) {
   const goTo: Go = (next, ownerTab) => {
     if (ownerTab) writeLocal(OWNER_TAB_KEY, ownerTab);
     writeLocal(ROLE_KEY, next);
+    window.scrollTo({ top: 0 });
+  };
+  // หน้าเจาะไลฟ์ (อัปโหลดไฟล์ = GMV ของ Mc ขึ้นเอง): Admin = หน้าแยก · คนที่มีหน้า Analytics = แท็บในหน้านั้น · ไม่มีสิทธิ์ = ไม่มีปุ่ม
+  const openTrend = !trend.view ? undefined : () => {
+    const own = pages.includes("trend");
+    if (!own) writeLocal(STATS_TAB_KEY, "trend");
+    writeLocal(ROLE_KEY, own ? "trend" : "stats");
     window.scrollTo({ top: 0 });
   };
 
@@ -451,6 +459,7 @@ function Shell({ me }: { me: Me | null }) {
           {registered ? (
             <NotificationBell onGo={(p) => {
               if (p === "guide") router.push("/guide"); // วิธีแชร์ปฏิทิน
+              else if (p === "trend") openTrend?.();
               else if (pages.includes(p as Page)) { writeLocal(ROLE_KEY, p); window.scrollTo({ top: 0 }); }
             }} />
           ) : null}
@@ -565,7 +574,7 @@ function Shell({ me }: { me: Me | null }) {
           <SlotBoard key={`${role}-${board}`} me={me} role={role} board={board} preview={preview} />
         </>
       ) : null}
-      {me && registered && page === "home" ? <HomeView go={goTo} /> : null}
+      {me && registered && page === "home" ? <HomeView go={goTo} onTrend={openTrend} /> : null}
       {me && registered && page === "me" && homeRole ? (
         <StaffHome
           role={homeRole} roles={homeRoles} onRole={(r) => writeLocal(HOME_ROLE_KEY, r)}
@@ -574,7 +583,7 @@ function Shell({ me }: { me: Me | null }) {
           canBook={homeCanBook} proofCount={badges.proof ?? 0}
         />
       ) : null}
-      {me && registered && page === "proof" ? <ProofPage /> : null}
+      {me && registered && page === "proof" ? <ProofPage onTrend={openTrend} /> : null}
       {me && registered && page === "stats" ? <LiveStats readOnly={!me.owner?.analytics} analytics={!!me.owner?.see.analytics} cost={costAccess} only={me.owner?.analyticsPlatform ?? null} trend={trend} /> : null}
       {me && registered && page === "trend" ? <div className="pb-10"><LiveTrend access={trend} /></div> : null}
       {me && registered && page === "plan" ? <PlanSlots readOnly={!me.owner?.plan} release={{ mc: !!me.owner?.mc, admin: !!me.owner?.admin }} only={me.owner?.platform ?? null} /> : null}

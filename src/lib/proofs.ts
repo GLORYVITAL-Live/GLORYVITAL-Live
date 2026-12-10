@@ -8,7 +8,8 @@ import type { Me, ProofSlot } from "@/lib/types";
 /**
  * หลักฐานไลฟ์ (รูปแดชบอร์ด TikTok + เวลาเริ่ม/จบจริง) ผูกกับ slot ของ Mc
  *   เห็น/แนบได้: Owner ที่มีสิทธิ์ฝั่ง Mc = ทุก slot / Admin = เฉพาะ slot ที่ตัวเองเป็น Admin
- *   slot ของ Mc ประจำ (staff.is_salaried = ได้เงินเดือน) ไม่ต้องแนบหลักฐาน แต่แสดง (salaried) ให้กรอก GMV ได้
+ *   slot ของ Mc ประจำ (staff.is_salaried = ได้เงินเดือน) ไม่ต้องแนบหลักฐาน แต่แสดง (salaried) ให้เห็น / แก้ GMV ได้
+ *   GMV ของช่อง TikTok ดึงจากไฟล์เจาะไลฟ์ (src/lib/trend-gmv.ts) ไม่ต้องกรอก · Shopee / Facebook Live กรอกเอง
  *   ลบได้: Owner ฝั่ง Mc หรือคนที่อัปโหลด
  */
 export const PROOF_BUCKET = "live-proofs";
@@ -142,11 +143,16 @@ export async function resolveGmv(db: Db, entries: GmvEntry[]) {
   );
 }
 
-/** บันทึกยอด GMV ลง slot (ยังไม่ได้รัน SQL = แจ้งให้รันก่อน) คืนข้อความผิดพลาด หรือ "" */
-export async function saveGmv(db: Db, results: Awaited<ReturnType<typeof resolveGmv>>) {
+/**
+ * บันทึกยอด GMV ลง slot (ยังไม่ได้รัน SQL = แจ้งให้รันก่อน) คืนข้อความผิดพลาด หรือ ""
+ *   fromTrend = slot ที่ยอดมาจากไฟล์เจาะไลฟ์ / เคยแก้ทับไว้: กรอกค่าใหม่ = "manual" (ไฟล์ไม่เขียนทับ) · ล้างช่อง = ปลดล็อก กลับไปใช้ยอดจากไฟล์
+ */
+export async function saveGmv(db: Db, results: Awaited<ReturnType<typeof resolveGmv>>, fromTrend: ReadonlySet<number> = new Set()) {
   for (const g of results) {
-    const { error } = await db.from("mc_slots")
-      .update({ gmv: g.gmv, gmv_input: g.input || null, gmv_minus: g.minus }).eq("id", g.id);
+    const { error } = await db.from("mc_slots").update({
+      gmv: g.gmv, gmv_input: g.input || null, gmv_minus: g.minus,
+      ...(fromTrend.has(g.id) ? { gmv_source: g.gmv === null ? null : "manual" } : {}),
+    }).eq("id", g.id);
     if (error) return /gmv/.test(error.message) ? "ยังไม่ได้รัน SQL ยอด GMV (supabase/migrations/20261016000000_proof_gmv.sql)" : error.message;
   }
   return "";
@@ -177,7 +183,9 @@ export async function recomputeAfterSave(db: Db, ids: number[]) {
     const g = gmvs.get(Number(r.id));
     return {
       id: Number(r.id), platform: r.platform, startMs: Date.parse(r.starts_at), endMs: Date.parse(r.ends_at),
-      gmv: g?.value ?? null, input: g?.input ?? null, minus: g?.minus ?? null, who: r.mc_id === null ? null : Number(r.mc_id),
+      // ยอดจากไฟล์เจาะไลฟ์ = ยอดของคิวนั้นเลย ไม่คิดใหม่ตาม slot ก่อนหน้า (input ที่เก็บไว้คือที่เคยกรอก)
+      gmv: g?.value ?? null, input: g?.source === "trend" ? null : g?.input ?? null, minus: g?.source === "trend" ? null : g?.minus ?? null,
+      who: r.mc_id === null ? null : Number(r.mc_id),
     };
   });
   const { changes, negative } = downstreamGmv(ids, all);

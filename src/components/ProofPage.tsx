@@ -16,13 +16,13 @@ import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { computeGmv, fmtGmv, type GmvSlot } from "@/lib/gmv";
 import { shrinkImage } from "@/lib/image";
-import { isShopeePlatform } from "@/lib/platform";
+import { isShopeePlatform, isTrendPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { ProofSlot, SlotGmv } from "@/lib/types";
 
 /** canEdit = แนบ / กรอก GMV ได้ · editable = slot ที่แก้ได้ (null = ทุก slot / [] = ดูได้อย่างเดียว) */
 type DayData = { date: string; all: boolean; canEdit?: boolean; editable?: number[] | null; slots: ProofSlot[] };
-/** gmvMissing = slot ที่จบแล้วแต่ยังไม่กรอก GMV (เซิร์ฟเวอร์รุ่นเก่าไม่ส่ง) */
+/** gmvMissing = slot ที่จบแล้วแต่ยังไม่มี GMV (เซิร์ฟเวอร์รุ่นเก่าไม่ส่ง) */
 type MonthDay = { date: string; total: number; done: number; gmvMissing?: number };
 
 const addDays = (k: string, n: number) => new Date(parseKey(k).getTime() + n * 86400_000).toISOString().slice(0, 10);
@@ -34,6 +34,8 @@ const fromInput = (v: string) => Date.parse(`${v.length === 16 ? `${v}:00` : v}+
 const hm = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Bangkok" });
 
 // ---------- ยอด GMV ----------
+// TikTok ดึงจากไฟล์เจาะไลฟ์ ไม่ต้องกรอก (ผู้ใช้ขอ 2026-12-10) · Shopee / Facebook Live กรอกเองตามเดิม
+//   ยังไม่มีไฟล์ของไลฟ์นั้น = "รอไฟล์เจาะไลฟ์" (จะกรอกเองไปก่อนก็ได้ อัปโหลดไฟล์แล้วระบบใช้ยอดจากไฟล์แทน)
 
 type GmvDraft = { input: string; auto: boolean };
 /**
@@ -77,13 +79,14 @@ const fmtTyped = (t: string) =>
 
 /** ยอด GMV ที่บันทึกไว้: "82,058 (205,564 − 123,506)" (minus 0 = ติ๊กหักยอดไว้แต่ไม่มียอดก่อนหน้า ไม่ต้องแสดง) */
 function gmvText(g: SlotGmv) {
+  if (g.source === "trend") return fmtGmv(g.value);
   const typed = g.input && g.input !== String(g.value) ? fmtTyped(g.input) : "";
   const detail = g.minus ? `${typed || fmtGmv(g.value + g.minus)} − ${fmtGmv(g.minus)}` : typed;
   return `${fmtGmv(g.value)}${detail && detail !== fmtGmv(g.value) ? ` (${detail})` : ""}`;
 }
 
-/** ค่าเริ่มต้นในช่องกรอก: ค่าที่บันทึกไว้ (ไม่มี = ว่าง · ติ๊กหักยอดไว้เฉพาะ TikTok) */
-const draftOf = (s: ProofSlot): GmvDraft => (s.gmv
+/** ค่าเริ่มต้นในช่องกรอก: ค่าที่บันทึกไว้ (ไม่มี = ว่าง · ติ๊กหักยอดไว้เฉพาะ TikTok) · ยอดจากไฟล์เจาะไลฟ์ = ยอดของคิวนั้นเลย ไม่หัก */
+const draftOf = (s: ProofSlot): GmvDraft => (s.gmv?.source === "trend" ? { input: String(s.gmv.value), auto: false } : s.gmv
   ? { input: s.gmv.input ?? String(s.gmv.value), auto: s.gmv.minus !== null }
   : { input: "", auto: autoDefault(s) });
 
@@ -171,9 +174,10 @@ const TAB_CLS = "gap-1.5 rounded-full! px-3 text-[13px] font-semibold whitespace
 /**
  * หน้าหลักฐานไลฟ์ (ใช้ทำเบิก): แนบรูปแดชบอร์ด TikTok LIVE / Shopee Live + เวลาเริ่ม/จบจริง เข้า slot ของ Mc
  *   Admin เห็นเฉพาะ slot ที่ตัวเองเป็น Admin / Owner ฝั่ง Mc เห็นทุก slot
+ *   onTrend = ไปหน้าเจาะไลฟ์ (อัปโหลดไฟล์ให้ GMV ของ TikTok ขึ้น) ไม่มีสิทธิ์ = ไม่มีปุ่ม
  *   มุมมอง "รายวัน" (เดิม) / "ราย Mc · Shopee" (2026-11-17: Admin Shopee ได้รูปแดชบอร์ดมาเป็นรายคน ไล่ทีละวันลำบาก)
  */
-export function ProofPage() {
+export function ProofPage({ onTrend }: { onTrend?: () => void }) {
   const [date, setDate] = useState(() => todayKey());
   const view = useLocal(VIEW_KEY) === "mc" ? "mc" : "day";
   return (
@@ -188,7 +192,7 @@ export function ProofPage() {
       </ToggleGroup>
       {view === "mc"
         ? <ShopeeMcView date={date} onOpenDay={(d) => { setDate(d); writeLocal(VIEW_KEY, "day"); }} />
-        : <DayView date={date} onDate={setDate} />}
+        : <DayView date={date} onDate={setDate} onTrend={onTrend} />}
     </div>
   );
 }
@@ -223,10 +227,12 @@ function useRemoveProof(onDone: () => void) {
 }
 
 /** การ์ด slot หนึ่ง: เวลา / Mc / Admin + สถานะหลักฐาน + GMV (ใช้ทั้งมุมมองรายวัน / ราย Mc) */
-function SlotCard({ s, on, canEdit, now, showAdmin, hideMc, busy, onToggle, onRemove, onGmv }: {
+function SlotCard({ s, on, canEdit, editTrend = false, now, showAdmin, hideMc, busy, onToggle, onRemove, onGmv, onTrend }: {
   s: ProofSlot;
   on: boolean;
   canEdit: boolean;
+  /** แก้ยอดที่มาจากไฟล์เจาะไลฟ์ได้ (Owner ที่จัดการได้ทุก slot) */
+  editTrend?: boolean;
   now: number;
   showAdmin: boolean;
   hideMc?: boolean;
@@ -234,8 +240,12 @@ function SlotCard({ s, on, canEdit, now, showAdmin, hideMc, busy, onToggle, onRe
   onToggle: () => void;
   onRemove: () => void;
   onGmv: () => void;
+  onTrend?: () => void;
 }) {
   const ended = s.endMs <= now, started = s.startMs <= now;
+  // TikTok: ยอดมาจากไฟล์เจาะไลฟ์ · ปุ่มกรอกเองเหลือไว้เผื่อไม่มีไฟล์ (ยอดจากไฟล์แก้ได้เฉพาะ Owner)
+  const trend = isTrendPlatform(s.platform), waiting = trend && !s.gmv && !s.gmvCoveredBy;
+  const canGmv = canEdit && (started || !!s.gmv) && (!s.gmv?.source || editTrend);
   const pickable = !s.salaried && canEdit && started;
   return (
     <div className={cn("flex items-start gap-3 rounded-xl border bg-card p-3 shadow-card", on && "border-primary ring-1 ring-primary")}>
@@ -277,14 +287,28 @@ function SlotCard({ s, on, canEdit, now, showAdmin, hideMc, busy, onToggle, onRe
               : <div className="mt-1 text-xs font-semibold text-destructive">ยังไม่มีหลักฐาน</div>}
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs pointer-coarse:mt-2">
           {s.gmv ? (
-            <span className="font-semibold tabular-nums">GMV {gmvText(s.gmv)}</span>
+            <span className="font-semibold tabular-nums">
+              GMV {gmvText(s.gmv)}
+              {s.gmv.source ? (
+                <span className="ml-1.5 font-normal text-muted-foreground">{s.gmv.source === "trend" ? "จากไฟล์เจาะไลฟ์" : "แก้เอง ไม่ได้ใช้ยอดจากไฟล์เจาะไลฟ์"}</span>
+              ) : null}
+            </span>
+          ) : waiting && ended ? (
+            <>
+              <span className="font-semibold text-warning-foreground">GMV รอไฟล์เจาะไลฟ์</span>
+              {onTrend ? (
+                <Button variant="link" size="sm" onClick={onTrend} className="h-auto p-0 text-xs pointer-coarse:min-h-9">อัปโหลดไฟล์</Button>
+              ) : null}
+            </>
+          ) : waiting ? (
+            <span className="text-muted-foreground">GMV ขึ้นเองเมื่ออัปโหลดไฟล์เจาะไลฟ์</span>
           ) : s.gmvCoveredBy ? (
             <span className="font-semibold text-success">✓ GMV รวมอยู่ในช่วง {s.gmvCoveredBy} (ไลฟ์ต่อเนื่อง {s.mcName})</span>
           ) : ended ? <span className="font-semibold text-warning-foreground">ยังไม่ได้กรอก GMV</span>
             : <span className="text-muted-foreground">ยังไม่ได้กรอก GMV</span>}
-          {canEdit && (started || s.gmv) ? (
-            <Button variant="outline" size="sm" disabled={busy} onClick={onGmv} className="bg-card pointer-coarse:min-h-9">
-              {s.gmv ? "แก้ GMV" : s.gmvCoveredBy ? "กรอกแยก" : "กรอก GMV"}
+          {canGmv && (!waiting || ended) ? (
+            <Button variant={waiting ? "ghost" : "outline"} size="sm" disabled={busy} onClick={onGmv} className={cn("pointer-coarse:min-h-9", waiting ? "text-muted-foreground" : "bg-card")}>
+              {s.gmv ? "แก้ GMV" : s.gmvCoveredBy ? "กรอกแยก" : waiting ? "กรอกเอง" : "กรอก GMV"}
             </Button>
           ) : null}
         </div>
@@ -294,7 +318,7 @@ function SlotCard({ s, on, canEdit, now, showAdmin, hideMc, busy, onToggle, onRe
 }
 
 /** มุมมองรายวัน (เดิม): เลือกวัน -> slot ทุกช่องของวันนั้น · ไลฟ์ครั้งเดียวคลุมหลาย slot = ติ๊กหลาย slot แล้วแนบรูปเดียว */
-function DayView({ date, onDate }: { date: string; onDate: (d: string) => void }) {
+function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) => void; onTrend?: () => void }) {
   const toast = useToast();
   const [data, setData] = useState<DayData | null>(null);
   const [failed, setFailed] = useState<{ date: string; message: string } | null>(null);
@@ -375,7 +399,7 @@ function DayView({ date, onDate }: { date: string; onDate: (d: string) => void }
     <>
       <Notice>
         {viewOnly ? "หลักฐานไลฟ์ของแต่ละ slot — บัญชีนี้ดูได้อย่างเดียว (เปิดดูรูป / ยอด GMV ได้ แต่แนบ / ลบ / กรอก GMV ไม่ได้)"
-          : "แนบรูปแดชบอร์ด TikTok LIVE / Shopee Live (หน้าที่มีวันที่และเวลาเริ่ม–จบไลฟ์) เป็นหลักฐานทำเบิก · ไลฟ์ครั้งเดียวคลุมหลาย slot ให้ติ๊กทุก slot แล้วแนบรูปเดียว"}
+          : "แนบรูปแดชบอร์ด TikTok LIVE / Shopee Live (หน้าที่มีวันที่และเวลาเริ่ม–จบไลฟ์) เป็นหลักฐานทำเบิก · ไลฟ์ครั้งเดียวคลุมหลาย slot ให้ติ๊กทุก slot แล้วแนบรูปเดียว · GMV ของ TikTok ไม่ต้องกรอก ระบบดึงจากไฟล์เจาะไลฟ์ (Shopee / Facebook Live ยังต้องกรอก)"}
         {day && !day.all ? " · เห็นเฉพาะ slot ที่คุณเป็น Admin" : ""}
         {day?.all && !viewOnly && day.editable ? " · แก้ได้เฉพาะ slot ที่คุณเป็น Admin" : ""}
       </Notice>
@@ -411,7 +435,7 @@ function DayView({ date, onDate }: { date: string; onDate: (d: string) => void }
       ) : null}
       {noGmvDays.length ? (
         <div className="my-2 flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="font-semibold text-warning-foreground">ยังไม่กรอก GMV:</span>
+          <span className="font-semibold text-warning-foreground">ยังไม่มี GMV:</span>
           {noGmvDays.map((d) => (
             <Button
               key={d.date}
@@ -446,7 +470,7 @@ function DayView({ date, onDate }: { date: string; onDate: (d: string) => void }
           {([
             ["all", "ทั้งหมด", day.slots.length],
             ["missing", "ยังไม่มีหลักฐาน", day.slots.filter((s) => !s.salaried && !s.proof && ended(s)).length],
-            ["nogmv", "ยังไม่กรอก GMV", day.slots.filter(noGmv).length],
+            ["nogmv", "ยังไม่มี GMV", day.slots.filter(noGmv).length],
           ] as const).map(([id, text, n]) => (
             <ToggleGroupItem
               key={id} value={id}
@@ -469,7 +493,7 @@ function DayView({ date, onDate }: { date: string; onDate: (d: string) => void }
         </StateBox>
       ) : !groups.length ? (
         <StateBox
-          title={onlyMissing && onlyNoGmv ? "ไม่มี slot ที่ขาดทั้งหลักฐานและ GMV ✓" : onlyNoGmv ? "กรอก GMV ครบทุก slot ที่จบแล้ว ✓" : "แนบหลักฐานครบทุก slot ที่จบแล้ว ✓"}
+          title={onlyMissing && onlyNoGmv ? "ไม่มี slot ที่ขาดทั้งหลักฐานและ GMV ✓" : onlyNoGmv ? "GMV ครบทุก slot ที่จบแล้ว ✓" : "แนบหลักฐานครบทุก slot ที่จบแล้ว ✓"}
         />
       ) : (
         <div className="mt-3 space-y-4">
@@ -483,6 +507,8 @@ function DayView({ date, onDate }: { date: string; onDate: (d: string) => void }
                     s={s}
                     on={selected.includes(s.mcSlotId)}
                     canEdit={canEditSlot(s)}
+                    editTrend={day.canEdit !== false && day.editable == null}
+                    onTrend={onTrend}
                     now={now}
                     showAdmin={day.all}
                     busy={busy}
@@ -975,7 +1001,9 @@ function UploadDialog({ slots, onClose, step }: { slots: ProofSlot[]; onClose: (
   // slot ที่ซ่อนไว้ (ยอดรวมอยู่ใน slot สุดท้ายของช่วง) = ไม่มี GMV ของตัวเอง
   const drafts = Object.fromEntries(slots.map((s) => [s.mcSlotId, isHidden(s) ? { input: "", auto: autoDefault(s) } : gmv[s.mcSlotId]]));
   const preview = previewGmv(slots, drafts);
-  const gmvError = [...preview.values()].find((g) => g.error);
+  // TikTok: GMV มาจากไฟล์เจาะไลฟ์ ไม่มีช่องกรอก (ยอดที่กรอกไว้แล้วไม่ถูกแตะ)
+  const trend = isTrendPlatform(slots[0].platform);
+  const gmvError = trend ? undefined : [...preview.values()].find((g) => g.error);
 
   async function takeFile(file: File | null | undefined) {
     if (!file) return;
@@ -1027,7 +1055,7 @@ function UploadDialog({ slots, onClose, step }: { slots: ProofSlot[]; onClose: (
       fd.append("slotIds", JSON.stringify(slots.map((s) => s.mcSlotId)));
       fd.append("startedAt", start);
       fd.append("endedAt", end);
-      fd.append("gmv", JSON.stringify(slots.map((s) => ({ id: s.mcSlotId, ...drafts[s.mcSlotId] }))));
+      if (!trend) fd.append("gmv", JSON.stringify(slots.map((s) => ({ id: s.mcSlotId, ...drafts[s.mcSlotId] }))));
       const res = await fetch("/api/proofs", { method: "POST", body: fd });
       const json = await res.json().catch(() => null) as { ok?: boolean; message?: string; warning?: string } | null;
       if (!json?.ok) throw new Error(json?.message ?? `อัปโหลดไม่สำเร็จ (HTTP ${res.status})`);
@@ -1097,7 +1125,9 @@ function UploadDialog({ slots, onClose, step }: { slots: ProofSlot[]; onClose: (
           )}
         </Notice>
         {timeWarn ? <Notice variant="warning" className="font-semibold">{timeWarn}</Notice> : null}
-        <div className="space-y-2">
+        {trend ? (
+          <p className="text-xs text-muted-foreground">GMV ไม่ต้องกรอก ระบบดึงจากไฟล์เจาะไลฟ์ของไลฟ์นี้ให้ทุกคิว</p>
+        ) : <div className="space-y-2">
           {slots.map((s, i) => isHidden(s) ? null : (
             <GmvField
               key={s.mcSlotId}
@@ -1116,7 +1146,7 @@ function UploadDialog({ slots, onClose, step }: { slots: ProofSlot[]; onClose: (
               {split ? "กรอกยอดเดียวต่อช่วงที่ Mc คนเดียวไลฟ์ต่อกัน" : "กรอกแยกทีละ slot"}
             </Button>
           ) : null}
-        </div>
+        </div>}
         {replacing ? (
           <Notice variant="warning">มี {replacing} slot ที่แนบหลักฐานไว้แล้ว จะถูกแทนที่ด้วยรูปนี้</Notice>
         ) : null}
@@ -1140,15 +1170,23 @@ function UploadDialog({ slots, onClose, step }: { slots: ProofSlot[]; onClose: (
   );
 }
 
-/** กรอก / แก้ยอด GMV ของ slot (ไม่ต้องอัปรูป ใช้ได้ทุก slot รวม Mc ประจำ) */
-function GmvDialog({ slot, onClose }: { slot: ProofSlot; onClose: (saved: boolean) => void }) {
+/**
+ * กรอก / แก้ยอด GMV ของ slot (ไม่ต้องอัปรูป ใช้ได้ทุก slot รวม Mc ประจำ)
+ *   ยอดจากไฟล์เจาะไลฟ์ (source) = ยอดของคิวนั้นเลย ไม่มีติ๊กหักยอดสะสม · แก้แล้วไฟล์ไม่เขียนทับ · ล้างช่อง = กลับไปใช้ยอดจากไฟล์
+ */
+function GmvDialog({ slot: given, onClose }: { slot: ProofSlot; onClose: (saved: boolean) => void }) {
+  const source = given.gmv?.source ?? null;
+  const slot = source ? { ...given, gmvBefore: null } : given;
+  const waiting = isTrendPlatform(slot.platform) && !slot.gmv;
   const toast = useToast();
   const [draft, setDraft] = useState<GmvDraft>(() => draftOf(slot));
   const [busy, setBusy] = useState(false);
   const result = previewGmv([slot], { [slot.mcSlotId]: draft }).get(slot.mcSlotId);
+  // ยอดจากไฟล์ กดบันทึกทั้งที่ไม่ได้แก้ = ไม่ต้องเปลี่ยนเป็น "แก้เอง"
+  const unchanged = source === "trend" && result?.gmv === slot.gmv?.value;
 
   async function save() {
-    if (result?.error) return;
+    if (result?.error || unchanged) return;
     setBusy(true);
     try {
       const res = await api<{ message: string; warning?: string }>("/api/proofs", { items: [{ id: slot.mcSlotId, ...draft }] }, "PATCH");
@@ -1177,10 +1215,21 @@ function GmvDialog({ slot, onClose }: { slot: ProofSlot; onClose: (saved: boolea
           · ถ้ากรอกแยก ให้แก้ GMV ของ {slot.gmvCoveredBy} เป็นยอดสะสมจากแดชบอร์ดแล้วติ๊ก &quot;หักยอดสะสม&quot; ด้วย ไม่งั้นยอดจะนับซ้ำ
         </Notice>
       ) : null}
+      {source ? (
+        <Notice variant={source === "trend" ? "info" : "warning"} className="my-0 text-xs">
+          {source === "trend"
+            ? <>ยอดนี้มาจากไฟล์เจาะไลฟ์{slot.gmv?.input ? <> (เดิมกรอกไว้ {fmtTyped(slot.gmv.input)})</> : null} · ถ้าแก้ ระบบจะใช้ตัวเลขที่แก้ ไม่ดึงจากไฟล์กับคิวนี้อีก</>
+            : <>ยอดนี้แก้เอง ระบบไม่ได้ใช้ยอดจากไฟล์เจาะไลฟ์ · ลบตัวเลขออกให้ว่างแล้วบันทึก = กลับไปใช้ยอดจากไฟล์</>}
+        </Notice>
+      ) : waiting ? (
+        <Notice className="my-0 text-xs">
+          ปกติไม่ต้องกรอก อัปโหลดไฟล์เจาะไลฟ์แล้วยอดขึ้นเองทุกคิว · กรอกไว้ก่อนได้ถ้ายังไม่มีไฟล์ มีไฟล์เมื่อไหร่ระบบใช้ยอดจากไฟล์แทน
+        </Notice>
+      ) : null}
       <GmvField slot={slot} draft={draft} result={result} before={slot.gmvBefore} disabled={busy} showSlot={false} onChange={setDraft} />
       <DialogActions>
         <Button variant="outline" size="lg" disabled={busy} onClick={() => onClose(false)}>ยกเลิก</Button>
-        <Button size="lg" disabled={busy || !!result?.error} onClick={save}>{busy ? "กำลังบันทึก..." : "บันทึก GMV"}</Button>
+        <Button size="lg" disabled={busy || !!result?.error || unchanged} onClick={save}>{busy ? "กำลังบันทึก..." : "บันทึก GMV"}</Button>
       </DialogActions>
     </AppDialog>
   );

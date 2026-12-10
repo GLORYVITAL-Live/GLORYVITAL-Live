@@ -1355,7 +1355,7 @@ function SumTable({ data, type, rows: all, onChanged }: { data: OwnerSummary; ty
                     </TableCell>
                   )}
                   <TableCell
-                    title={gmv.count ? `กรอก GMV แล้ว ${gmv.count}/${items.length} slot` : "ยังไม่ได้กรอก GMV"}
+                    title={gmv.count ? `มี GMV แล้ว ${gmv.count}/${items.length} slot` : "ยังไม่มี GMV"}
                     className={num_}
                   >
                     {gmv.count ? fmtGmv(gmv.total) : "–"}
@@ -1439,7 +1439,7 @@ function SumTable({ data, type, rows: all, onChanged }: { data: OwnerSummary; ty
                                 : <span className="font-semibold text-destructive">ยังไม่มีหลักฐาน</span>}
                               {d.gmv !== null ? <span className="font-semibold tabular-nums">GMV {fmtGmv(d.gmv)}</span>
                                 : d.gmvCoveredBy ? <span className="text-success">GMV รวมในคิว {d.gmvCoveredBy}</span>
-                                  : <span className="text-muted-foreground">ยังไม่ได้กรอก GMV</span>}
+                                  : <span className="text-muted-foreground">ยังไม่มี GMV</span>}
                             </li>
                           ))}
                         </ul>

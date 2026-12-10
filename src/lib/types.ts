@@ -3,6 +3,7 @@ import type { LiveSession } from "@/lib/live-stats";
 import type { LiveTeam } from "@/lib/live-team";
 import type { MyQuota } from "@/lib/mc-quota";
 import type { McnClaim } from "@/lib/mcn-calc";
+import type { GmvSource } from "@/lib/trend-gmv";
 
 export type Role = "mc" | "admin" | "owner";
 
@@ -513,11 +514,13 @@ export type ProofInfo = {
   driveFolderUrl: string | null; // โฟลเดอร์ของ Mc เดือนนั้นใน Drive (รวมหลักฐานทั้งเดือนของคนนั้น)
 };
 
-/** ยอด GMV ของ slot (เก็บที่ mc_slots กรอกได้ทุก slot ไม่ต้องมีหลักฐาน) */
+/** ยอด GMV ของ slot (เก็บที่ mc_slots · TikTok ดึงจากไฟล์เจาะไลฟ์ · Shopee / Facebook Live กรอกเอง) */
 export type SlotGmv = {
   value: number; // ยอดของ slot นี้ (หักยอดของ slot ก่อนหน้าแล้ว)
   input: string | null; // ที่พิมพ์ไว้ (บวก/ลบกันได้)
   minus: number | null; // ยอดสะสมของ slot ก่อนหน้าที่ระบบหักให้อัตโนมัติ
+  /** trend = ดึงจากไฟล์เจาะไลฟ์ (input / minus = ที่เคยกรอกไว้ ไม่ได้ใช้) · manual = Owner แก้เองหลังดึง · null = กรอกเอง */
+  source: GmvSource | null;
 };
 
 /** slot ในหน้าหลักฐานไลฟ์ (slot ของ Mc ที่มีคนไลฟ์และไม่ถูกยกเลิก) */

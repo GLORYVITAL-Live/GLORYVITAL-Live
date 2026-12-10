@@ -1,6 +1,6 @@
 import "server-only";
 import { slotPlatformOf } from "@/lib/campaign-data";
-import { fetchAll } from "@/lib/data";
+import { fetchAll, gmvSources } from "@/lib/data";
 import { platformLabel } from "@/lib/platform";
 import { LIVE_OWNER_OURS } from "@/lib/live-owners";
 import { crewKey, type LiveCrew } from "@/lib/live-stats";
@@ -19,10 +19,10 @@ type SlotRow = {
   platform: string; live_date: string; start_time: string; end_time: string; starts_at: string; ends_at: string;
   person: { name: string } | null;
 };
-type McRow = SlotRow & { campaign: string | null; gmv: number | string | null };
+type McRow = SlotRow & { id: number; campaign: string | null; gmv: number | string | null };
 type AgencyRow = { agency: string; platform: string; live_date: string; start_time: string; end_time: string };
-/** ช่วงที่ไลฟ์ (slot ของเรา / แพลนในเว็บ) ที่ใช้จับคู่ · admin = null คือแพลนกลุ่มภายนอก · gmv = ที่ Mc กรอกใน slot */
-type Hit = { startMs: number; endMs: number; start: string; end: string; mc: string; admin: string | null; campaign: string; gmv: number | null };
+/** ช่วงที่ไลฟ์ (slot ของเรา / แพลนในเว็บ) ที่ใช้จับคู่ · admin = null คือแพลนกลุ่มภายนอก (id = null) · gmv = ยอดที่บันทึกไว้ใน slot */
+type Hit = { id: number | null; startMs: number; endMs: number; start: string; end: string; mc: string; admin: string | null; campaign: string; gmv: number | null };
 
 const MIN_OVERLAP_MS = 10 * 60_000;
 const hm = (t: string) => t.slice(0, 5);
@@ -46,7 +46,7 @@ function names(list: { name: string; start: string; end: string }[]) {
 async function loadHits(db: ReturnType<typeof createAdminClient>, dayFrom: string, dayTo: string) {
   const [mcRows, adminRows, agencyRows] = await Promise.all([
     fetchAll<McRow>((a, b) =>
-      db.from("mc_slots").select("platform, live_date, start_time, end_time, starts_at, ends_at, campaign, gmv, person:staff!mc_id(name)")
+      db.from("mc_slots").select("id, platform, live_date, start_time, end_time, starts_at, ends_at, campaign, gmv, person:staff!mc_id(name)")
         .eq("is_cancelled", false).gte("live_date", dayFrom).lte("live_date", dayTo).order("id").range(a, b) as never),
     fetchAll<SlotRow>((a, b) =>
       db.from("admin_slots").select("platform, live_date, start_time, end_time, starts_at, ends_at, person:staff!admin_id(name)")
@@ -64,14 +64,14 @@ async function loadHits(db: ReturnType<typeof createAdminClient>, dayFrom: strin
   };
   for (const r of mcRows) {
     push(r.platform, {
-      startMs: Date.parse(r.starts_at), endMs: Date.parse(r.ends_at), start: hm(r.start_time), end: hm(r.end_time),
+      id: Number(r.id), startMs: Date.parse(r.starts_at), endMs: Date.parse(r.ends_at), start: hm(r.start_time), end: hm(r.end_time),
       mc: r.person?.name ? `Mc ${r.person.name}` : "Mc ว่าง", admin: admins.get(slotKey(r)) || "Admin ว่าง", campaign: (r.campaign ?? "").trim(),
       gmv: r.gmv === null ? null : Number(r.gmv),
     });
   }
   for (const r of agencyRows) {
     const { startMs, endMs } = spanMs({ date: r.live_date, platform: r.platform, start: hm(r.start_time), end: hm(r.end_time) });
-    push(r.platform, { startMs, endMs, start: hm(r.start_time), end: hm(r.end_time), mc: agencyLabel(r.agency), admin: null, campaign: "", gmv: null });
+    push(r.platform, { id: null, startMs, endMs, start: hm(r.start_time), end: hm(r.end_time), mc: agencyLabel(r.agency), admin: null, campaign: "", gmv: null });
   }
   return byPlatform;
 }
@@ -83,11 +83,15 @@ async function loadHits(db: ReturnType<typeof createAdminClient>, dayFrom: strin
 export async function sessionSlots(platform: string, accountId: string, fromMs: number, toMs: number): Promise<TrendSlot[]> {
   const ch = slotPlatformOf(platform, accountId);
   if (!ch) return [];
-  const byPlatform = await loadHits(createAdminClient(), bkkDate(fromMs - 86400_000), bkkDate(toMs + 86400_000));
+  const db = createAdminClient(), dayFrom = bkkDate(fromMs - 86400_000), dayTo = bkkDate(toMs + 86400_000);
+  const [byPlatform, sources] = await Promise.all([loadHits(db, dayFrom, dayTo), gmvSources(db, dayFrom, dayTo)]);
   return (byPlatform.get(ch.toLowerCase()) ?? [])
     .filter((h) => h.endMs > fromMs && h.startMs < toMs)
     .sort((a, b) => a.startMs - b.startMs)
-    .map((h) => ({ start: h.startMs, end: h.endMs, label: `${h.start}–${h.end}`, mc: h.mc, admin: h.admin, campaign: h.campaign, gmv: h.gmv, ours: h.admin !== null }));
+    .map((h) => ({
+      start: h.startMs, end: h.endMs, label: `${h.start}–${h.end}`, mc: h.mc, admin: h.admin, campaign: h.campaign, gmv: h.gmv, ours: h.admin !== null,
+      gmvSource: h.id === null ? null : sources.get(h.id) ?? null,
+    }));
 }
 
 export async function liveCrew(fromMs: number, toMs: number): Promise<Record<string, LiveCrew>> {

@@ -24,7 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 // Analytics > เจาะไลฟ์: ข้อมูลราย 30 นาทีของไลฟ์ TikTok (ไฟล์ ..._trend_stats.xlsx) — ผู้ใช้ขอ 2026-12-09 สำหรับช่องหลัก GLORY VITAL
-//   กราฟราย 30 นาที + แถบคิว Mc ใต้กราฟ · สรุปตามคิว (เทียบ GMV ที่ Mc กรอก) · รวมต่อคน · ตารางทุกคอลัมน์ในไฟล์ · ส่งออก Excel
+//   กราฟราย 30 นาที + แถบคิว Mc ใต้กราฟ · สรุปตามคิว (ยอดนี้ใช้เป็น GMV ของ Mc ในคิวนั้น ไม่ต้องกรอก) · รวมต่อคน · ตารางทุกคอลัมน์ในไฟล์ · ส่งออก Excel
 
 /** exported = มีไลฟ์นี้ในไฟล์ Export แล้ว (ยังไม่มี = ความยาว / GMV จากข้อมูลรายช่วง) */
 type Life = { accountId: string; startedAt: string; accountName: string; durationSec: number | null; gmv: number | null; updatedAt?: string; exported: boolean };
@@ -171,11 +171,11 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
       try {
         const parsed = parseTrend(f.name, readXlsx(new Uint8Array(await f.arrayBuffer())));
         if ("error" in parsed) { toast(`${f.name}: ${parsed.error}`, "error"); continue; }
-        const res = await api<{ live: Life; replaced: boolean; rows: number }>("/api/live-stats/trend", { fileName: f.name, ...parsed });
+        const res = await api<{ live: Life; replaced: boolean; rows: number; gmvSlots?: number }>("/api/live-stats/trend", { fileName: f.name, ...parsed });
         if (!res.ok) { toast(`${f.name}: ${res.message}`, "error"); continue; }
         done++;
         last = keyOf(res.live);
-        toast(`บันทึก ${res.rows} ช่วงแล้ว → ไลฟ์ ${lifeLabel(res.live)}${res.replaced ? " (แทนที่ของเดิม)" : ""}`);
+        toast(`บันทึก ${res.rows} ช่วงแล้ว → ไลฟ์ ${lifeLabel(res.live)}${res.replaced ? " (แทนที่ของเดิม)" : ""}${res.gmvSlots ? ` · GMV ของ Mc ขึ้นให้แล้ว ${res.gmvSlots} คิว` : ""}`);
       } catch (err) {
         toast(`${f.name}: ${(err as Error).message}`, "error");
       }
@@ -190,7 +190,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
     if (!pick) return;
     const yes = await confirm({
       title: "ลบข้อมูลราย 30 นาทีของไลฟ์นี้?", destructive: true, confirmText: "ลบ",
-      description: `${lifeLabel(pick)} — ลบเฉพาะข้อมูลรายช่วง ยอดไลฟ์ในไฟล์ Export ยังอยู่ อัปโหลดไฟล์ใหม่ได้ทุกเมื่อ`,
+      description: `${lifeLabel(pick)} — ลบเฉพาะข้อมูลรายช่วง ยอดไลฟ์ในไฟล์ Export ยังอยู่ · GMV ของ Mc ที่ดึงจากไฟล์นี้จะหายไปด้วย (คิวที่เคยกรอกไว้กลับไปใช้ยอดที่กรอก) · อัปโหลดไฟล์ใหม่ได้ทุกเมื่อ`,
     });
     if (!yes) return;
     const res = await api<{ deleted: number }>("/api/live-stats/trend", { account: pick.accountId, started: pick.startedAt }, "DELETE");
@@ -486,7 +486,7 @@ function TrendBody({ d, accountName, mainName, c, cmpLoading }: { d: Detail; acc
     ];
     const sumCols = order.filter((j) => cols[j].sum);
     const bySlot: Cell[][] = [
-      ["คิว", "Mc / กลุ่ม", "Admin", "นาที", "GMV/ชม.", "GMV ที่ Mc กรอก", ...(cmp ? [`GMV ${cmp.name}`, `Mc / Admin ${cmp.name}`] : []), ...sumCols.map((j) => cols[j].label)],
+      ["คิว", "Mc / กลุ่ม", "Admin", "นาที", "GMV/ชม.", "GMV ที่บันทึกในคิว", ...(cmp ? [`GMV ${cmp.name}`, `Mc / Admin ${cmp.name}`] : []), ...sumCols.map((j) => cols[j].label)],
       ...groups.map((g) => {
         const o = cmp && g.slot ? cmp.byLabel.get(g.slot.label) : undefined;
         return [
@@ -604,7 +604,7 @@ function TrendBody({ d, accountName, mainName, c, cmpLoading }: { d: Detail; acc
 
       <section className="rounded-2xl border bg-card p-3 sm:p-4">
         <h3 className="text-sm font-semibold">สรุปตามคิว</h3>
-        <p className="mb-2 text-xs text-muted-foreground">GMV จากข้อมูลราย 30 นาที เทียบกับ GMV ที่ Mc กรอกในคิว · GMV/ชม. สูงสุดเป็นตัวหนา</p>
+        <p className="mb-2 text-xs text-muted-foreground">GMV ของแต่ละคิวใช้เป็นยอดขายของ Mc ให้เลย ไม่ต้องกรอกในหน้าหลักฐานไลฟ์ · GMV/ชม. สูงสุดเป็นตัวหนา</p>
         <div className="overflow-x-auto">
           <Table className="text-sm">
             <TableHeader>
@@ -615,7 +615,7 @@ function TrendBody({ d, accountName, mainName, c, cmpLoading }: { d: Detail; acc
                 {cmp ? <TableHead className="text-right whitespace-nowrap">vs {cmp.name}</TableHead> : null}
                 <TableHead className="text-right">% ของไลฟ์</TableHead>
                 <TableHead className="text-right">GMV / ชม.</TableHead>
-                <TableHead className="text-right">Mc กรอก</TableHead>
+                <TableHead className="text-right">ยอดในคิว Mc</TableHead>
                 <TableHead className="text-right">ออเดอร์</TableHead>
                 <TableHead className="text-right">Views</TableHead>
                 <TableHead className="text-right">คลิกสินค้า</TableHead>
@@ -656,8 +656,9 @@ function TrendBody({ d, accountName, mainName, c, cmpLoading }: { d: Detail; acc
                       <TableCell className="text-right tabular-nums text-muted-foreground">{gmvAll ? `${((v / gmvAll) * 100).toFixed(1)}%` : "–"}</TableCell>
                       <TableCell className={cn("text-right tabular-nums", g.slot && rate(g) === top && "font-bold")}>{fmtMetric("baht", rate(g))}</TableCell>
                       <TableCell className="text-right tabular-nums whitespace-nowrap">
-                        {g.slot?.gmv !== null && g.slot?.gmv !== undefined ? (
+                        {g.slot?.gmvSource === "trend" ? <>{fmtMetric("baht", g.slot.gmv)}<span className="ml-1 text-success" title="ดึงจากไฟล์นี้ให้แล้ว ไม่ต้องกรอก">✓</span></> : g.slot?.gmv !== null && g.slot?.gmv !== undefined ? (
                           <>
+                            <span className="mr-1 text-xs text-muted-foreground">{g.slot.gmvSource === "manual" ? "แก้เอง" : "กรอกเอง"}</span>
                             {fmtMetric("baht", g.slot.gmv)}
                             {diff !== null ? <span className={cn("ml-1 text-xs", Math.abs(diff) > 0.1 ? "text-warning-foreground" : "text-muted-foreground")}>{diff > 0 ? "+" : ""}{(diff * 100).toFixed(0)}%</span> : null}
                           </>

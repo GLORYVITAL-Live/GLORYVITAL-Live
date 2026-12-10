@@ -8,6 +8,7 @@ import {
   resolveGmv, saveGmv,
 } from "@/lib/proofs";
 import { createAdminClient } from "@/lib/supabase/server";
+import { syncTrendGmv } from "@/lib/trend-gmv-db";
 import type { Me } from "@/lib/types";
 
 // หลักฐานไลฟ์ (หน้า "หลักฐานไลฟ์") — Admin ของ slot นั้น + Owner ที่มีสิทธิ์ฝั่ง Mc
@@ -16,7 +17,9 @@ import type { Me } from "@/lib/types";
 //   POST   form-data: file (รูป), slotIds (JSON), startedAt / endedAt ("YYYY-MM-DDTHH:mm:ss" เวลาไทย)
 //          รูปเดียวผูกได้หลาย slot (ไลฟ์ครั้งเดียวคลุมหลาย slot) slot ที่มีหลักฐานอยู่แล้วจะถูกแทนที่
 //          gmv (JSON ไม่บังคับ): [{ id, input: "205564", auto: true }] auto = หักยอดสะสมของ slot ก่อนหน้าให้
+//          (slot ที่ยอดมาจากไฟล์เจาะไลฟ์แล้ว = ไม่แตะยอด)
 //   PATCH  { items: [{ id, input, auto }] }  กรอก / แก้ยอด GMV ของ slot (ทุก slot รวม Mc ประจำ ไม่ต้องมีหลักฐาน)
+//          ยอดที่มาจากไฟล์เจาะไลฟ์ แก้ได้เฉพาะ Owner (แก้แล้วไฟล์ไม่เขียนทับ · ล้างช่อง = กลับไปใช้ยอดจากไฟล์)
 //   DELETE { id }  ลบหลักฐาน (คนที่อัปโหลด หรือ Owner ฝั่ง Mc)
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -155,7 +158,8 @@ export async function POST(request: Request) {
   // ยอด GMV ต่อ slot (ไม่บังคับ) คิดใหม่ฝั่ง server
   let gmvRaw: unknown = [];
   try { gmvRaw = JSON.parse(String(form.get("gmv") ?? "[]")); } catch {}
-  const gmv = await resolveGmv(db, parseGmvEntries(gmvRaw).filter((e) => ids.includes(e.id)));
+  const fromTrend = new Set(picked.filter((s) => s.gmv?.source).map((s) => s.mcSlotId));
+  const gmv = await resolveGmv(db, parseGmvEntries(gmvRaw).filter((e) => ids.includes(e.id) && !fromTrend.has(e.id)));
   const gmvError = gmv.find((g) => g.error);
   if (gmvError) return fail(`GMV ${picked.find((s) => s.mcSlotId === gmvError.id)?.start ?? ""}: ${gmvError.error}`);
 
@@ -230,19 +234,28 @@ export async function PATCH(request: Request) {
   const visible = (await proofSlots(r.me, dates[0], dates[dates.length - 1])).filter((s) => entries.some((e) => e.id === s.mcSlotId));
   if (visible.length !== entries.length) return fail("มี slot ที่คุณแก้ GMV ไม่ได้ (ไม่ใช่ slot ของคุณ หรือถูกยกเลิกแล้ว)", 403);
 
+  // ยอดจากไฟล์เจาะไลฟ์: Admin แก้ทับไม่ได้ (กันกรอกแบบเดิมจนยอดเพี้ยน) · Owner แก้ได้เมื่อไฟล์ไม่ตรงจริง
+  const fromTrend = new Set(visible.filter((s) => s.gmv?.source).map((s) => s.mcSlotId));
+  if (fromTrend.size && !canEditAll(r.me)) return fail("ยอดนี้มาจากไฟล์เจาะไลฟ์แล้ว ไม่ต้องกรอก · ถ้าตัวเลขไม่ถูก แจ้ง Owner ให้แก้", 403);
+
   const gmv = await resolveGmv(db, entries);
   const bad = gmv.find((g) => g.error);
   if (bad) return fail(`GMV ${visible.find((s) => s.mcSlotId === bad.id)?.start ?? ""}: ${bad.error}`);
-  const saveErr = await saveGmv(db, gmv);
+  const saveErr = await saveGmv(db, gmv, fromTrend);
   if (saveErr) return fail(saveErr, 500);
   const name = r.me.owner?.name || r.me.admin?.name || r.me.email;
   await db.from("booking_logs").insert(visible.map((s) => ({
     email: r.me.email, role: r.me.owner ? "Owner" : "Admin", name, action: `แก้ GMV: ${gmv.find((g) => g.id === s.mcSlotId)?.gmv ?? "ล้าง"}`,
     slot_table: "mc_slots", slot_id: s.mcSlotId, platform: s.platform, live_date: s.date, time_range: `${s.start}-${s.end}`, result: "สำเร็จ",
   })));
+  // ล้างช่องที่มีไฟล์เจาะไลฟ์ = กลับไปใช้ยอดจากไฟล์ทันที
+  const cleared = visible.filter((s) => gmv.some((g) => g.id === s.mcSlotId && g.gmv === null));
+  const refilled = cleared.length
+    ? await syncTrendGmv(db, Math.min(...cleared.map((s) => s.startMs)), Math.max(...cleared.map((s) => s.endMs)), { email: r.me.email, role: r.me.owner ? "Owner" : "Admin", name })
+      .catch(() => null) : null;
   const shifted = await shiftNext(db, r.me, gmv.map((g) => g.id));
   return ok({
-    message: `บันทึก GMV ${gmv.length} slot แล้ว${shifted.count ? ` · ปรับยอดของ slot ถัดไปตามให้ ${shifted.count} slot` : ""}`,
+    message: refilled?.length ? `กลับไปใช้ยอดจากไฟล์เจาะไลฟ์แล้ว ${refilled.length} slot` : `บันทึก GMV ${gmv.length} slot แล้ว${shifted.count ? ` · ปรับยอดของ slot ถัดไปตามให้ ${shifted.count} slot` : ""}`,
     warning: shifted.warning,
   });
 }

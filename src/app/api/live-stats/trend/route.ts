@@ -4,6 +4,7 @@ import { sessionSlots } from "@/lib/live-crew";
 import { cleanTrend, locateTrend, trendEnd, trendTotal, type TrendRow } from "@/lib/live-trend";
 import { createAdminClient } from "@/lib/supabase/server";
 import { trendOwner } from "@/lib/trend-access";
+import { syncTrendGmv } from "@/lib/trend-gmv-db";
 import type { Me } from "@/lib/types";
 
 // ข้อมูลราย 30 นาทีของไลฟ์ TikTok (Analytics > เจาะไลฟ์ · หน้า "เจาะไลฟ์" ของ Admin) — ไฟล์ <บัญชี>_<room id>_trend_stats.xlsx
@@ -12,6 +13,7 @@ import type { Me } from "@/lib/types";
 //   GET  ?account=<id>&started=<ISO>      ข้อมูลรายช่วงของไลฟ์นั้น + ยอดจากไฟล์ Export + คิว Mc / Admin ในช่วงไลฟ์
 //   POST { fileName, handle, roomId, columns, rows }  หาไลฟ์จากชื่อบัญชี + เลขไลฟ์ในชื่อไฟล์ แล้วบันทึก (ไลฟ์เดิม = แทนที่ · ยังไม่มีไฟล์ Export ก็ได้)
 //   DELETE { account, started }          ลบข้อมูลรายช่วงของไลฟ์นั้น (ไลฟ์ในไฟล์ Export ไม่แตะ)
+//   อัปโหลด / ลบ = GMV ของคิว Mc ในไลฟ์นั้นเปลี่ยนตาม (src/lib/trend-gmv-db.ts) หน้าหลักฐานไลฟ์ไม่ต้องกรอกเอง
 
 const PLATFORM = "TikTok";
 type SessionRow = { account_id: string; account_name: string; started_at: string; duration_sec: number; gmv: number | string; orders: number; views: number | null };
@@ -30,6 +32,12 @@ const fromTrend = (startedAt: string, columns: string[], rows: TrendRow[]) => ({
 });
 /** คนที่อัปโหลด / ลบ (log + "อัปโหลดโดย") · ใช้สิทธิ์ Data analytics = ชื่อ Owner · นอกนั้น = ชื่อ Admin */
 const byOf = (me: Me) => (trendOwner(me) ? { role: "Owner", name: me.owner?.name || me.email } : { role: "Admin", name: me.admin?.name || me.email });
+
+/** เติม GMV ของคิว Mc ในช่วงไลฟ์นี้ตามไฟล์ที่มีตอนนี้ คืนจำนวนคิวที่ยอดเปลี่ยน · พลาด = 0 (ข้อมูลรายช่วงบันทึกแล้ว รอบทุกชั่วโมงเติมให้อีกที) */
+const fillSlots = (db: ReturnType<typeof createAdminClient>, startedAt: string, columns: string[], rows: TrendRow[], me: Me) =>
+  syncTrendGmv(db, Date.parse(startedAt), trendEnd(startedAt, columns, rows), { email: me.email, ...byOf(me) })
+    .then((x) => x?.length ?? 0)
+    .catch((err) => { console.warn("เติม GMV จากเจาะไลฟ์ไม่สำเร็จ:", err); return 0; });
 
 export async function GET(request: Request) {
   const r = await requireTrend("view", "บัญชีนี้ไม่มีสิทธิ์ดูหน้าเจาะไลฟ์");
@@ -141,9 +149,10 @@ export async function POST(request: Request) {
     result: "สำเร็จ",
   });
   const own = fromTrend(startedAt, trend.columns, trend.rows);
+  const gmvSlots = await fillSlots(db, startedAt, trend.columns, trend.rows, r.me);
   return ok({
     live: { accountId, accountName, startedAt, durationSec: session?.durationSec ?? own.durationSec, gmv: session?.gmv ?? own.gmv, exported: !!session },
-    replaced: !!had, rows: trend.rows.length,
+    replaced: !!had, rows: trend.rows.length, gmvSlots,
   });
 }
 
@@ -155,6 +164,8 @@ export async function DELETE(request: Request) {
   const started = iso(typeof body?.started === "string" ? body.started : null);
   if (!account || !started) return fail("ระบุไลฟ์ที่จะลบให้ถูกต้อง");
   const db = createAdminClient();
+  const { data: old } = await db.from("live_trends").select("columns, rows")
+    .eq("platform", PLATFORM).eq("account_id", account).eq("started_at", started).maybeSingle();
   const { count, error } = await db.from("live_trends").delete({ count: "exact" })
     .eq("platform", PLATFORM).eq("account_id", account).eq("started_at", started);
   if (error) return fail(error.message, 500);
@@ -163,5 +174,7 @@ export async function DELETE(request: Request) {
     email: r.me.email, role: by.role, name: by.name,
     action: `ลบข้อมูลราย 30 นาที ไลฟ์ ${started} บัญชี ${account}`, result: count ? "สำเร็จ" : "ไม่พบข้อมูล",
   });
-  return ok({ deleted: count ?? 0 });
+  // คิวที่เคยดึงยอดจากไฟล์นี้ กลับไปใช้ยอดที่กรอกไว้เดิม (ไม่เคยกรอก = ว่าง)
+  const gmvSlots = old && count ? await fillSlots(db, started, old.columns as string[], old.rows as TrendRow[], r.me) : 0;
+  return ok({ deleted: count ?? 0, gmvSlots });
 }

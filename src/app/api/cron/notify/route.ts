@@ -8,6 +8,8 @@ import { sendReceiptReminders } from "@/lib/receipts-db";
 import { roomMonths } from "@/lib/room-sheet";
 import { syncRoomSheet } from "@/lib/room-sheet-sync";
 import { TABS } from "@/lib/sheet";
+import { createAdminClient } from "@/lib/supabase/server";
+import { syncTrendGmv } from "@/lib/trend-gmv-db";
 import { applySheetEdits, processSheetJobs, reportSyncChanges, sendSheetMismatchAlert } from "@/lib/sheet-sync";
 import { scanSlips } from "@/lib/slips-db";
 import { scanTawi } from "@/lib/tawi";
@@ -79,6 +81,8 @@ async function run() {
   // แท็บ Deal Mc ไม่ซิงค์ทั้งแท็บอัตโนมัติ (ให้เจ้าของตัดสินว่าชีตหรือเว็บถูก) แต่ตรวจทุกชั่วโมง: คนในชีตกับเว็บไม่ตรงกัน
   //   = การแก้ชีตอาจไม่เข้าเว็บ → แจ้ง Owner ฝั่ง Mc ไม่เปลี่ยนอะไรเอง · 08:00–21:59 (ผู้ใช้ขอ 2026-12-07 หลังการแก้ชีตไม่เข้าเว็บ ~42 ชม.)
   const sheetCheck = onTheHour ? await sendSheetMismatchAlert().catch(fail) : null;
+  // GMV ของคิว Mc จากไฟล์เจาะไลฟ์ 7 วันล่าสุด (อัปโหลดไฟล์ = เติมทันทีอยู่แล้ว) · รอบนี้เก็บคิวที่เปลี่ยนเวลา / เพิ่งใส่ชื่อ Mc / ไฟล์ Export มาทีหลัง
+  const trendGmv = onTheHour ? await syncTrendGmv(createAdminClient(), Date.now() - 7 * 86400_000, Date.now()).then((x) => ({ changed: x?.length ?? 0 })).catch(fail) : null;
   // ตารางห้องไลฟ์ของแอดมินประจำ (แท็บ "Live <เดือน> <ปี> (เว็บ)") เดือนนี้ + เดือนหน้า · ชั่วโมงละครั้ง เขียนเฉพาะที่เปลี่ยน
   const rooms = onTheHour
     ? await syncRoomSheet(roomMonths(Date.now()))
@@ -92,5 +96,5 @@ async function run() {
   // งานลงปฏิทินที่ค้าง (เช่น ซิงค์ทั้งแท็บแล้วได้คิวทีละเยอะ — ลงได้ครั้งละ 30) → ทยอยลงทุก 15 นาที ไม่ต้องรอ cron เช้า
   const calendar = await processCalendarJobs(30, 15_000).catch(fail);
   await pruneNotifications().catch(() => undefined);
-  return NextResponse.json({ ok: true, reminders, work, owner, weekly, receipt, slips, tawi, loans, loanLive, sheet, shopee, admin, sheetCheck, rooms, forecast, workRules, calendar });
+  return NextResponse.json({ ok: true, reminders, work, owner, weekly, receipt, slips, tawi, loans, loanLive, sheet, shopee, admin, sheetCheck, trendGmv, rooms, forecast, workRules, calendar });
 }

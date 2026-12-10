@@ -7,7 +7,7 @@ import { gmvCoverage } from "@/lib/gmv";
 import { dataHealth } from "@/lib/health";
 import { fmtDayShort, parseKey } from "@/lib/format";
 import { shopeeCrew, tiktokOnly, withLiveTeam } from "@/lib/live-team";
-import { isShopeePlatform, platformLabel } from "@/lib/platform";
+import { isShopeePlatform, isTrendPlatform, platformLabel } from "@/lib/platform";
 import { groupOfPlatform, groupOfTab, inGroup, slotGroupOf, type SlotGroup } from "@/lib/slot-scope";
 import { createAdminClient } from "@/lib/supabase/server";
 import { addDays, fmtDay, rangeText, type BookRange } from "@/lib/window";
@@ -45,7 +45,7 @@ import { addDays, fmtDay, rangeText, type BookRange } from "@/lib/window";
 
 export type NoteKind = "booked" | "cancelled" | "slot_open" | "changed" | "reminder" | "open_soon" | "proof" | "calendar" | "data" | "weekly" | "window" | "tawi" | "receipt" | "quota" | "loan" | "pay" | "training" | "work" | "test";
 /** หน้าที่เปิดเมื่อกด (guide = หน้าวิธีแชร์ปฏิทิน /guide · borrow = หน้าขอยืมของทีมอื่น · me = หน้าแรกของ Mc / Admin) */
-export type NotePage = "home" | "me" | "owner" | "mc" | "admin" | "proof" | "guide" | "equipment" | "borrow" | "stats";
+export type NotePage = "home" | "me" | "owner" | "mc" | "admin" | "proof" | "guide" | "equipment" | "borrow" | "stats" | "trend";
 export type Note = { kind: NoteKind; title: string; body: string; page?: NotePage | null; dedupe?: string };
 type Side = "mc" | "admin";
 type Table = "mc_slots" | "admin_slots";
@@ -588,6 +588,7 @@ const DAILY_HOUR = 10;
  * หลักฐานไลฟ์ / GMV ที่ยังค้าง (เกณฑ์เดียวกับหน้าแรก: slot Mc ที่จบแล้วใน 7 วัน มีคน
  *   หลักฐาน = ไม่นับ Mc ประจำ · GMV = นับยอดที่กรอกรวมไว้ใน slot ถัดไปของ Mc คนเดียวกันแล้ว)
  *   คนรับผิดชอบ = Admin ของ slot นั้น (คนที่แนบหลักฐาน / กรอก GMV ในหน้าหลักฐานไลฟ์)
+ *   ช่อง TikTok ไม่ต้องกรอก GMV (ผู้ใช้ขอ 2026-12-10): ไม่มียอด = ยังไม่มีไฟล์เจาะไลฟ์ของไลฟ์นั้น (needFile)
  */
 async function overdueWork(now: number) {
   const db = createAdminClient();
@@ -610,15 +611,21 @@ async function overdueWork(now: number) {
   })));
   const key = (x: { platform: string; starts_at: string; ends_at: string }) => `${x.platform}|${Date.parse(x.starts_at)}|${Date.parse(x.ends_at)}`;
   const adminOf = new Map((adminRes.data ?? []).map((a) => [key(a), a.admin_id as number]));
+  // คิวที่ยังไม่จบ (ช่อง|เวลาเริ่ม): คิวก่อนหน้าที่ต่อกัน = ไลฟ์ยังไม่จบ ยังโหลดไฟล์เจาะไลฟ์ไม่ได้
+  const running = new Set(assigned.filter((r) => Date.parse(r.ends_at) > now).map((r) => `${r.platform}|${Date.parse(r.starts_at)}`));
   return assigned.filter((r) => Date.parse(r.ends_at) <= now).map((r) => ({
     ...r,
     admin: adminOf.get(key(r)) ?? null,
     needProof: !r.mc?.is_salaried && !proofs.has(r.id),
-    needGmv: r.gmv === null && !covered.has(r.id),
+    needGmv: !isTrendPlatform(r.platform) && r.gmv === null && !covered.has(r.id),
+    needFile: isTrendPlatform(r.platform) && r.gmv === null && !covered.has(r.id),
+    stillLive: running.has(`${r.platform}|${Date.parse(r.ends_at)}`),
   }));
 }
 type Work = Awaited<ReturnType<typeof overdueWork>>[number];
 const missText = (w: Work) => [w.needProof ? "หลักฐาน" : "", w.needGmv ? "GMV" : ""].filter(Boolean).join(" + ");
+/** ชื่อเรื่องที่ค้างรวมกันหลายคิว (คิว TikTok ไม่ต้องกรอก GMV = เหลือแค่หลักฐาน) */
+const missTitle = (list: Work[]) => [list.some((w) => w.needProof) ? "หลักฐาน" : "", list.some((w) => w.needGmv) ? "GMV" : ""].filter(Boolean).join(" / ");
 
 /** Owner ที่ดูแลหลักฐาน / GMV (จัดการฝั่ง Mc ได้ หรือติ๊กจัดการหลักฐานไลฟ์) */
 async function proofOwnerEmails() {
@@ -631,6 +638,7 @@ async function proofOwnerEmails() {
 /**
  * งานค้างของแต่ละคน (cron ทุก 15 นาที)
  *   หลังไลฟ์จบ ~2 ชม. ยังไม่แนบหลักฐาน / กรอก GMV → Admin ของ slot (ไลฟ์ต่อกันหลาย slot = เตือนครั้งเดียวตอนจบช่วง)
+ *   หลังจบไลฟ์ TikTok ~2 ชม. ยังไม่มีไฟล์เจาะไลฟ์ → Admin ของคิวสุดท้ายของไลฟ์คนเดียว (ไฟล์เดียวครอบทุกคิว ไม่ต้องเตือนทุกคน)
  *   ทุกวัน 10:00: ค้างเกิน 24 ชม. → Admin คนนั้น + สรุปรวมถึง Owner
  *   จันทร์ / พฤหัส 10:00: คิวยังไม่ขึ้นปฏิทิน (ยังไม่แชร์) → คนนั้น พร้อมลิงก์วิธีแชร์
  */
@@ -662,9 +670,50 @@ export async function sendWorkReminders(now = Date.now(), dryRun = false) {
     if (!email || ago < PROOF_AFTER_H * 3600_000 || ago >= 24 * 3600_000) continue;
     items.push({
       email, kind: "proof", page: "proof", dedupe: `proof:${c[c.length - 1].id}`,
-      title: `อย่าลืมแนบหลักฐาน / กรอก GMV ${missing.length} slot`,
+      title: `อย่าลืม${[missing.some((w) => w.needProof) ? "แนบหลักฐาน" : "", missing.some((w) => w.needGmv) ? "กรอก GMV" : ""].filter(Boolean).join(" / ")} ${missing.length} slot`,
       body: missing.map(line).join("\n"),
     });
+  }
+  // ---- ไฟล์เจาะไลฟ์ (GMV ของช่อง TikTok) ---- สาย = คิวช่องเดียวกันที่เวลาต่อกัน ไม่ว่า Admin คนไหน
+  const lives: Work[][] = [];
+  const last = new Map<string, Work[]>();
+  for (const w of work.filter((x) => isTrendPlatform(x.platform)).sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))) {
+    const cur = last.get(w.platform);
+    if (cur && Date.parse(cur[cur.length - 1].ends_at) === Date.parse(w.starts_at)) cur.push(w);
+    else { const c = [w]; lives.push(c); last.set(w.platform, c); }
+  }
+  const lateFiles: { slots: Work[]; admin: number | null }[] = [];
+  const liveLine = (list: Work[]) => `${slotText({ ...list[0], end_time: list[list.length - 1].end_time })} · ${list.length} คิว`;
+  for (const c of lives) {
+    const missing = c.filter((w) => w.needFile);
+    const end = c[c.length - 1], ago = now - Date.parse(end.ends_at);
+    if (!missing.length || end.stillLive) continue;
+    const admin = [...c].reverse().find((w) => w.admin)?.admin ?? null;
+    if (ago >= 24 * 3600_000) { lateFiles.push({ slots: missing, admin }); continue; }
+    const email = admin ? emails.get(admin) : undefined;
+    if (!email || ago < PROOF_AFTER_H * 3600_000) continue;
+    items.push({
+      email, kind: "proof", page: "trend", dedupe: `trend:${end.id}`,
+      title: `ยังไม่มีไฟล์เจาะไลฟ์ ${platformLabel(end.platform)}`,
+      body: `${liveLine(missing)}\nโหลดไฟล์ที่ชื่อลงท้าย _trend_stats.xlsx จาก TikTok มาอัปโหลดที่หน้าเจาะไลฟ์ · GMV ของ Mc ขึ้นเองทุกคิว ไม่ต้องกรอก`,
+    });
+  }
+  if (daily && lateFiles.length) {
+    const per = new Map<string, string[]>();
+    for (const f of lateFiles) {
+      const email = f.admin ? emails.get(f.admin) : undefined;
+      if (email) per.set(email, [...(per.get(email) ?? []), liveLine(f.slots)]);
+    }
+    const body = (lines: string[]) => lines.slice(0, 6).join("\n") + (lines.length > 6 ? `\nและอีก ${lines.length - 6} ไลฟ์` : "");
+    for (const [email, lines] of per) {
+      items.push({ email, kind: "proof", page: "trend", dedupe: `trendday:${today}`, title: `[ค้าง] ไฟล์เจาะไลฟ์เกิน 24 ชม. ${lines.length} ไลฟ์`, body: body(lines) });
+    }
+    for (const email of await proofOwnerEmails()) {
+      items.push({
+        email, kind: "proof", page: "trend", dedupe: `trendowner:${today}`,
+        title: `ไฟล์เจาะไลฟ์ค้างเกิน 24 ชม. ${lateFiles.length} ไลฟ์ (GMV ของ Mc ยังไม่ขึ้น)`, body: body(lateFiles.map((f) => liveLine(f.slots))),
+      });
+    }
   }
   if (daily && late.length) {
     // Admin แต่ละคน
@@ -676,7 +725,7 @@ export async function sendWorkReminders(now = Date.now(), dryRun = false) {
     for (const [email, mine] of per) {
       items.push({
         email, kind: "proof", page: "proof", dedupe: `proofday:${today}`,
-        title: `[ค้าง] หลักฐาน / GMV เกิน 24 ชม. ${mine.length} slot`,
+        title: `[ค้าง] ${missTitle(mine)}เกิน 24 ชม. ${mine.length} slot`,
         body: mine.slice(0, 6).map(line).join("\n") + (mine.length > 6 ? `\nและอีก ${mine.length - 6} slot` : ""),
       });
     }
@@ -691,7 +740,7 @@ export async function sendWorkReminders(now = Date.now(), dryRun = false) {
     for (const email of await proofOwnerEmails()) {
       items.push({
         email, kind: "proof", page: "home", dedupe: `proofowner:${today}`,
-        title: `หลักฐาน / GMV ค้างเกิน 24 ชม. ${late.length} slot`,
+        title: `${missTitle(late)}ค้างเกิน 24 ชม. ${late.length} slot`,
         body: [...byAdmin].sort((a, b) => b[1] - a[1]).map(([n, k]) => `${n}: ${k} slot`).join("\n"),
       });
     }

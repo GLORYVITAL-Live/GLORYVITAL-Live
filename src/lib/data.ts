@@ -11,6 +11,7 @@ import type { Board } from "@/lib/live-team";
 import { createAdminClient } from "@/lib/supabase/server";
 import { isTestAccount } from "@/lib/staff-check";
 import { addDays, bookRange, cleanWindow, periodFor, windowEnding, windowNotice } from "@/lib/window";
+import type { GmvSource } from "@/lib/trend-gmv";
 import type { BookingLimits, MyItem, OpenSlot, OwnerDetail, OwnerPerson, OwnerSummary, ProofInfo, SlotGmv } from "@/lib/types";
 
 type Db = ReturnType<typeof createAdminClient>;
@@ -86,18 +87,35 @@ type ProofRow = {
 const numOrNull = (v: number | string | null | undefined) => (v === null || v === undefined || v === "" ? null : Number(v));
 
 /**
- * ยอด GMV ของ slot ของ Mc ในช่วงวันที่: Map<mc_slot_id, GMV> (เฉพาะ slot ที่กรอกแล้ว)
+ * ที่มาของ GMV ที่ไม่ได้กรอกเอง: Map<mc_slot_id, "trend" ดึงจากไฟล์เจาะไลฟ์ | "manual" Owner แก้เองหลังดึง>
+ *   ยังไม่ได้รัน SQL 20261212000000_trend_gmv = ว่าง (ถือว่ากรอกเองทั้งหมด เหมือนเดิม)
+ */
+export async function gmvSources(db: Db, first: string, last: string) {
+  type Row = { id: number; gmv_source: GmvSource };
+  const rows = await fetchAll<Row>((from, to) =>
+    db.from("mc_slots").select("id, gmv_source").not("gmv_source", "is", null).gte("live_date", first).lte("live_date", last)
+      .order("id").range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: unknown }>).catch(() => [] as Row[]);
+  return new Map(rows.map((r) => [Number(r.id), r.gmv_source]));
+}
+
+/**
+ * ยอด GMV ของ slot ของ Mc ในช่วงวันที่: Map<mc_slot_id, GMV> (เฉพาะ slot ที่มียอดแล้ว)
  *   ยังไม่ได้รัน SQL 20261016000000_proof_gmv = ว่าง (หน้าอื่นใช้งานได้ตามเดิม)
  */
 export async function gmvBySlot(db: Db, first: string, last: string) {
   const map = new Map<number, SlotGmv>();
   type Row = { id: number; gmv: number | string | null; gmv_input: string | null; gmv_minus: number | string | null };
   try {
-    const rows = await fetchAll<Row>((from, to) =>
-      db.from("mc_slots").select("id, gmv, gmv_input, gmv_minus")
-        .not("gmv", "is", null).gte("live_date", first).lte("live_date", last)
-        .order("id").range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: unknown }>);
-    for (const r of rows) map.set(Number(r.id), { value: Number(r.gmv), input: r.gmv_input ?? null, minus: numOrNull(r.gmv_minus) });
+    const [rows, sources] = await Promise.all([
+      fetchAll<Row>((from, to) =>
+        db.from("mc_slots").select("id, gmv, gmv_input, gmv_minus")
+          .not("gmv", "is", null).gte("live_date", first).lte("live_date", last)
+          .order("id").range(from, to) as unknown as PromiseLike<{ data: Row[] | null; error: unknown }>),
+      gmvSources(db, first, last),
+    ]);
+    for (const r of rows) {
+      map.set(Number(r.id), { value: Number(r.gmv), input: r.gmv_input ?? null, minus: numOrNull(r.gmv_minus), source: sources.get(Number(r.id)) ?? null });
+    }
   } catch (err) {
     console.warn("โหลดยอด GMV ไม่สำเร็จ (รัน SQL 20261016000000_proof_gmv แล้วหรือยัง?):", (err as { message?: string })?.message ?? err);
   }
