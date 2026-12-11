@@ -134,6 +134,12 @@ export const MODES = {
  *   + CEO Live (บัญชี Marketing — Owner ดูได้ที่แท็บ CEO Live ในหน้าสถิติไลฟ์) + เทรนนิ่ง (ทุกคน)
  */
 type Page = Role | "home" | "me" | "proof" | "stats" | "trend" | "claim" | "plan" | "ceo" | "equipment" | "training" | "borrow";
+/** หน้า "ค่ารถ" ของคนดูแลพร็อพ / ชุด (ติ๊กจัดการอุปกรณ์): ส่งบิลของที่ซื้อได้ด้วย จึงใช้ชื่อ "ใบเบิก" */
+const CLAIM_BUY = {
+  sub: "Claim", title: "ใบเบิก", label: "ใบเบิก",
+  hint: "ส่งบิลค่ารถกลับบ้านหลังไลฟ์ดึก และบิลชุด / พร็อพ / ของที่ซื้อมาใช้ไลฟ์ · ค่ารถช่วงเช้าของคิว 07:30 เว็บคิดให้เอง",
+  rule: "",
+};
 /** ลำดับในเมนูเลือกหน้า */
 const PAGE_ORDER: Page[] = ["home", "me", "owner", "stats", "ceo", "plan", "mc", "admin", "proof", "trend", "claim", "equipment", "borrow", "training"];
 /** ชื่อสั้น + ไอคอนในแถบเมนู */
@@ -343,14 +349,15 @@ function Shell({ me }: { me: Me | null }) {
     history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : "") + location.hash);
   }, [pageKey]);
 
-  const mode = page ? MODES[page] : null;
+  const modeOf = (p: Page) => (p === "claim" && claim.buy ? CLAIM_BUY : MODES[p]);
+  const mode = page ? modeOf(page) : null;
   useEffect(() => {
     document.title = mode ? `${mode.title} | GLORY VITAL` : "GLORY VITAL Live";
   }, [mode]);
 
   function setRole(next: Page) {
     writeLocal(ROLE_KEY, next);
-    toast(`ไปที่ ${next === "me" ? mineTitle : MODES[next].label} แล้ว`);
+    toast(`ไปที่ ${next === "me" ? mineTitle : modeOf(next).label} แล้ว`);
   }
 
   // จากหน้าแรก: ไปหน้าที่เกี่ยวข้อง (หน้าเจ้าของ เปิดแท็บที่ต้องการ)
@@ -429,7 +436,7 @@ function Shell({ me }: { me: Me | null }) {
   const bottomNav = showNav && role !== "mc" && role !== "admin";
   // หน้าแรกของ Mc / Admin ที่เป็น Owner ด้วย (มีหน้าแรกของเจ้าของอยู่แล้ว) = "งานของฉัน"
   const mineTitle = pages.includes("home") ? "งานของฉัน" : MODES.me.title;
-  const navLabel = (p: Page) => p === "me" ? mineTitle : `${PAGE_SHORT[p]}${(p === "mc" || p === "admin") && isPreview(me, p) ? " (ดู)" : ""}`;
+  const navLabel = (p: Page) => p === "me" ? mineTitle : p === "claim" ? modeOf(p).label : `${PAGE_SHORT[p]}${(p === "mc" || p === "admin") && isPreview(me, p) ? " (ดู)" : ""}`;
 
   // ป้ายตัวเลขงานค้างบนเมนู + เมนูด้านซ้ายบนจอคอม (ตั้งแต่ 1024px · ย่อได้ จำไว้ในเครื่อง)
   const { badges, live } = useBadges(registered && showNav, page);
@@ -597,7 +604,7 @@ function Shell({ me }: { me: Me | null }) {
           role={homeRole} roles={homeRoles} onRole={(r) => writeLocal(HOME_ROLE_KEY, r)}
           onOpenMine={() => setMyOpen(true)} onOpenRules={() => setRulesManual(true)}
           onGo={(p) => { writeLocal(ROLE_KEY, p); window.scrollTo({ top: 0 }); }}
-          canBook={homeCanBook} proofCount={badges.proof ?? 0} onClaim={homeRole === "admin" ? openClaim : undefined}
+          canBook={homeCanBook} proofCount={badges.proof ?? 0} onClaim={homeRole === "admin" ? openClaim : undefined} claimBuy={claim.buy}
         />
       ) : null}
       {me && registered && page === "proof" ? <ProofPage onTrend={openTrend} /> : null}

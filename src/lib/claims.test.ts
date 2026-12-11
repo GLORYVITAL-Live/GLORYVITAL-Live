@@ -67,12 +67,18 @@ describe("สิทธิ์ + ตรวจข้อมูลที่ส่ง�
   const admin = (isExtra: boolean) => ({ id: 7, name: "เอ", isExtra, platform: "tiktok" as const });
   const owner = (o: object) => ({ id: 1, name: "โอ", mc: true, admin: true, proofs: true, analytics: true, plan: true, see: { mc: true, admin: true, proofs: true, analytics: true, plan: true }, ...o }) as never;
   test("Owner จัดการได้ · Admin ประจำของตัวเอง · Admin เสริม / Owner ดูอย่างเดียว / เฉพาะ Shopee ไม่ได้", () => {
-    expect(claimAccess({ admin: null, owner: owner({}) })).toEqual({ manage: true, mine: null });
-    expect(claimAccess({ admin: admin(false), owner: null })).toEqual({ manage: false, mine: 7 });
-    expect(claimAccess({ admin: admin(true), owner: null })).toEqual({ manage: false, mine: null });
-    expect(claimAccess({ admin: null, owner: owner({ mc: false, admin: false }) }).manage).toBe(false);
-    expect(claimAccess({ admin: null, owner: owner({ platform: "shopee" }) }).manage).toBe(false);
-    expect(claimAccess(null)).toEqual({ manage: false, mine: null });
+    const equipment = false;
+    expect(claimAccess({ admin: null, owner: owner({}), equipment })).toEqual({ manage: true, mine: null, buy: true });
+    expect(claimAccess({ admin: admin(false), owner: null, equipment })).toEqual({ manage: false, mine: 7, buy: false });
+    expect(claimAccess({ admin: admin(true), owner: null, equipment })).toEqual({ manage: false, mine: null, buy: false });
+    expect(claimAccess({ admin: null, owner: owner({ mc: false, admin: false }), equipment }).manage).toBe(false);
+    expect(claimAccess({ admin: null, owner: owner({ platform: "shopee" }), equipment }).manage).toBe(false);
+    expect(claimAccess(null)).toEqual({ manage: false, mine: null, buy: false });
+  });
+  test("คนดูแลพร็อพ / ชุด (ติ๊กจัดการอุปกรณ์) ส่งบิลของที่ซื้อได้ แต่ไม่ได้จัดการทั้งเดือน · ไม่ใช่ Admin ประจำ = ไม่ได้", () => {
+    expect(claimAccess({ admin: admin(false), owner: null, equipment: true })).toEqual({ manage: false, mine: 7, buy: true });
+    expect(claimAccess({ admin: admin(true), owner: null, equipment: true }).buy).toBe(false);
+    expect(claimAccess({ admin: null, owner: owner({ platform: "shopee" }), equipment: true }).buy).toBe(false);
   });
 
   const base = { month: "2026-11", date: "2026-11-05", amount: "239", images: [P1] };
@@ -88,6 +94,9 @@ describe("สิทธิ์ + ตรวจข้อมูลที่ส่ง�
     const r = { month: "2026-11", docDate: "2026-11-12", payee: " ร้าน  ตัวอย่าง ", items: [{ name: "ชุด", amount: "440", tax: "" }, { name: "", amount: "", tax: "" }], images: [] };
     const c = cleanReceipt(r);
     expect("data" in c && [c.data.payee, c.data.company, c.data.taxKind, c.data.items]).toEqual(["ร้าน ตัวอย่าง", "GLORY VITAL", "wht", [{ name: "ชุด", amount: 440, tax: 0 }]]);
+    // Admin ส่งเอง = ต้องมีรูปบิล
+    expect(cleanReceipt(r, true)).toHaveProperty("error");
+    expect(cleanReceipt({ ...r, images: [P1] }, true)).toHaveProperty("data");
     for (const bad of [{ payee: "" }, { docDate: "" }, { items: [] }, { items: [{ name: "", amount: 5 }] }, { items: [{ name: "ก", amount: "" }] }, { items: [{ name: "ก", amount: 5, tax: 6 }] }]) {
       expect(cleanReceipt({ ...r, ...bad })).toHaveProperty("error");
     }
@@ -127,7 +136,7 @@ describe("ไฟล์ Word", () => {
       people, travel, rides: [ride(1, 1, "เอ", "2026-11-02", 102, [P1])], mornings: [morning(1, "2026-11-09")],
       receipts: [{
         id: 1, month: "2026-11", docDate: "2026-11-12", payee: "ร้าน <A&B>", taxId: "", address: "", phone: "", company: "GLORY VITAL", taxKind: "vat",
-        items: [{ name: "การ์ด", amount: 523.36, tax: 36.64 }], images: [{ path: P2, url: "" }], updatedBy: "",
+        items: [{ name: "การ์ด", amount: 523.36, tax: 36.64 }], images: [{ path: P2, url: "" }], updatedBy: "", sender: "",
       }],
     }, (p) => img[p]);
     expect(sections.map((s) => [s.head.payee, receiptTotal(s)])).toEqual([["เอ", 152], ["ร้าน <A&B>", 560]]);

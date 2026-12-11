@@ -30,6 +30,7 @@ const dayText = (d: string) => fmtDayMonth.format(parseKey(d));
  * ใบเบิกประจำเดือน (ผู้ใช้ขอ 2026-12-11 · แบบฟอร์ม "ใบรับเงิน AC-001" ในไฟล์ เอกสารเบิก November2026)
  *   Owner (หน้าเจ้าของ > ใบเบิก): ค่ารถ Admin ทั้งทีม + ใบรับเงินของที่ซื้อ → ดาวน์โหลดเป็นไฟล์ Word ไฟล์เดียว
  *   Admin ประจำ (เมนู "ค่ารถ"): ส่งบิลค่ารถของตัวเอง เห็นเฉพาะของตัวเอง
+ *   คนดูแลพร็อพ / ชุด (ติ๊กจัดการอุปกรณ์ · เมนูชื่อ "ใบเบิก"): ส่งบิลของที่ซื้อได้ด้วย เห็นเฉพาะที่ตัวเองส่ง
  */
 export function ClaimPage() {
   const [month, setMonth] = useState(() => monthKey());
@@ -191,15 +192,7 @@ function Manage({ data, onChange }: { data: ClaimsResponse; onChange: () => void
           <ol className="divide-y">
             {data.receipts.map((r, i) => (
               <li key={r.id} className="flex items-center gap-2 px-4 py-2.5">
-                <button type="button" onClick={() => setReceipt(r)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  <Thumb image={r.images[0]} count={r.images.length} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-semibold">{r.payee}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{dayText(r.docDate)} · {r.items.map((x) => x.name).join(", ")}</span>
-                    {r.images.length ? null : <NoBill />}
-                  </span>
-                  <span className="font-semibold tabular-nums">฿{baht(receiptTotal(r))}</span>
-                </button>
+                <ReceiptButton receipt={r} onPick={setReceipt} sender />
                 <span className="flex shrink-0 flex-col">
                   <Button variant="ghost" size="icon-sm" aria-label={`เลื่อน ${r.payee} ขึ้น`} disabled={busy || i === 0} onClick={() => move(i, -1)}><ArrowUpIcon /></Button>
                   <Button variant="ghost" size="icon-sm" aria-label={`เลื่อน ${r.payee} ลง`} disabled={busy || i === data.receipts.length - 1} onClick={() => move(i, 1)}><ArrowDownIcon /></Button>
@@ -221,7 +214,9 @@ function Manage({ data, onChange }: { data: ClaimsResponse; onChange: () => void
 
 function Mine({ data, onChange }: { data: ClaimsResponse; onChange: () => void }) {
   const [ride, setRide] = useState<RideEdit | null>(null);
+  const [receipt, setReceipt] = useState<ClaimReceipt | "new" | null>(null);
   const me = travelPeople(data)[0];
+  const travel = me?.total ?? 0, bought = round2(data.receipts.reduce((a, r) => a + receiptTotal(r), 0));
   return (
     <>
       <Section
@@ -239,8 +234,24 @@ function Mine({ data, onChange }: { data: ClaimsResponse; onChange: () => void }
           <div className="px-4 pb-3"><Mornings slots={data.mornings} rate={data.travel.rate} skip={data.travel.skip} /></div>
         </Section>
       ) : null}
-      {me ? <p className="mt-3 px-1 text-right text-sm">รวมเดือนนี้ <strong className="text-lg tabular-nums">฿{baht(me.total)}</strong></p> : null}
+      {data.buy ? (
+        <Section
+          title="ของที่ซื้อ" sub="ชุด / พร็อพ / ของใช้ไลฟ์ที่ออกเงินไปก่อน · ร้านละ 1 บิล แนบรูปบิลหรือหน้าคำสั่งซื้อ"
+          action={<Button onClick={() => setReceipt("new")}><PlusIcon />ส่งบิล</Button>}
+        >
+          {data.receipts.length ? (
+            <ul className="divide-y">{data.receipts.map((r) => <li key={r.id} className="flex px-4 py-2.5"><ReceiptButton receipt={r} onPick={setReceipt} /></li>)}</ul>
+          ) : <p className="px-4 py-6 text-center text-sm text-muted-foreground">ยังไม่ได้ส่งบิลของที่ซื้อเดือนนี้</p>}
+        </Section>
+      ) : null}
+      {travel + bought ? (
+        <p className="mt-3 px-1 text-right text-sm">
+          {travel && bought ? <span className="mr-2 text-xs text-muted-foreground tabular-nums">ค่ารถ {baht(travel)} + ของที่ซื้อ {baht(bought)}</span> : null}
+          รวมเดือนนี้ <strong className="text-lg tabular-nums">฿{baht(travel + bought)}</strong>
+        </p>
+      ) : null}
       {ride ? <RideDialog data={data} edit={ride} onClose={(changed) => { setRide(null); if (changed) onChange(); }} /> : null}
+      {receipt ? <ReceiptDialog data={data} receipt={receipt === "new" ? null : receipt} onClose={(changed) => { setReceipt(null); if (changed) onChange(); }} /> : null}
     </>
   );
 }
@@ -258,6 +269,22 @@ function Thumb({ image, count }: { image?: ClaimImage; count: number }) {
         : <ImageIcon className="size-4" aria-hidden />}
       {count > 1 ? <span className="absolute right-0 bottom-0 rounded-tl-md bg-foreground/80 px-1 text-[10px] font-semibold text-background">{count}</span> : null}
     </span>
+  );
+}
+
+/** ใบรับเงิน 1 ใบในรายการ (กดเพื่อแก้) · sender = บอกว่าใครส่ง (มุมมอง Owner) */
+function ReceiptButton({ receipt: r, onPick, sender }: { receipt: ClaimReceipt; onPick: (r: ClaimReceipt) => void; sender?: boolean }) {
+  return (
+    <button type="button" onClick={() => onPick(r)} className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <Thumb image={r.images[0]} count={r.images.length} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold">{r.payee}</span>
+        <span className="block truncate text-xs text-muted-foreground">{dayText(r.docDate)} · {r.items.map((x) => x.name).join(", ")}</span>
+        {sender && r.sender ? <span className="block truncate text-xs font-medium text-tint-foreground">{r.sender} ส่ง</span> : null}
+        {r.images.length ? null : <NoBill />}
+      </span>
+      <span className="font-semibold tabular-nums">฿{baht(receiptTotal(r))}</span>
+    </button>
   );
 }
 
@@ -536,7 +563,8 @@ function ReceiptDialog({ data, receipt, onClose }: { data: ClaimsResponse; recei
 
   async function save() {
     if (!f.payee.trim()) return toast("กรุณาใส่ชื่อผู้รับเงิน (จ่ายเงินให้)", "error");
-    if (!f.docDate) return toast("กรุณาเลือกวันที่ในใบรับเงิน", "error");
+    if (!f.docDate) return toast(data.manage ? "กรุณาเลือกวันที่ในใบรับเงิน" : "กรุณาเลือกวันที่ซื้อ", "error");
+    if (!data.manage && !pics.pics.length) return toast("กรุณาแนบรูปบิลอย่างน้อย 1 รูป", "error");
     setBusy(true);
     try {
       const images = await pics.upload();
@@ -567,16 +595,19 @@ function ReceiptDialog({ data, receipt, onClose }: { data: ClaimsResponse; recei
 
   return (
     <AppDialog
-      open onClose={() => onClose()} busy={busy} title={receipt ? "แก้ใบรับเงิน" : "เพิ่มใบรับเงิน"}
-      description={receipt?.updatedBy ? `บันทึกล่าสุดโดย ${receipt.updatedBy}` : undefined}
+      open onClose={() => onClose()} busy={busy} title={data.manage ? (receipt ? "แก้ใบรับเงิน" : "เพิ่มใบรับเงิน") : receipt ? "บิลของที่ซื้อ" : "ส่งบิลของที่ซื้อ"}
+      description={receipt ? [receipt.sender && data.manage ? `${receipt.sender} ส่ง` : "", receipt.updatedBy ? `บันทึกล่าสุดโดย ${receipt.updatedBy}` : ""].filter(Boolean).join(" · ") || undefined : undefined}
     >
       <DialogBody className="space-y-3 text-sm">
         <div className="grid gap-3 sm:grid-cols-[1fr_11rem]">
           <Field label="จ่ายเงินให้ (ผู้ขาย / ผู้ให้บริการ)">
             {(id) => <Input id={id} list={listId} value={f.payee} onChange={(e) => pickPayee(e.target.value)} placeholder="ชื่อร้านในบิล" autoComplete="off" />}
           </Field>
-          <Field label="วันที่ในใบรับเงิน">{() => <DatePicker aria-label="วันที่ในใบรับเงิน" value={f.docDate} onChange={set("docDate")} className="w-full" />}</Field>
+          <Field label={data.manage ? "วันที่ในใบรับเงิน" : "วันที่ซื้อ"}>{() => <DatePicker aria-label="วันที่ในใบรับเงิน" value={f.docDate} onChange={set("docDate")} className="w-full" />}</Field>
         </div>
+        {f.docDate && f.docDate.slice(0, 7) !== f.month ? (
+          <p className="rounded-md border border-warning-border bg-warning px-2 py-1.5 text-xs text-warning-foreground">บิลวันที่ {dayText(f.docDate)} จะอยู่ในใบเบิกเดือน {monthLabel(f.month)}</p>
+        ) : null}
         <datalist id={listId}>{data.payees.map((p) => <option key={p.payee} value={p.payee} />)}</datalist>
 
         <fieldset>
@@ -606,8 +637,8 @@ function ReceiptDialog({ data, receipt, onClose }: { data: ClaimsResponse; recei
                     <Field label={<span className="text-xs font-normal text-muted-foreground">{TAX_LABEL[taxKind]}</span>}>{(id) => <Input id={id} inputMode="decimal" value={i.tax} onChange={(e) => setItem(i.key, { tax: e.target.value })} placeholder="ไม่มี" />}</Field>
                     <p className="pb-1 text-right"><span className="block text-xs text-muted-foreground">สุทธิ</span><strong className="tabular-nums">{net === null ? "–" : baht(net)}</strong></p>
                   </div>
-                  {/* ใส่ภาษีแล้ว = ซ่อน (กดซ้ำจะถอด VAT ซ้อนอีกรอบ) */}
-                  {i.tax.trim() ? null : (
+                  {/* ใส่ภาษีแล้ว = ซ่อน (กดซ้ำจะถอด VAT ซ้อนอีกรอบ) · หัก ณ ที่จ่าย 3% ให้เฉพาะ Owner (ซื้อของหน้าร้านไม่มีหัก กดพลาดแล้วยอดเบิกขาด) */}
+                  {i.tax.trim() || (taxKind === "wht" && !data.manage) ? null : (
                     <button type="button" onClick={() => fillTax(i)} className="mt-1.5 cursor-pointer text-xs text-primary underline-offset-2 hover:underline pointer-coarse:min-h-8">
                       {taxKind === "vat" ? "ยอดนี้รวม VAT แล้ว ถอด VAT 7% ให้" : "คิดหัก 3% ให้"}
                     </button>
@@ -634,13 +665,13 @@ function ReceiptDialog({ data, receipt, onClose }: { data: ClaimsResponse; recei
         </details>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="ได้รับเงินจากบริษัท">{(id) => <Input id={id} value={f.company} onChange={(e) => set("company")(e.target.value)} />}</Field>
-          <Field label="เบิกในเดือน">{() => <MonthField aria-label="เบิกในเดือน" value={f.month} onChange={set("month")} className="w-full" />}</Field>
+          {data.manage ? <Field label="เบิกในเดือน">{() => <MonthField aria-label="เบิกในเดือน" value={f.month} onChange={set("month")} className="w-full" />}</Field> : null}
         </div>
       </DialogBody>
       <DialogActions>
         {receipt ? <Button variant="destructive" size="lg" className="mr-auto" disabled={busy} onClick={remove}><Trash2Icon />ลบ</Button> : null}
         <Button variant="outline" size="lg" disabled={busy} onClick={() => onClose()}>ยกเลิก</Button>
-        <Button size="lg" disabled={busy} onClick={save}>{busy ? "กำลังบันทึก..." : "บันทึก"}</Button>
+        <Button size="lg" disabled={busy} onClick={save}>{busy ? "กำลังบันทึก..." : receipt || data.manage ? "บันทึก" : "ส่งบิล"}</Button>
       </DialogActions>
     </AppDialog>
   );

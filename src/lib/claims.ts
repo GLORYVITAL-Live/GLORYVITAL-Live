@@ -21,7 +21,7 @@ export type ClaimItem = { name: string; amount: number; tax: number };
 export type ClaimImage = { path: string; url: string };
 /** หัวใบรับเงิน (ช่องที่เติมในแบบฟอร์ม) */
 export type ClaimHead = { docDate: string; payee: string; taxId: string; address: string; phone: string; company: string };
-export type ClaimReceipt = ClaimHead & { id: number; month: string; taxKind: TaxKind; items: ClaimItem[]; images: ClaimImage[]; updatedBy: string };
+export type ClaimReceipt = ClaimHead & { id: number; month: string; taxKind: TaxKind; items: ClaimItem[]; images: ClaimImage[]; updatedBy: string; /** Admin ที่ส่งบิลนี้ · ว่าง = Owner เพิ่มเอง */ sender: string };
 export type ClaimRide = {
   id: number; month: string; staffId: number | null; staffName: string; date: string; amount: number; note: string; images: ClaimImage[]; updatedBy: string;
 };
@@ -39,6 +39,8 @@ export type ClaimsResponse = {
   manage: boolean;
   /** id ใน staff ของคนที่เปิดดู ถ้าเป็น Admin ประจำ */
   mine: number | null;
+  /** ส่งบิลของที่ซื้อได้ (receipts = เฉพาะของตัวเองถ้าไม่ใช่ Owner) */
+  buy: boolean;
   people: ClaimPerson[];
   rides: ClaimRide[];
   mornings: MorningSlot[];
@@ -53,13 +55,13 @@ export type ClaimsResponse = {
 /**
  * สิทธิ์: manage = Owner ที่จัดการ Mc หรือ Admin ได้ (ดูแลเฉพาะ Shopee = ไม่ได้ ใบเบิกเป็นของทีมไลฟ์ TikTok)
  *   mine = Admin ประจำ ส่งบิลค่ารถของตัวเองได้ (Admin เสริมได้ค่ารถในค่าจ้างอยู่แล้ว)
+ *   buy = ส่งบิลของที่ซื้อได้: Owner ข้างบน + Admin ประจำที่ติ๊ก "จัดการอุปกรณ์โปรดักชั่น" (คนดูแลพร็อพ / ชุดต้องซื้อของเอง · ผู้ใช้ขอ 2026-12-11)
  */
-export function claimAccess(me: Pick<Me, "admin" | "owner"> | null): { manage: boolean; mine: number | null } {
+export function claimAccess(me: Pick<Me, "admin" | "owner" | "equipment"> | null): { manage: boolean; mine: number | null; buy: boolean } {
   const o = me?.owner;
-  return {
-    manage: !!o && (o.mc || o.admin) && o.platform !== "shopee",
-    mine: me?.admin && !me.admin.isExtra ? me.admin.id : null,
-  };
+  const manage = !!o && (o.mc || o.admin) && o.platform !== "shopee";
+  const mine = me?.admin && !me.admin.isExtra ? me.admin.id : null;
+  return { manage, mine, buy: manage || (mine !== null && !!me?.equipment) };
 }
 
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -180,7 +182,8 @@ export function cleanRide(o: Record<string, unknown>, today: string, needImage: 
 }
 
 export type ReceiptInput = ClaimHead & { month: string; taxKind: TaxKind; items: ClaimItem[]; images: string[] };
-export function cleanReceipt(o: Record<string, unknown>): Checked<ReceiptInput> {
+/** needImage = ต้องแนบรูปบิล (Admin ส่งเอง) */
+export function cleanReceipt(o: Record<string, unknown>, needImage = false): Checked<ReceiptInput> {
   if (!isMonth(o.month)) return { error: "เดือนที่เบิกไม่ถูกต้อง" };
   if (!isDay(o.docDate)) return { error: "กรุณาเลือกวันที่ในใบรับเงิน" };
   const head = headOf(o);
@@ -200,6 +203,7 @@ export function cleanReceipt(o: Record<string, unknown>): Checked<ReceiptInput> 
   if (!items.length) return { error: "กรุณาใส่รายการอย่างน้อย 1 รายการ" };
   const images = imagesOf(o.images);
   if (!images) return { error: `รูปบิลไม่ถูกต้อง (ใส่ได้ไม่เกิน ${MAX_IMAGES} รูป)` };
+  if (needImage && !images.length) return { error: "กรุณาแนบรูปบิลอย่างน้อย 1 รูป" };
   return { data: { ...head, month: o.month, docDate: o.docDate, taxKind, items, images } };
 }
 

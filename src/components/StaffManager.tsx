@@ -1132,7 +1132,7 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
             <span>
               จัดการอุปกรณ์โปรดักชั่น
               <span className="block text-xs text-muted-foreground">
-                {equipReady ? "เห็นเมนู \"อุปกรณ์\" ดู / เพิ่ม / แก้ / ลบรายการอุปกรณ์ได้ (รวมราคา)" : "ต้องรัน SQL 20261025000000_equipment ใน Supabase ก่อน"}
+                {equipReady ? "เห็นเมนู \"อุปกรณ์\" ดู / เพิ่ม / แก้ / ลบรายการอุปกรณ์ได้ (รวมราคา) · ส่งบิลชุด / พร็อพที่ซื้อมาทำเบิกได้ในเมนู \"ใบเบิก\"" : "ต้องรัน SQL 20261025000000_equipment ใน Supabase ก่อน"}
               </span>
             </span>
           </Label>

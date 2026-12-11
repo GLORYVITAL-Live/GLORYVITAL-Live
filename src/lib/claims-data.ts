@@ -12,24 +12,30 @@ import type { Me } from "@/lib/types";
 /**
  * ใบเบิกประจำเดือน ฝั่งฐานข้อมูล (SQL 20261213000000_claims · สูตร / ตรวจข้อมูลอยู่ใน src/lib/claims.ts)
  *   Owner (manage) เห็นและแก้ได้ทั้งเดือน · Admin ประจำเห็นและแก้ได้เฉพาะบิลค่ารถของตัวเอง
+ *   คนดูแลพร็อพ / ชุด (buy) ส่งบิลของที่ซื้อได้ด้วย เห็นและแก้ได้เฉพาะของตัวเอง (claim_receipts.staff_id)
  */
 
 export const CLAIMS_SQL = "ต้องรัน SQL 20261213000000_claims ใน Supabase ก่อน";
+const SENDER_SQL = "ต้องรัน SQL 20261214000000_claim_receipt_sender ใน Supabase ก่อน";
 const BUCKET = "claims";
 const noSql = (msg: string) => /claim_(rides|receipts|months)|schema cache|does not exist|bucket not found/i.test(msg);
 /** ฐานข้อมูลตอบผิดพลาด (ไม่ใช่ข้อความที่ตั้งใจบอกผู้ใช้) → ตอบ 500 ให้ระบบแจ้งเตือนทางอีเมล */
 class DbError extends Error {}
-const toError = (msg: string) => (noSql(msg) ? new Error(CLAIMS_SQL) : new DbError(msg));
+const sqlName = (msg: string) => (/claim_receipts/.test(msg) && /staff_(id|name)/.test(msg) ? SENDER_SQL : CLAIMS_SQL);
+const toError = (msg: string) => (noSql(msg) ? new Error(sqlName(msg)) : new DbError(msg));
 
-type Access = { me: Me; who: string; manage: boolean; mine: number | null };
+type Access = { me: Me; who: string; manage: boolean; mine: number | null; buy: boolean };
 
-/** need = "manage" เฉพาะ Owner · "any" Owner หรือ Admin ประจำ */
-export async function requireClaims(need: "any" | "manage" = "any") {
+/** need = "manage" เฉพาะ Owner · "buy" + คนดูแลพร็อพ / ชุด · "any" Owner หรือ Admin ประจำ */
+export async function requireClaims(need: "any" | "buy" | "manage" = "any") {
   const r = await requireMe();
   if ("res" in r) return r;
   const a = claimAccess(r.me);
-  if (!a.manage && (need === "manage" || a.mine === null)) {
-    return { res: fail(need === "manage" ? "แก้ใบเบิกได้เฉพาะ Owner ที่จัดการ Mc หรือ Admin" : "บัญชีนี้ไม่มีสิทธิ์ใช้หน้าใบเบิก", 403) };
+  if (!a.manage && (need === "manage" || a.mine === null || (need === "buy" && !a.buy))) {
+    return { res: fail(
+      need === "manage" ? "แก้ใบเบิกได้เฉพาะ Owner ที่จัดการ Mc หรือ Admin"
+        : need === "buy" ? "ส่งบิลของที่ซื้อได้เฉพาะ Admin ที่ติ๊ก \"จัดการอุปกรณ์โปรดักชั่น\" ในหน้าพนักงาน" : "บัญชีนี้ไม่มีสิทธิ์ใช้หน้าใบเบิก", 403,
+    ) };
   }
   return { ...a, me: r.me, who: r.me.owner?.name || r.me.admin?.name || r.me.email };
 }
@@ -46,7 +52,7 @@ type RideRow = {
 };
 type ReceiptRow = {
   id: number; month: string; sort: number; doc_date: string; payee: string; tax_id: string; address: string; phone: string; company: string;
-  tax_kind: string; items: unknown; images: unknown; updated_by: string;
+  tax_kind: string; items: unknown; images: unknown; updated_by: string; staff_id?: number | null; staff_name?: string;
 };
 type MonthRow = {
   doc_date: string | null; payee: string; tax_id: string; address: string; phone: string; company: string; morning_rate: number | string; skip: unknown;
@@ -88,7 +94,7 @@ async function slotsOf(ids: number[], first: string, last: string) {
   };
 }
 
-/** ข้อมูลใบเบิกของเดือน (รูป = ลิงก์ชั่วคราว 1 ชม.) · Admin ได้เฉพาะของตัวเอง ไม่มีใบรับเงิน / รายชื่อผู้ขาย */
+/** ข้อมูลใบเบิกของเดือน (รูป = ลิงก์ชั่วคราว 1 ชม.) · Admin ได้เฉพาะของตัวเอง (ใบรับเงิน / รายชื่อผู้ขาย = เฉพาะคนดูแลพร็อพ / ชุด จากบิลที่ตัวเองส่ง) */
 export async function claimsOf(a: Access, monthInput: string | null): Promise<ClaimsResponse & { message?: string }> {
   const { key: month, first, last } = monthRange(monthInput);
   const today = bkkToday();
@@ -98,19 +104,25 @@ export async function claimsOf(a: Access, monthInput: string | null): Promise<Cl
   const defaults: ClaimTravel = { docDate: last < today ? last : today, payee: "", taxId: "", address: "", phone: "", company: COMPANY, rate: MORNING_RATE, skip: [] };
   // ค่ารถช่วงเช้าเป็นของ Admin ประจำที่มีเงินเดือนเท่านั้น (บัญชีอื่นที่ไม่ใช่ Admin เสริม = ส่งบิลได้อย่างเดียว)
   const slots = await slotsOf(people.filter((p) => all.some((x) => x.id === p.id)).map((p) => p.id), first, last < today ? last : today);
-  const base = { month, manage: a.manage, mine: a.mine, people, ...slots, travel: defaults, rides: [], receipts: [], payees: [] };
+  const base = { month, manage: a.manage, mine: a.mine, buy: a.buy, people, ...slots, travel: defaults, rides: [], receipts: [], payees: [] };
 
   let rideQuery = db.from("claim_rides").select("*").eq("month", month).order("ride_date").order("id");
   if (!a.manage) rideQuery = rideQuery.eq("staff_id", a.mine!);
+  let receiptQuery = db.from("claim_receipts").select("*").eq("month", month).order("sort").order("id");
+  let payeeQuery = db.from("claim_receipts").select("payee, tax_id, address, phone").order("id", { ascending: false }).limit(300);
+  if (!a.manage) {
+    receiptQuery = receiptQuery.eq("staff_id", a.mine!);
+    payeeQuery = payeeQuery.eq("staff_id", a.mine!);
+  }
   const [rides, monthRow, receipts, old] = await Promise.all([
     rideQuery,
     db.from("claim_months").select("*").eq("month", month).maybeSingle<MonthRow>(),
-    a.manage ? db.from("claim_receipts").select("*").eq("month", month).order("sort").order("id") : null,
-    a.manage ? db.from("claim_receipts").select("payee, tax_id, address, phone").order("id", { ascending: false }).limit(300) : null,
+    a.buy ? receiptQuery : null,
+    a.buy ? payeeQuery : null,
   ]);
   const error = rides.error ?? monthRow.error ?? receipts?.error ?? old?.error;
   if (error) {
-    if (noSql(error.message)) return { ready: false, message: CLAIMS_SQL, ...base };
+    if (noSql(error.message)) return { ready: false, message: sqlName(error.message), ...base };
     throw new Error(error.message);
   }
   const rideRows = (rides.data ?? []) as RideRow[], receiptRows = (receipts?.data ?? []) as ReceiptRow[];
@@ -143,7 +155,7 @@ export async function claimsOf(a: Access, monthInput: string | null): Promise<Cl
       id: Number(r.id), month: r.month, docDate: r.doc_date, payee: r.payee, taxId: r.tax_id, address: r.address, phone: r.phone, company: r.company,
       taxKind: (r.tax_kind === "vat" ? "vat" : "wht") satisfies TaxKind,
       items: (Array.isArray(r.items) ? r.items as ClaimItem[] : []).map((i) => ({ name: String(i.name ?? ""), amount: Number(i.amount) || 0, tax: Number(i.tax) || 0 })),
-      images: images(r.images), updatedBy: r.updated_by,
+      images: images(r.images), updatedBy: r.updated_by, sender: r.staff_name ?? "",
     })),
     payees: [...payees.values()],
   };
@@ -211,16 +223,18 @@ export async function removeRide(a: Access, id: number) {
 
 // ---------- ใบรับเงินของที่ซื้อ ----------
 
-async function receiptRow(id: number) {
+async function receiptRow(a: Access, id: number) {
   const { data, error } = await createAdminClient().from("claim_receipts").select("*").eq("id", id).maybeSingle<ReceiptRow>();
   if (error) throw toError(error.message);
   if (!data) throw new Error("ไม่พบใบรับเงินนี้ (อาจถูกลบไปแล้ว)");
+  if (!a.manage && (a.mine === null || Number(data.staff_id) !== a.mine)) throw new Error("แก้ได้เฉพาะบิลที่ตัวเองส่ง");
   return data;
 }
 
+/** ใบใหม่ที่ Admin ส่ง = จำไว้ว่าเป็นของใคร (Owner แก้ทีหลังก็ยังเป็นของคนเดิม) */
 export async function saveReceipt(a: Access, id: number | null, d: ReceiptInput) {
   const db = createAdminClient();
-  const cur = id === null ? null : await receiptRow(id);
+  const cur = id === null ? null : await receiptRow(a, id);
   let sort = cur && cur.month === d.month ? cur.sort : 0;
   if (!cur || cur.month !== d.month) {
     // ใบใหม่ / ย้ายเดือน = ต่อท้ายเดือนนั้น
@@ -234,14 +248,14 @@ export async function saveReceipt(a: Access, id: number | null, d: ReceiptInput)
   };
   const { data, error } = cur
     ? await db.from("claim_receipts").update(row).eq("id", cur.id).select("id").single()
-    : await db.from("claim_receipts").insert(row).select("id").single();
+    : await db.from("claim_receipts").insert({ ...row, ...(a.manage ? {} : { staff_id: a.mine, staff_name: a.me.admin!.name }) }).select("id").single();
   if (error || !data) throw toError(error?.message ?? "บันทึกไม่สำเร็จ");
   if (cur) await dropImages(pathsOf(cur.images).filter((p) => !d.images.includes(p)));
   await log(a, `${cur ? "แก้" : "เพิ่ม"}ใบรับเงิน "${d.payee}" (เบิกเดือน ${d.month})`, "claim_receipts", Number(data.id));
 }
 
 export async function removeReceipt(a: Access, id: number) {
-  const cur = await receiptRow(id);
+  const cur = await receiptRow(a, id);
   const { error } = await createAdminClient().from("claim_receipts").delete().eq("id", id);
   if (error) throw toError(error.message);
   await dropImages(pathsOf(cur.images));

@@ -2,21 +2,21 @@ import { fail, ok } from "@/lib/api";
 import { cleanReceipt, isMonth } from "@/lib/claims";
 import { claimFail, orderReceipts, removeReceipt, requireClaims, saveReceipt } from "@/lib/claims-data";
 
-// ใบรับเงินของที่ซื้อ (Owner เท่านั้น)
+// ใบรับเงินของที่ซื้อ (Owner = ทุกใบ · Admin ที่ดูแลพร็อพ / ชุด = ที่ตัวเองส่ง ต้องแนบรูป · เรียงลำดับ = Owner เท่านั้น)
 //   POST { id?, month, docDate, payee, taxId, address, phone, company, taxKind, items, images }  เพิ่ม / แก้
 //   PATCH { month, ids }  เรียงลำดับในไฟล์ Word
 //   DELETE { id }
 
 export async function POST(request: Request) {
-  const r = await requireClaims("manage");
+  const r = await requireClaims("buy");
   if ("res" in r) return r.res;
   const body = (await request.json().catch(() => null) ?? {}) as Record<string, unknown>;
-  const c = cleanReceipt(body);
+  const c = cleanReceipt(body, !r.manage);
   if ("error" in c) return fail(c.error);
   const id = Number(body.id) || null;
   try {
     await saveReceipt(r, id, c.data);
-    return ok({ message: id ? "แก้ใบรับเงินแล้ว" : "เพิ่มใบรับเงินแล้ว" });
+    return ok({ message: id ? "แก้ใบรับเงินแล้ว" : r.manage ? "เพิ่มใบรับเงินแล้ว" : "ส่งบิลแล้ว" });
   } catch (err) {
     return claimFail(err);
   }
@@ -37,7 +37,7 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const r = await requireClaims("manage");
+  const r = await requireClaims("buy");
   if ("res" in r) return r.res;
   const id = Number((await request.json().catch(() => null))?.id);
   if (!Number.isInteger(id) || id <= 0) return fail("ไม่พบใบรับเงินนี้");
