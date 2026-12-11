@@ -1,3 +1,4 @@
+import { payRounds, type PayRound } from "@/lib/pay-rounds";
 import type { Me } from "@/lib/types";
 
 /**
@@ -21,9 +22,9 @@ export type ClaimItem = { name: string; amount: number; tax: number };
 export type ClaimImage = { path: string; url: string };
 /** หัวใบรับเงิน (ช่องที่เติมในแบบฟอร์ม) */
 export type ClaimHead = { docDate: string; payee: string; taxId: string; address: string; phone: string; company: string };
-export type ClaimReceipt = ClaimHead & { id: number; month: string; taxKind: TaxKind; items: ClaimItem[]; images: ClaimImage[]; updatedBy: string; /** Admin ที่ส่งบิลนี้ · ว่าง = Owner เพิ่มเอง */ sender: string };
+export type ClaimReceipt = ClaimHead & { id: number; month: string; taxKind: TaxKind; items: ClaimItem[]; images: ClaimImage[]; updatedBy: string; /** Admin ที่ส่งบิลนี้ · ว่าง = Owner เพิ่มเอง */ sender: string; /** วันที่ส่งเข้าเว็บ */ sentOn: string };
 export type ClaimRide = {
-  id: number; month: string; staffId: number | null; staffName: string; date: string; amount: number; note: string; images: ClaimImage[]; updatedBy: string;
+  id: number; month: string; staffId: number | null; staffName: string; date: string; amount: number; note: string; images: ClaimImage[]; updatedBy: string; /** วันที่ส่งเข้าเว็บ */ sentOn: string;
 };
 /** คิวเช้า 07:30 ของ Admin ประจำ (ใช้เป็นหลักฐานค่ารถช่วงเช้า) */
 export type MorningSlot = { staffId: number; date: string; start: string; end: string; platform: string; mc: string };
@@ -32,6 +33,8 @@ export type ClaimPerson = { id: number; name: string };
 export type ClaimTravel = ClaimHead & { rate: number; skip: string[] };
 
 export type ClaimsResponse = {
+  /** เฉพาะรอบเบิกนี้ (claimRound) · ไม่มี = ทั้งเดือน */
+  round?: PayRound;
   /** false = ยังไม่ได้รัน SQL 20261213000000_claims */
   ready: boolean;
   month: string;
@@ -116,6 +119,24 @@ export function travelPeople(d: { people: ClaimPerson[]; rides: ClaimRide[]; mor
   }).filter((p) => p.rides.length || p.mornings.length);
 }
 
+/**
+ * ใบเบิกเฉพาะรอบ (เดือนที่เบิก 2 รอบ — src/lib/pay-rounds.ts)
+ *   รอบแรก = บิลลงวันที่ไม่เกินวันตัดรอบ และส่งเข้าเว็บไม่เกินวันนั้น · รอบสอง = ที่เหลือทั้งหมด (บิลเก่าที่ส่งช้าจึงไม่หาย) · ค่ารถเช้าตามวันไลฟ์
+ *   วันที่ในใบรับเงินค่ารถอยู่ในช่วงของรอบเสมอ
+ */
+export function claimRound(d: ClaimsResponse, no: 1 | 2): ClaimsResponse {
+  const round = payRounds(d.month).find((r) => r.no === no);
+  if (!round) return d;
+  const cut = payRounds(d.month)[0].to;
+  const inRound = (date: string, sentOn = "") => (date > cut || sentOn > cut ? 2 : 1) === no;
+  const docDate = d.travel.docDate < round.from ? round.from : d.travel.docDate > round.to ? round.to : d.travel.docDate;
+  return {
+    ...d, round, travel: { ...d.travel, docDate },
+    rides: d.rides.filter((r) => inRound(r.date, r.sentOn)), receipts: d.receipts.filter((r) => inRound(r.docDate, r.sentOn)),
+    mornings: d.mornings.filter((m) => inRound(m.date)), lates: d.lates.filter((l) => inRound(l.date)),
+  };
+}
+
 /** แถวในใบรับเงินค่ารถ แบบในไฟล์ตัวอย่าง: บิลละแถว "ค่ารถ<ชื่อ>" แล้วปิดด้วย "ค่ารถ<ชื่อ>ช่วงเช้า" ของคนนั้น */
 export const travelItems = (people: TravelPerson[]): ClaimItem[] => people.flatMap((p) => [
   ...p.rides.map((r) => ({ name: `ค่ารถ${p.name}`, amount: r.amount, tax: 0 })),
@@ -139,8 +160,9 @@ const EN_MONTH = ["January", "February", "March", "April", "May", "June", "July"
 export const formDate = (date: string) => ({ d: String(+date.slice(8, 10)), m: String(+date.slice(5, 7)), y: String((+date.slice(0, 4) + 543) % 100).padStart(2, "0") });
 /** "8 พ.ย. 69" */
 export const thaiDate = (date: string) => `${+date.slice(8, 10)} ${TH_MONTH[+date.slice(5, 7) - 1]} ${formDate(date).y}`;
-/** "เอกสารเบิก November2026" (ชื่อแบบไฟล์ที่ทีมใช้อยู่) */
-export const claimFileName = (month: string) => `เอกสารเบิก ${EN_MONTH[+month.slice(5, 7) - 1]}${month.slice(0, 4)}`;
+/** "เอกสารเบิก November2026" (ชื่อแบบไฟล์ที่ทีมใช้อยู่) · เดือนที่เบิก 2 รอบ = "เอกสารเบิก December2026 (26-31)" */
+export const claimFileName = (month: string, round?: PayRound) =>
+  `เอกสารเบิก ${EN_MONTH[+month.slice(5, 7) - 1]}${month.slice(0, 4)}${round ? ` (${+round.from.slice(8)}-${+round.to.slice(8)})` : ""}`;
 
 // ---------- ตรวจข้อมูลที่ส่งมา (server) ----------
 

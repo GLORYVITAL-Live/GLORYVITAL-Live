@@ -1,5 +1,6 @@
 // ปิดงวด: ตัวเลขของฝั่งหนึ่ง (snapshot) + ส่วนต่างรายคนของข้อมูลจริงเทียบตอนปิด — ไม่แตะ DB (เทสได้)
-import { num } from "@/lib/format";
+import { money, num } from "@/lib/format";
+import { payOfItems } from "@/lib/owner-pay";
 import type { OwnerDetail, OwnerPerson, OwnerSummary, PeriodChange } from "@/lib/types";
 
 export type Side = "mc" | "admin";
@@ -25,8 +26,33 @@ export const snapshotOf = (s: Pick<OwnerSummary, "mc" | "admin" | "details" | "r
 /** ค่ารถรวมของคนนี้ในตัวเลขชุดนี้ */
 const travelSum = (s: PeriodSnapshot, name: string) => s.details.reduce((a, d) => a + (d.name === name && !d.cancelled ? d.travel ?? 0 : 0), 0);
 
-/** ส่วนต่างรายคน: ข้อมูลตอนนี้ (live) เทียบตัวเลขตอนปิด (closed) — ไม่ต่าง = ไม่อยู่ในรายการ */
-export function periodChanges(closed: PeriodSnapshot, live: PeriodSnapshot): PeriodChange[] {
+/** ยอดเงินของคนนี้ในตัวเลขชุดนี้ (สูตรเดียวกับไฟล์เบิก) */
+function paySum(s: PeriodSnapshot, side: Side, name: string) {
+  const mc = side === "mc";
+  const data = {
+    mc: mc ? s.people : [], admin: mc ? [] : s.people,
+    rates: { mc: mc ? s.rates : {}, admin: mc ? {} : s.rates, shopee: s.shopeeRates, defaultMc: mc ? s.defaultRate : 0, defaultAdmin: mc ? 0 : s.defaultRate },
+  };
+  return payOfItems(data, TYPE[side], s.details.filter((d) => d.name === name && !d.cancelled));
+}
+
+/**
+ * ส่วนต่างรายคน: ข้อมูลตอนนี้ (live) เทียบตัวเลขตอนปิด (closed) — ไม่ต่าง = ไม่อยู่ในรายการ
+ *   paySide = ปิดรอบเบิก: เฉพาะคนที่ยอดเงินเปลี่ยน พร้อมยอดก่อน / หลัง (ไว้ปรับในรอบถัดไป)
+ */
+export function periodChanges(closed: PeriodSnapshot, live: PeriodSnapshot, paySide?: Side): PeriodChange[] {
+  if (!paySide) return diffs(closed, live);
+  const items = new Map(diffs(closed, live).map((c) => [c.name, c.items]));
+  const names = [...new Set([...closed.people, ...live.people].map((p) => p.name))];
+  return names.flatMap((name) => {
+    const before = paySum(closed, paySide, name), after = paySum(live, paySide, name);
+    if (before === after) return [];
+    const pay = { label: "ยอดเงิน (บาท)", before: money(before), after: `${money(after)} (${after > before ? "+" : "−"}${money(Math.abs(after - before))})` };
+    return [{ name, items: [...(items.get(name) ?? []), pay] }];
+  });
+}
+
+function diffs(closed: PeriodSnapshot, live: PeriodSnapshot): PeriodChange[] {
   const rate = (s: PeriodSnapshot, p: OwnerPerson) => (p.salaried ? 0 : s.rates[p.name] || s.defaultRate || 0);
   const queue = (p: OwnerPerson | undefined, none: string) => (p ? `${p.slots} slot (${num(p.paidHours)} ชม.)` : none);
   const names = [...new Set([...closed.people.map((p) => p.name), ...live.people.map((p) => p.name)])];

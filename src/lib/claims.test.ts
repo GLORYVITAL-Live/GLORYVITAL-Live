@@ -3,13 +3,13 @@ import { describe, expect, test } from "bun:test";
 import { strFromU8, unzipSync } from "fflate";
 import { buildClaimDocx, claimSections, dotted, fitCm, readImage, type DocxImage } from "@/lib/claim-docx";
 import {
-  baht, claimAccess, claimFileName, cleanReceipt, cleanRide, cleanTravel, formDate, missingLates, netOf, parseBaht, receiptTotal, splitVat, travelItems, travelPeople,
-  type ClaimRide, type MorningSlot,
+  baht, claimAccess, claimFileName, claimRound, cleanReceipt, cleanRide, cleanTravel, formDate, missingLates, netOf, parseBaht, receiptTotal, splitVat, travelItems, travelPeople,
+  type ClaimReceipt, type ClaimRide, type ClaimsResponse, type MorningSlot,
 } from "@/lib/claims";
 
 const P1 = "00000000-0000-4000-8000-000000000001.jpg", P2 = "00000000-0000-4000-8000-000000000002.png";
 const ride = (id: number, staffId: number | null, staffName: string, date: string, amount: number, images: string[] = []): ClaimRide =>
-  ({ id, month: "2026-11", staffId, staffName, date, amount, note: "", images: images.map((path) => ({ path, url: "" })), updatedBy: "" });
+  ({ id, month: "2026-11", staffId, staffName, date, amount, note: "", images: images.map((path) => ({ path, url: "" })), updatedBy: "", sentOn: date });
 const morning = (staffId: number, date: string, platform = "GLORY MALL"): MorningSlot => ({ staffId, date, start: "07:30", end: "09:30", platform, mc: "ตัวอย่าง" });
 const people = [{ id: 1, name: "เอ" }, { id: 2, name: "บี" }, { id: 3, name: "ซี" }];
 const travel = { docDate: "2026-11-30", payee: "", taxId: "", address: "", phone: "", company: "GLORY VITAL", rate: 50, skip: [] as string[] };
@@ -38,6 +38,29 @@ describe("ค่ารถ Admin", () => {
     const lates = ["2026-11-01", "2026-11-02", "2026-11-10", "2026-11-20"].map((date) => ({ staffId: 1, date }));
     const rides = [ride(1, 1, "เอ", "2026-11-02", 100), ride(2, 1, "เอ", "2026-11-11", 100), ride(3, 2, "บี", "2026-11-20", 100)];
     expect(missingLates(1, lates, rides)).toEqual(["2026-11-01", "2026-11-20"]);
+  });
+});
+
+describe("เดือนที่เบิก 2 รอบ (ธ.ค. 2026 ตัดรอบวันที่ 25)", () => {
+  const receipt = (id: number, docDate: string, sentOn: string): ClaimReceipt => ({
+    id, month: "2026-12", docDate, sentOn, payee: `ร้าน ${id}`, taxId: "", address: "", phone: "", company: "GLORY VITAL", taxKind: "wht", items: [{ name: "ก", amount: 100, tax: 0 }], images: [], updatedBy: "", sender: "",
+  });
+  const d: ClaimsResponse = {
+    ready: true, month: "2026-12", manage: true, mine: null, buy: true, people, payees: [], travel: { ...travel, docDate: "2026-12-28" },
+    rides: [ride(1, 1, "เอ", "2026-12-25", 100), ride(2, 1, "เอ", "2026-12-26", 200), { ...ride(3, 1, "เอ", "2026-12-20", 300), sentOn: "2026-12-27" }],
+    receipts: [receipt(1, "2026-11-30", "2026-12-10"), receipt(2, "2026-12-24", "2026-12-26")],
+    mornings: [morning(1, "2026-12-25"), morning(1, "2026-12-26")], lates: [{ staffId: 1, date: "2026-12-25" }, { staffId: 1, date: "2026-12-31" }],
+  };
+  test("บิลที่ส่งหลังวันตัดรอบไปอยู่รอบสอง · สองรอบรวมกันครบทั้งเดือน ไม่ซ้ำ", () => {
+    const [a, b] = [claimRound(d, 1), claimRound(d, 2)];
+    expect([a.rides.map((r) => r.id), b.rides.map((r) => r.id)]).toEqual([[1], [2, 3]]);
+    expect([a.receipts.map((r) => r.id), b.receipts.map((r) => r.id)]).toEqual([[1], [2]]);
+    expect([a.mornings.length, b.mornings.length, a.lates.length, b.lates.length]).toEqual([1, 1, 1, 1]);
+  });
+  test("วันที่ในใบค่ารถอยู่ในช่วงของรอบ · ชื่อไฟล์บอกรอบ · เดือนอื่นไม่แบ่ง", () => {
+    expect([claimRound(d, 1).travel.docDate, claimRound(d, 2).travel.docDate]).toEqual(["2026-12-25", "2026-12-28"]);
+    expect(claimFileName("2026-12", claimRound(d, 2).round)).toBe("เอกสารเบิก December2026 (26-31)");
+    expect(claimRound({ ...d, month: "2026-11" }, 1).rides.length).toBe(3);
   });
 });
 
@@ -136,7 +159,7 @@ describe("ไฟล์ Word", () => {
       people, travel, rides: [ride(1, 1, "เอ", "2026-11-02", 102, [P1])], mornings: [morning(1, "2026-11-09")],
       receipts: [{
         id: 1, month: "2026-11", docDate: "2026-11-12", payee: "ร้าน <A&B>", taxId: "", address: "", phone: "", company: "GLORY VITAL", taxKind: "vat",
-        items: [{ name: "การ์ด", amount: 523.36, tax: 36.64 }], images: [{ path: P2, url: "" }], updatedBy: "", sender: "",
+        items: [{ name: "การ์ด", amount: 523.36, tax: 36.64 }], images: [{ path: P2, url: "" }], updatedBy: "", sender: "", sentOn: "2026-11-12",
       }],
     }, (p) => img[p]);
     expect(sections.map((s) => [s.head.payee, receiptTotal(s)])).toEqual([["เอ", 152], ["ร้าน <A&B>", 560]]);

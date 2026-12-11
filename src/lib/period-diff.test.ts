@@ -37,4 +37,12 @@ describe("ส่วนต่างหลังปิดงวด", () => {
     const [c] = periodChanges({ ...snap([person("ปัน")]), details: [d(150)], travel: true }, live);
     expect(c.items).toEqual([{ label: "ค่ารถ (บาท)", before: "150", after: "300" }]);
   });
+  test("ปิดรอบเบิก: เฉพาะคนที่ยอดเงินเปลี่ยน พร้อมส่วนต่างเป็นบาท", () => {
+    const d = (name: string, hours: number, late: number | null = null) => ({ type: "Mc", name, cancelled: false, hours, lateMinutes: late, bonusMinutes: null }) as OwnerDetail;
+    const side = (details: OwnerDetail[], rate: number): PeriodSnapshot => ({ ...snap([person("เอ", { slots: 1, paidHours: 2 }), person("บี")], { เอ: rate, บี: 500 }), details });
+    const closed = side([d("เอ", 2), d("บี", 2)], 900);
+    // เรทเปลี่ยนทั้งเดือน (Commit ตกเทียร์) = ต้องปรับเพิ่ม · บีสลับคิวแต่ยอดเท่าเดิม = ไม่ขึ้น
+    const out = periodChanges(closed, side([d("เอ", 2), d("บี", 1), d("บี", 1)], 950), "mc");
+    expect(out).toEqual([{ name: "เอ", items: [{ label: "ค่าจ้าง/ชม.", before: "900", after: "950" }, { label: "ยอดเงิน (บาท)", before: "1,800", after: "1,900 (+100)" }] }]);
+  });
 });

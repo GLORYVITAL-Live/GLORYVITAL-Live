@@ -265,7 +265,7 @@ export async function downloadClaimDocx(d: ClaimsResponse) {
     for (let x = queue.shift(); x; x = queue.shift()) images.set(x[0], await loadImage(x[1].url, x[1].what));
   }));
   const logo = await loadImage("/logo-glory-vital.png", "โลโก้").catch(() => null);
-  const title = claimFileName(d.month);
+  const title = claimFileName(d.month, d.round);
   const data = buildClaimDocx({ title, logo, sections: claimSections(d, (p) => images.get(p)!) });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([data as BlobPart], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }));

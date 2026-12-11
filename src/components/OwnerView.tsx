@@ -1,12 +1,13 @@
 "use client";
 
 import { Fragment, useEffect, useState } from "react";
-import type { DropRow, OwnerDetail, OwnerPerson, OwnerSummary, ProofInfo } from "@/lib/types";
+import type { DropRow, OwnerDetail, OwnerPerson, OwnerSummary, PeriodChange, ProofInfo } from "@/lib/types";
 import { fmtDayMonth, fmtDayShort, monthKey, monthLabel, money, num, parseKey, todayKey } from "@/lib/format";
 import { fmtGmv } from "@/lib/gmv";
-import { bonusPaidMinutes, lateCut, slotPaidHours, slotPay, tiersLabel } from "@/lib/pay";
+import { bonusPaidMinutes, lateCut, slotPay, tiersLabel } from "@/lib/pay";
 import { hasRateOf, itemRate, payOfItems, rateOf, shopeeRateOf, travelOf, type PayType } from "@/lib/owner-pay";
-import { MCN_CLAIM_NAME, mcnPart, mcnSlotMoney, mcnTotals, type McnClaim } from "@/lib/mcn-calc";
+import { MCN_CLAIM_NAME, mcnPart, mcnSlotMoney, mcnTotals } from "@/lib/mcn-calc";
+import { payOnText, payRounds, restat, roundText, type PayRound } from "@/lib/pay-rounds";
 import { useLocal, writeLocal } from "@/lib/hooks";
 import { ChevronRightIcon, LockIcon, LockOpenIcon } from "lucide-react";
 import { SortHead, sortRows, STICKY_CELL, STICKY_HEAD, type SortState } from "@/components/SortHead";
@@ -96,6 +97,15 @@ const gmvOf = (items: OwnerDetail[]) => {
 const book = (title: string, sheet: string, rows: unknown[][]): ExportBook =>
   ({ title, sheets: [{ name: sheet, rows: rows as Cell[][] }] });
 
+/** ช่วงวันของข้อมูลชุดนี้: รอบเบิกที่เลือก (เดือนที่เบิก 2 รอบ) หรือทั้งเดือน */
+const spanOf = (data: OwnerSummary) => {
+  if (data.round) return { first: data.round.from, last: data.round.to };
+  const [y, m] = data.month.split("-").map(Number);
+  return { first: `${data.month}-01`, last: `${data.month}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}` };
+};
+/** ต่อท้ายชื่อไฟล์ / หัวเรื่อง เมื่อดูเฉพาะรอบ: " (26–31 ธ.ค.)" */
+const roundTag = (data: OwnerSummary) => (data.round ? ` (${roundText(data.round)})` : "");
+
 // เฉพาะฝั่งที่ Owner คนนี้มีสิทธิ์ (ใช้ทั้งตารางบนหน้าจอและไฟล์ที่ส่งออก)
 const groups = (data: OwnerSummary): [Type, OwnerPerson[]][] => {
   const out: [Type, OwnerPerson[]][] = [];
@@ -140,7 +150,7 @@ function summaryBook(data: OwnerSummary) {
   }
   // คอลัมน์ค่ารถ: เฉพาะเดือนที่มีคนได้ค่ารถ
   const drop = [...(payHiddenAll(data) ? [13, 14, 15, 16] : []), ...(hasTravel(data) ? [] : [15])];
-  return book(`GLORY สรุป ${data.month}`, "สรุป", drop.length ? dropCols(rows, drop) : rows);
+  return book(`GLORY สรุป ${data.month}${roundTag(data)}`, "สรุป", drop.length ? dropCols(rows, drop) : rows);
 }
 
 /** เดือนนี้มีคิวที่ได้ค่ารถไหม (ไม่มี = ไม่ใส่คอลัมน์ค่ารถในไฟล์) */
@@ -196,8 +206,8 @@ function payrollBook(data: OwnerSummary) {
   // คอลัมน์ค่ารถ: เฉพาะเดือนที่มีคนได้ค่ารถ
   const noTravel = hasTravel(data) ? [] : [11];
   return payHiddenAll(data)
-    ? book(`GLORY ใบสรุปรายคน ${data.month}`, "สรุปรายคน", dropCols(rows, [10, 11, 12]))
-    : book(`GLORY ใบสรุปค่าจ้างรายคน ${data.month}`, "ค่าจ้างรายคน", noTravel.length ? dropCols(rows, noTravel) : rows);
+    ? book(`GLORY ใบสรุปรายคน ${data.month}${roundTag(data)}`, "สรุปรายคน", dropCols(rows, [10, 11, 12]))
+    : book(`GLORY ใบสรุปค่าจ้างรายคน ${data.month}${roundTag(data)}`, "ค่าจ้างรายคน", noTravel.length ? dropCols(rows, noTravel) : rows);
 }
 
 // ---------- ไฟล์เบิก: รายคน (Mc / Admin) + ตารางคุม Advance Payment (หน้าตาเดียวกับเอกสารที่ทีมใช้) ----------
@@ -239,12 +249,6 @@ const claimRemark = (d: OwnerDetail) => [
  * สรุปรายละเอียดชั่วโมงทำงาน (รายคน): หัวเรื่องแถบดำ / แถวละคิว ช่อง channel ใส่สีตามช่อง / แถวสุดท้ายของแต่ละคน = Total + GMV
  *   เฉพาะคนที่มีค่าจ้างรายชั่วโมง (Mc ประจำ / Admin ประจำ ที่ได้เงินเดือนไม่อยู่ในไฟล์เบิก)
  */
-/** วันแรก / วันสุดท้ายของเดือนที่เบิก */
-const monthSpan = (month: string) => {
-  const [y, m] = month.split("-").map(Number);
-  return { first: `${month}-01`, last: `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}` };
-};
-
 /**
  * คนที่อยู่ในไฟล์เบิกของคิวกลุ่มนี้ (keep = คิวที่นับ เช่น เฉพาะคิว Shopee) เรียงตามชื่อ
  *   ข้าม = ไม่มีค่าจ้างรายชั่วโมงสำหรับคิวเหล่านี้ (Mc / Admin ประจำ = เงินเดือน · ยังไม่ได้ตั้งค่าจ้าง)
@@ -363,7 +367,7 @@ const ACCOUNT_GROUPS: { type: Type; keep: (d: OwnerDetail) => boolean; fee: stri
  *   คืน มีคอลัมน์ค่ารถไหม (ไม่มีคนเลย = null)
  */
 function detailBlocks(out: SheetParts, data: OwnerSummary, list: typeof ACCOUNT_GROUPS) {
-  const { first, last } = monthSpan(data.month);
+  const { first, last } = spanOf(data);
   const dm = (d: string) => `${Number(d.slice(8))} ${MONTHS_EN[Number(d.slice(5, 7)) - 1]}`;
   let found = false, travelCol = false;
   for (const g of list) {
@@ -409,7 +413,7 @@ function advanceSheet(data: OwnerSummary, requester: string): ExportSheet | null
   const r2 = (n: number) => Math.round(n * 100) / 100;
   const rows: Cell[][] = [
     ["", "GLORY VITAL", "", "", "ตารางคุม Advance Payment"],
-    ["", "", "", "", `ประจำเดือน ${monthLabel(data.month)}`],
+    ["", "", "", "", `ประจำเดือน ${monthLabel(data.month)}${roundTag(data)}`],
     ["", "", "", "", "", "", "ชื่อผู้เบิกเงินทดรองจ่าย", requester],
     ["NO", "Date", "Department", "Sup. /Name", "Description", "จ่าย", "ก่อน VAT", "WHT 3%", "Balance"],
   ];
@@ -449,8 +453,8 @@ function claimBook(data: OwnerSummary, requester: string): ExportBook {
     ...groups(data).map(([type]) => claimSheet(data, type)),
     advanceSheet(data, requester),
   ].filter((s): s is ExportSheet => !!s);
-  if (!sheets.length) throw new Error("เดือนนี้ไม่มีคิวที่มีค่าจ้างให้เบิก");
-  return { title: `GLORY ไฟล์เบิก ${monthLabel(data.month)}`, sheets };
+  if (!sheets.length) throw new Error(`${data.round ? "รอบ" : "เดือน"}นี้ไม่มีคิวที่มีค่าจ้างให้เบิก`);
+  return { title: `GLORY ไฟล์เบิก ${monthLabel(data.month)}${roundTag(data)}`, sheets };
 }
 
 // ---------- สรุปรายการเบิก: รูปแบบไฟล์ของฝ่ายบัญชี ("รอบเบิกจ่าย" + "Details รอบเบิกจ่าย") ----------
@@ -468,7 +472,7 @@ const whtOf = (net: number) => (net >= WHT_MIN ? Math.round(net * 0.03 * 100) / 
  */
 function accountBook(data: OwnerSummary): ExportBook {
   const round = madeOn();
-  const { first, last } = monthSpan(data.month);
+  const { first, last } = spanOf(data);
   const sides = groups(data).filter(([type]) => !payHiddenOf(data, type)).map(([type]) => type);
   const list = ACCOUNT_GROUPS.filter((g) => sides.includes(g.type));
 
@@ -518,7 +522,7 @@ function accountBook(data: OwnerSummary): ExportBook {
     sum.rowStyles[sum.rows.length] = { bg: "F3F3F3", bold: true, border: true };
     sum.rows.push(["", "ยอดเบิกทั้งหมด", { v: net, f: "money" }, { v: paid, f: "money" }, { v: wht, f: "money" }, "", "", "", "", "", "", "", ""]);
   }
-  if (!sum.rows.length) throw new Error("เดือนนี้ไม่มีคิวที่มีค่าจ้างให้เบิก");
+  if (!sum.rows.length) throw new Error(`${data.round ? "รอบ" : "เดือน"}นี้ไม่มีคิวที่มีค่าจ้างให้เบิก`);
   sum.rows.push([], [], ["", `รวมทุกกลุ่ม ${money(allNet)} บาท · รอบ ${dmy(first)} - ${dmy(last)}`], [], []);
   sum.rows.push(["", "...............................................", "", "", ".....................................................", "", "", "........................................................"]);
   sum.rows.push(["", "(ผู้ทำจ่าย)", "", "", "(ผู้อนุมัติ)", "", "", "(ผู้อนุมัติ)"]);
@@ -528,7 +532,7 @@ function accountBook(data: OwnerSummary): ExportBook {
   detailBlocks(det, data, list);
 
   return {
-    title: `GLORY สรุปรายการเบิก ${monthLabel(data.month)}`,
+    title: `GLORY สรุปรายการเบิก ${monthLabel(data.month)}${roundTag(data)}`,
     sheets: [
       // ชื่อแผ่นงานยาวได้ไม่เกิน 31 ตัวอักษร (Excel)
       { name: `รอบเบิกจ่าย ${round}`.slice(0, 31), ...sum, header: -1, colWidths: [7, 34, 14, 14, 14, 11, 12, 14, 18, 14, 16, 12, 14] },
@@ -541,14 +545,15 @@ function accountBook(data: OwnerSummary): ExportBook {
 
 /**
  * ไฟล์เบิก MCN แบบไฟล์ของฝ่ายบัญชี: "รอบเบิกจ่าย MCN" (บรรทัดละแพลตฟอร์ม · หัก ณ ที่จ่าย 3%) + "Details MCN" (คิวในแพลนทีละวัน)
- *   ยอด = ชั่วโมงในแพลน (Plan Slot Live กลุ่ม MCN ทั้งเดือน) × เรท MCN ของเดือน (หน้า Cost / ROI) — src/lib/mcn-calc.ts
+ *   ยอด = ชั่วโมงในแพลน (Plan Slot Live กลุ่ม MCN ทั้งเดือน หรือเฉพาะรอบเบิกที่เลือก) × เรท MCN ของเดือน (หน้า Cost / ROI) — src/lib/mcn-calc.ts
  */
-function mcnBook(c: McnClaim): ExportBook {
-  if (!c.slots.length) throw new Error("เดือนนี้ไม่มีคิว MCN ในหน้า Plan");
+function mcnBook(data: OwnerSummary): ExportBook {
+  const c = data.mcn!;
+  if (!c.slots.length) throw new Error(`${data.round ? "รอบ" : "เดือน"}นี้ไม่มีคิว MCN ในหน้า Plan`);
   if (!c.rate) throw new Error("ยังไม่ได้ตั้งเรท MCN ของเดือนนี้ (ตั้งที่ Analytics > Cost / ROI > เรท Agency)");
   const rate = c.rate;
   const round = madeOn();
-  const { first, last } = monthSpan(c.month);
+  const { first, last } = spanOf(data);
   const t = mcnTotals(c);
   const item = (p: string) => `MC LIVESTREAM ${p === "Shopee" ? "Shopee" : "Tiktok"}-${MCN_CLAIM_NAME}`;
 
@@ -601,7 +606,7 @@ function mcnBook(c: McnClaim): ExportBook {
   }
 
   return {
-    title: `GLORY ไฟล์เบิก MCN ${monthLabel(c.month)}`,
+    title: `GLORY ไฟล์เบิก MCN ${monthLabel(c.month)}${roundTag(data)}`,
     sheets: [
       { name: `รอบเบิกจ่าย MCN ${round}`.slice(0, 31), ...sum, header: -1, colWidths: [7, 34, 14, 14, 14, 11, 12, 14, 18, 14, 16, 16, 14] },
       { name: `Details MCN ${round}`.slice(0, 31), ...det, header: -1, colWidths: CLAIM_WIDTHS },
@@ -611,21 +616,22 @@ function mcnBook(c: McnClaim): ExportBook {
 
 // ตาราง คน x วันที่: แต่ละช่อง = ชั่วโมงของวันนั้น, ท้ายแถว = รวมชั่วโมงและจำนวนวัน
 function dailyBook(data: OwnerSummary) {
-  const [y, m] = data.month.split("-").map(Number);
-  const daysInMonth = new Date(y, m, 0).getDate();
+  const m = Number(data.month.slice(5));
+  const { first, last } = spanOf(data);
+  const from = Number(first.slice(8)), to = Number(last.slice(8));
   const header: unknown[] = ["ประเภท", "ชื่อ"];
-  for (let d = 1; d <= daysInMonth; d++) header.push(`${d}/${m}`);
+  for (let d = from; d <= to; d++) header.push(`${d}/${m}`);
   header.push("รวมชั่วโมง", "จำนวนวัน", "จำนวน slot");
   const rows = [header];
   for (const [type, people] of groups(data)) for (const p of people) {
     const perDay: Record<number, number> = {};
     for (const x of dailyOf(data, type, p.name)) perDay[Number(x.date.slice(8, 10))] = x.hours;
     const line: unknown[] = [type, p.name];
-    for (let d = 1; d <= daysInMonth; d++) line.push(perDay[d] ? round2(perDay[d]) : "");
+    for (let d = from; d <= to; d++) line.push(perDay[d] ? round2(perDay[d]) : "");
     line.push(p.hours, p.days, p.slots);
     rows.push(line);
   }
-  return book(`GLORY รายคน-รายวัน ${data.month}`, "รายคน-รายวัน", rows);
+  return book(`GLORY รายคน-รายวัน ${data.month}${roundTag(data)}`, "รายคน-รายวัน", rows);
 }
 
 function detailBook(data: OwnerSummary) {
@@ -640,7 +646,7 @@ function detailBook(data: OwnerSummary) {
       d.checkIn ? checkInText(d) : d.checkInBad ? `ใช้ไม่ได้ (${d.checkInBad}) คิดเต็ม slot` : "",
     ]);
   }
-  return book(`GLORY รายละเอียด ${data.month}`, "รายละเอียด", rows);
+  return book(`GLORY รายละเอียด ${data.month}${roundTag(data)}`, "รายละเอียด", rows);
 }
 
 // ---------- หน้าจอ ----------
@@ -650,21 +656,6 @@ function detailBook(data: OwnerSummary) {
 
 type Platform = "all" | "tiktok" | "shopee";
 const PLATFORM_KEY = "glory_owner_platform";
-
-/** ตัวเลขรายคนจากคิวชุดนี้ (สูตรเดียวกับเซิร์ฟเวอร์ src/lib/data.ts ownerSummary) */
-function restat(r: OwnerPerson, items: OwnerDetail[]): OwnerPerson {
-  const live = items.filter((d) => !d.cancelled);
-  return {
-    ...r,
-    slots: live.length,
-    hours: round2(live.reduce((a, d) => a + d.hours, 0)),
-    paidHours: round2(live.reduce((a, d) => a + slotPaidHours(d.hours, d.lateMinutes, d.bonusMinutes), 0)),
-    lateSlots: live.filter((d) => lateCut(d.lateMinutes) > 0).length,
-    bonusMinutes: live.reduce((a, d) => a + bonusPaidMinutes(d.bonusMinutes), 0),
-    days: new Set(live.map((d) => d.date)).size,
-    cancelled: items.length - live.length,
-  };
-}
 
 /**
  * สรุปเฉพาะแพลตฟอร์ม: TikTok = คิว Mc ที่ไม่ใช่ Shopee + Admin ทั้งหมด · Shopee = คิว Shopee ของ Mc (Admin ไม่มีคิว Shopee)
@@ -727,30 +718,60 @@ function DropsLine({ data }: { data: OwnerSummary }) {
   );
 }
 
+/** เลือกรอบเบิก (เฉพาะเดือนที่เบิก 2 รอบ — src/lib/pay-rounds.ts) · 0 = ทั้งเดือน */
+function RoundTabs({ rounds, value, onChange }: { rounds: PayRound[]; value: number; onChange: (no: number) => void }) {
+  const tabs = [{ no: 0, text: "ทั้งเดือน", sub: "" }, ...rounds.map((r) => ({ no: r.no as number, text: `รอบ ${roundText(r)}`, sub: payOnText(r) }))];
+  return (
+    <div role="tablist" aria-label="รอบเบิก" className="mb-2 flex w-fit max-w-full gap-1 overflow-x-auto rounded-2xl border bg-card p-1">
+      {tabs.map((t) => (
+        <button
+          key={t.no} type="button" role="tab" aria-selected={value === t.no} onClick={() => onChange(t.no)}
+          className={cn(
+            "shrink-0 cursor-pointer rounded-xl px-3 py-1 text-[13px] leading-tight font-semibold whitespace-nowrap transition-colors pointer-coarse:min-h-10",
+            value === t.no ? "bg-tint text-tint-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          )}
+        >
+          {t.text}
+          {t.sub ? <span className="block text-[11px] font-normal">{t.sub}</span> : null}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function OwnerView({ requester = "" }: { requester?: string }) {
   const [month, setMonth] = useState(() => monthKey());
+  const [pick, setPick] = useState(0);
+  const rounds = payRounds(month);
+  const round = rounds.length ? pick : 0;
+  const cacheKey = `${month}|${round}`;
   const savedPlatform = useLocal(PLATFORM_KEY);
   const [cache, setCache] = useState<Record<string, OwnerSummary>>({});
-  const [failed, setFailed] = useState<{ month: string; message: string } | null>(null);
+  const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const data = cache[month];
-  const error = failed?.month === month ? failed.message : "";
+  const data = cache[cacheKey];
+  const error = failed?.key === cacheKey ? failed.message : "";
   const loaded = !!data;
 
   useEffect(() => {
     if (loaded) return;
-    api<OwnerSummary>(`/api/owner?month=${month}`)
+    api<OwnerSummary>(`/api/owner?month=${month}${round ? `&round=${round}` : ""}`)
       .then((res) => {
         if (!res.ok) throw new Error(res.message);
-        setCache((c) => ({ ...c, [month]: res }));
+        setCache((c) => ({ ...c, [cacheKey]: res }));
         setFailed(null);
       })
-      .catch((err) => setFailed({ month, message: (err as Error).message }));
-  }, [month, loaded, attempt]);
+      .catch((err) => setFailed({ key: cacheKey, message: (err as Error).message }));
+  }, [month, round, cacheKey, loaded, attempt]);
 
-  const nav = <MonthNav label={monthLabel(month)} onPrev={() => setMonth(monthKey(-1, month))} onNext={() => setMonth(monthKey(1, month))} />;
-  /** โหลดเดือนนี้ใหม่ (หลังปิด / เปิดงวด) */
-  const reloadMonth = () => setCache((c) => Object.fromEntries(Object.entries(c).filter(([k]) => k !== month)));
+  const nav = (
+    <>
+      <MonthNav label={monthLabel(month)} onPrev={() => setMonth(monthKey(-1, month))} onNext={() => setMonth(monthKey(1, month))} />
+      {rounds.length ? <RoundTabs rounds={rounds} value={round} onChange={setPick} /> : null}
+    </>
+  );
+  /** โหลดเดือนนี้ใหม่ทุกรอบ (หลังปิด / เปิดงวด · บันทึกโอน) */
+  const reloadMonth = () => setCache((c) => Object.fromEntries(Object.entries(c).filter(([k]) => !k.startsWith(`${month}|`))));
   if (!data) {
     return (
       <div className="pb-10">
@@ -772,12 +793,23 @@ export function OwnerView({ requester = "" }: { requester?: string }) {
   const view = shown === "all" ? data : platformView(data, shown);
   const sum = (rows: OwnerPerson[], k: "hours" | "slots") => rows.reduce((a, r) => a + r[k], 0);
   const onlyAdmin = view.scope?.mc === false;
+  // เดือนที่เบิก 2 รอบ: ไฟล์เบิกโหลดได้เมื่อเลือกรอบแล้วเท่านั้น (กันเบิกทั้งเดือนทับรอบที่เบิกไปแล้ว)
+  const claimable = !hideAll && (!rounds.length || !!data.round);
   // ดูเฉพาะ Shopee = มีแต่ Mc (Admin ไม่มีคิว Shopee)
   const onlyMc = view.scope?.admin === false || shown === "shopee";
 
   return (
     <div className="pb-10">
       {nav}
+      {data.round ? (
+        <p className="mb-2 text-xs text-muted-foreground">
+          ตารางและไฟล์ที่ส่งออกมีเฉพาะคิว {roundText(data.round)} (คิวข้ามเที่ยงคืนนับวันที่เริ่มไลฟ์) · Commit ยังนับชั่วโมงทั้งเดือน{hideAll ? "" : " · บันทึกโอนทำที่ \"ทั้งเดือน\""}
+        </p>
+      ) : rounds.length && !hideAll ? (
+        <Notice>
+          เดือนนี้เบิก 2 รอบ: {rounds.map((r) => [roundText(r), payOnText(r)].filter(Boolean).join(" ")).join(" และ ")} — เลือกรอบด้านบนก่อน ปุ่มไฟล์เบิกจะขึ้น และในไฟล์มีเฉพาะคิวของรอบนั้น
+        </Notice>
+      ) : null}
       {hasShopee ? (
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <div role="tablist" aria-label="ดูเฉพาะแพลตฟอร์ม" className="flex gap-1 rounded-full border bg-card p-1">
@@ -811,11 +843,11 @@ export function OwnerView({ requester = "" }: { requester?: string }) {
         </Notice>
       ) : null}
       <div className="my-3 flex flex-wrap gap-2">
-        {!hideAll ? <ExportMenu variant="default" label="ไฟล์เบิก" build={() => claimBook(view, requester)} /> : null}
+        {claimable ? <ExportMenu variant="default" label="ไฟล์เบิก" build={() => claimBook(view, requester)} /> : null}
         {/* รูปแบบไฟล์ของฝ่ายบัญชี: แยกกลุ่ม Mc Shopee / Mc TikTok / Admin เสมอ (ไม่ขึ้นกับปุ่มเลือกแพลตฟอร์ม) */}
-        {!hideAll ? <ExportMenu label="สรุปรายการเบิก" build={() => accountBook(data)} /> : null}
+        {claimable ? <ExportMenu label="สรุปรายการเบิก" build={() => accountBook(data)} /> : null}
         {/* MCN: เฉพาะคนที่ติ๊ก "ดู Cost MCN" (เซิร์ฟเวอร์ไม่ส่งข้อมูลให้คนอื่น) · ไม่ขึ้นกับปุ่มเลือกแพลตฟอร์ม */}
-        {data.mcn ? <ExportMenu label="ไฟล์เบิก MCN" build={() => mcnBook(data.mcn!)} /> : null}
+        {claimable && data.mcn ? <ExportMenu label="ไฟล์เบิก MCN" build={() => mcnBook(data)} /> : null}
         <ExportMenu label={hideAll ? "ใบสรุปรายคน" : "ใบสรุปค่าจ้าง (ละเอียด)"} build={() => payrollBook(view)} />
         <ExportMenu label="รายคน-รายวัน" build={() => dailyBook(view)} />
         <ExportMenu label="สรุป" build={() => summaryBook(view)} />
@@ -846,6 +878,7 @@ export function OwnerView({ requester = "" }: { requester?: string }) {
 /**
  * ปิดงวดของฝั่งนี้: สถานะ + ปุ่มปิด / เปิดงวด (เฉพาะคนที่ปิดงวดได้) + ส่วนต่างของข้อมูลจริงหลังปิด + ประวัติ
  *   ยังไม่ปิด และคนดูปิดไม่ได้ และไม่มีประวัติ = ไม่แสดง
+ *   เดือนที่เบิก 2 รอบ: ดูรอบแรก = ปิดเฉพาะรอบแรก (ตั้งแต่วันตัดรอบ) · ดูรอบ 2 = ส่วนต่างของรอบแรกหลังปิด (ปิดงวดทำที่ทั้งเดือน)
  */
 function PeriodBar({ data, side, onChanged }: { data: OwnerSummary; side: "mc" | "admin"; onChanged: () => void }) {
   const confirm = useConfirm();
@@ -854,28 +887,43 @@ function PeriodBar({ data, side, onChanged }: { data: OwnerSummary; side: "mc" |
   const closed = data.periods?.[side];
   const changes = data.changes?.[side] ?? [];
   const log = (data.periodLog ?? []).filter((l) => l.side === side);
+  const round = data.round;
   const label = side === "mc" ? "Mc" : "Admin";
+  if (round?.no === 2) {
+    if (!changes.length) return null;
+    const one = roundText(payRounds(data.month)[0]);
+    return (
+      <div className="mb-2 rounded-xl border border-warning-border bg-warning px-3 py-2 text-xs text-warning-foreground">
+        <b>รอบ {one} เปลี่ยนหลังปิดรอบ {changes.length} คน</b> — ไฟล์เบิกรอบนี้ยังไม่รวมส่วนต่างนี้ ปรับเพิ่ม / ลดในรอบนี้
+        <ChangeList changes={changes} />
+      </div>
+    );
+  }
   if (!closed && !data.canClose && !log.length) return null;
 
   // เดือนที่ยังไม่จบ (เดือนนี้ / เดือนหน้า) ปิดงวดไม่ได้: สรุปรวมคิวที่ยังไม่ถึงวันไลฟ์ด้วย (เซิร์ฟเวอร์ตรวจซ้ำ)
-  const ended = data.month < monthKey();
+  const ended = round ? todayKey() >= round.to : data.month < monthKey();
+  const what = round ? "ปิดรอบ" : "ปิดงวด";
+  const period = round ? `${label} รอบ ${roundText(round)}` : `${label} ${monthLabel(data.month)}`;
   async function act(action: "close" | "reopen") {
     const ok = await confirm(action === "close"
       ? {
-        title: `ปิดงวด ${label} ${monthLabel(data.month)}?`,
-        description: "ระบบเก็บตัวเลขของฝั่งนี้ตอนนี้ไว้ หน้าสรุปและไฟล์เบิกเดือนนี้จะใช้ตัวเลขชุดนี้เสมอ ถ้ามีคนแก้ข้อมูลย้อนหลังจะขึ้นเป็นส่วนต่างให้เห็น",
-        confirmText: "ปิดงวด",
+        title: `${what} ${period}?`,
+        description: round
+          ? "กดหลังส่งไฟล์เบิกรอบนี้ให้บัญชีแล้ว: ระบบเก็บตัวเลขของรอบนี้ไว้ ถ้ามีคนแก้ข้อมูลของรอบนี้ทีหลัง จะขึ้นเป็นส่วนต่างให้ปรับในรอบถัดไป"
+          : "ระบบเก็บตัวเลขของฝั่งนี้ตอนนี้ไว้ หน้าสรุปและไฟล์เบิกเดือนนี้จะใช้ตัวเลขชุดนี้เสมอ ถ้ามีคนแก้ข้อมูลย้อนหลังจะขึ้นเป็นส่วนต่างให้เห็น",
+        confirmText: what,
       }
       : {
-        title: `เปิดงวด ${label} ${monthLabel(data.month)} ใหม่?`,
+        title: `เปิด${round ? "รอบ" : "งวด"} ${period} ใหม่?`,
         description: "ตัวเลขกลับไปคิดตามข้อมูลจริง (ตัวเลขตอนปิดยังเก็บไว้ในประวัติ) แล้วปิดใหม่ได้",
-        confirmText: "เปิดงวดใหม่",
+        confirmText: round ? "เปิดรอบใหม่" : "เปิดงวดใหม่",
         destructive: true,
       });
     if (!ok) return;
     setBusy(true);
     try {
-      const res = await api<{ message: string }>("/api/owner/periods", { month: data.month, side, action });
+      const res = await api<{ message: string }>("/api/owner/periods", { month: data.month, side, action, ...(round ? { round: round.no } : {}) });
       if (!res.ok) throw new Error(res.message);
       toast(res.message);
       onChanged();
@@ -893,13 +941,17 @@ function PeriodBar({ data, side, onChanged }: { data: OwnerSummary; side: "mc" |
         <span className="min-w-0 flex-1 leading-snug">
           {closed ? (
             <>
-              <b>ปิดงวดแล้ว</b> · {fmtAt.format(new Date(closed.at))} โดย {closed.by}
-              <span className="block text-xs text-muted-foreground">ตัวเลขในตารางและไฟล์เบิกของฝั่ง {label} เป็นตัวเลข ณ ตอนปิดงวด</span>
+              <b>{what}แล้ว</b> · {fmtAt.format(new Date(closed.at))} โดย {closed.by}
+              <span className="block text-xs text-muted-foreground">ตัวเลขในตารางและไฟล์เบิกของฝั่ง {label} เป็นตัวเลข ณ ตอน{what}</span>
             </>
           ) : (
             <>
-              ยังไม่ปิดงวด <span className="text-xs text-muted-foreground">— ตัวเลขคิดตามข้อมูลจริงตอนนี้</span>
-              {data.canClose && !ended ? (
+              ยังไม่{what} <span className="text-xs text-muted-foreground">— ตัวเลขคิดตามข้อมูลจริงตอนนี้</span>
+              {data.canClose && round ? (
+                <span className="block text-xs text-muted-foreground">
+                  {ended ? "ส่งไฟล์เบิกรอบนี้ให้บัญชีแล้วกดปิดรอบ ถ้าข้อมูลเปลี่ยนทีหลังจะเห็นส่วนต่างไว้ปรับในรอบถัดไป" : `ปิดรอบได้ตั้งแต่ ${fmtDayMonth.format(parseKey(round.to))} (หลังส่งไฟล์เบิกให้บัญชี)`}
+                </span>
+              ) : data.canClose && !ended ? (
                 <span className="block text-xs text-muted-foreground">
                   เดือนนี้ยังไม่จบ ยังปิดงวดไม่ได้ (ตัวเลขยังรวมคิวที่ยังไม่ถึงวันไลฟ์) — ปิดได้ตั้งแต่ 1 {monthLabel(monthKey(1, data.month))}
                 </span>
@@ -912,18 +964,14 @@ function PeriodBar({ data, side, onChanged }: { data: OwnerSummary; side: "mc" |
             size="sm" variant={closed ? "outline" : "default"} disabled={busy || (!closed && !ended)}
             onClick={() => act(closed ? "reopen" : "close")}
           >
-            {busy ? "กำลังบันทึก..." : closed ? "เปิดงวดใหม่" : `ปิดงวด ${label}`}
+            {busy ? "กำลังบันทึก..." : closed ? (round ? "เปิดรอบใหม่" : "เปิดงวดใหม่") : `${what} ${label}`}
           </Button>
         ) : null}
       </div>
       {changes.length ? (
         <div className="mt-2 rounded-lg border border-warning-border bg-warning px-2.5 py-1.5 text-xs text-warning-foreground">
-          <b>ข้อมูลจริงเปลี่ยนหลังปิดงวด {changes.length} คน</b> — ไว้ปรับในงวดถัดไป หรือเปิดงวดใหม่แล้วปิดอีกครั้ง
-          <ul className="mt-1 space-y-0.5">
-            {changes.map((c) => (
-              <li key={c.name}><b>{c.name}</b>: {c.items.map((i) => `${i.label} ${i.before} → ${i.after}`).join(" · ")}</li>
-            ))}
-          </ul>
+          <b>ข้อมูลจริงเปลี่ยนหลัง{what} {changes.length} คน</b> — {round ? "ไว้ปรับในรอบถัดไป" : "ไว้ปรับในงวดถัดไป หรือเปิดงวดใหม่แล้วปิดอีกครั้ง"}
+          <ChangeList changes={changes} />
         </div>
       ) : null}
       {log.length ? (
@@ -934,6 +982,14 @@ function PeriodBar({ data, side, onChanged }: { data: OwnerSummary; side: "mc" |
     </div>
   );
 }
+
+const ChangeList = ({ changes }: { changes: PeriodChange[] }) => (
+  <ul className="mt-1 space-y-0.5">
+    {changes.map((c) => (
+      <li key={c.name}><b>{c.name}</b>: {c.items.map((i) => `${i.label} ${i.before} → ${i.after}`).join(" · ")}</li>
+    ))}
+  </ul>
+);
 
 // ---------- การโอนค่าจ้าง (src/lib/pay-months.ts) ----------
 
@@ -950,18 +1006,28 @@ const ownPay = (data: OwnerSummary, type: Type, r: OwnerPerson) => payOfItems(da
 const personPay = (data: OwnerSummary, type: Type, r: OwnerPerson) =>
   ownPay(data, type, r) + subsOf(data, type, r.name).reduce((a, s) => a + ownPay(data, type, s), 0);
 
-/** สถานะโอนสั้นๆ ใต้ยอดเงิน: ยังไม่บันทึกโอน = ไม่แสดง */
-function PaidStatus({ total, paid, className }: { total: number; paid: number; className?: string }) {
-  if (!paid) return null;
-  const left = total - paid;
-  return (
-    <span className={cn("text-[11px] font-semibold", left > 0 ? "text-destructive" : left < 0 ? "text-warning-foreground" : "text-success", className)}>
-      {left > 0 ? `ค้าง ${money(left)}` : left < 0 ? `โอนเกิน ${money(-left)}` : "โอนครบ ✓"}
-    </span>
-  );
+/** เฉพาะคิวในรอบเบิกนี้ (รายชื่อ / เรทของทั้งเดือนเดิม) */
+const onlyRound = (data: OwnerSummary, r: PayRound): OwnerSummary => ({ ...data, details: data.details.filter((d) => d.date >= r.from && d.date <= r.to) });
+/** เดือนที่เบิก 2 รอบ: ยอดของรอบ 2 ที่ยังไม่ถึงวันเงินออก (ยังไม่นับว่าค้าง) · เบิกรอบเดียว / ถึงวันแล้ว = 0 */
+function laterPay(data: OwnerSummary, type: Type, r: OwnerPerson) {
+  const next = payRounds(data.month)[1];
+  return next?.payOn && todayKey() < next.payOn ? personPay(onlyRound(data, next), type, r) : 0;
 }
 
-/** แถบสรุปการโอนของฝั่งนี้ + ปุ่มบันทึกโอนครบทุกคนที่ค้าง (เดือนที่จบแล้ว) */
+/** สถานะโอนสั้นๆ ใต้ยอดเงิน: ยังไม่บันทึกโอน = ไม่แสดง · later = ยอดของรอบถัดไปที่ยังไม่ถึงวันเงินออก */
+function PaidStatus({ total, paid, later = 0, className }: { total: number; paid: number; later?: number; className?: string }) {
+  if (!paid) return null;
+  const left = total - paid, due = left - later;
+  const [text, tone] = due > 0 ? [`ค้าง ${money(due)}`, "text-destructive"]
+    : left > 0 ? [`รอบถัดไป ${money(left)}`, "text-muted-foreground"]
+      : left < 0 ? [`โอนเกิน ${money(-left)}`, "text-warning-foreground"] : ["โอนครบ ✓", "text-success"];
+  return <span className={cn("text-[11px] font-semibold", tone, className)}>{text}</span>;
+}
+
+/**
+ * แถบสรุปการโอนของฝั่งนี้ + ปุ่มบันทึกโอนครบทุกคนที่ค้าง (เดือนที่จบแล้ว)
+ *   เดือนที่เบิก 2 รอบ: ตั้งแต่วันตัดรอบจนจบเดือน = นับเฉพาะคิวของรอบแรก
+ */
 function PayBar({ data, type, rows, onChanged }: { data: OwnerSummary; type: Type; rows: OwnerPerson[]; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   if (payHiddenOf(data, type)) return null;
@@ -969,30 +1035,34 @@ function PayBar({ data, type, rows, onChanged }: { data: OwnerSummary; type: Typ
     return <p className="mb-2 text-xs text-muted-foreground">บันทึกการโอนค่าจ้าง: {data.paySql}</p>;
   }
   if (!canPayOf(data, type)) return null;
+  const ended = data.month < monthKey();
+  const [one, two] = payRounds(data.month);
+  const first = one && !ended && todayKey() >= one.to ? one : null;
+  const scope = first ? onlyRound(data, first) : data;
   // คนที่จ่ายผ่านคนอื่น = โอนที่คนรับเงิน (ยอดรวมอยู่ที่นั่นแล้ว)
   const payable = rows.filter((r) => r.staffId && !r.payTo)
-    .map((r) => ({ r, total: personPay(data, type, r), paid: paidOf(data, r) }))
+    .map((r) => ({ r, total: personPay(scope, type, r), paid: paidOf(data, r) }))
     .filter((x) => x.total > 0);
-  const ended = data.month < monthKey();
   // เดือนที่ยังไม่จบและยังไม่มีใครโอน = ยังไม่ถึงรอบจ่าย ไม่ขึ้น "ค้าง" (บันทึกรายคนได้ที่แถวที่กาง)
-  if (!payable.length || (!ended && !payable.some((x) => x.paid))) return null;
+  if (!payable.length || (!ended && !first && !payable.some((x) => x.paid))) return null;
   const due = payable.filter((x) => x.total - x.paid > 0);
   const done = payable.filter((x) => x.paid >= x.total).length;
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-sm">
       {/* มือถือ: ข้อความเต็มบรรทัด ปุ่มลงบรรทัดใหม่เต็มกว้าง */}
       <span className="min-w-60 flex-1 leading-snug">
-        โอนครบแล้ว <b>{done}/{payable.length}</b> คน
+        {first ? <b>รอบ {roundText(first)}: </b> : null}โอนครบแล้ว <b>{done}/{payable.length}</b> คน
         {due.length ? <> · ค้าง <b className="text-destructive tabular-nums">{money(due.reduce((a, x) => a + x.total - x.paid, 0))} บาท</b> ({due.length} คน)</> : " ✓"}
-        <span className="block text-xs text-muted-foreground">กดที่ชื่อเพื่อบันทึกโอนรายคน · บันทึกแล้วแจ้งเตือนคนนั้น และขึ้น &quot;จ่ายแล้ว / ค้างจ่าย&quot; ในตารางของฉัน</span>
+        <span className="block text-xs text-muted-foreground">{two ? `คิว ${roundText(two)} ${payOnText(two)} · ` : ""}กดที่ชื่อเพื่อบันทึกโอนรายคน · บันทึกแล้วแจ้งเตือนคนนั้น และขึ้น &quot;จ่ายแล้ว / ค้างจ่าย&quot; ในตารางของฉัน</span>
       </span>
-      {ended && due.length ? (
+      {(ended || first) && due.length ? (
         <Button size="sm" onClick={() => setOpen(true)} className="max-sm:w-full pointer-coarse:h-10">บันทึกโอนครบทุกคนที่ค้าง ({due.length})</Button>
       ) : null}
       {open ? (
         <PayDialog
           month={data.month}
-          title={`บันทึกโอนค่าจ้าง ${type} ${monthLabel(data.month)} — ${due.length} คน`}
+          title={`บันทึกโอนค่าจ้าง ${type} ${monthLabel(data.month)}${first ? ` รอบ ${roundText(first)}` : ""} — ${due.length} คน`}
+          defaultNote={first ? `รอบ ${roundText(first)}` : ""}
           items={due.map((x) => ({ staffId: x.r.staffId!, name: x.r.name, amount: x.total - x.paid }))}
           onClose={(changed) => { setOpen(false); if (changed) onChanged(); }}
         />
@@ -1013,6 +1083,10 @@ function PaymentsPanel({ data, type, person, total, onChanged }: {
   const canPay = canPayOf(data, type);
   if (!canPay && !list.length) return null;
   const paid = list.reduce((a, p) => a + p.amount, 0);
+  // เดือนที่เบิก 2 รอบ: รอบแรกยังโอนไม่ครบ = ใส่ยอดรอบแรกให้ก่อน
+  const later = laterPay(data, type, person);
+  const dueNow = total - later - paid;
+  const first = later > 0 && dueNow > 0 ? payRounds(data.month)[0] : null;
 
   async function voidOne(id: number, amount: number) {
     if (!(await confirm({ title: `ยกเลิกรายการโอน ${money(amount)} บาท?`, description: "ใช้เมื่อบันทึกผิด — รายการเก็บไว้ในประวัติ (ไม่แจ้งเตือนคนนั้น)", confirmText: "ยกเลิกรายการ", destructive: true }))) return;
@@ -1035,7 +1109,7 @@ function PaymentsPanel({ data, type, person, total, onChanged }: {
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-0 font-semibold tabular-nums">
           การโอน: {paid ? `โอนแล้ว ${money(paid)} / ${money(total)} บาท` : `ยังไม่บันทึกโอน (ยอด ${money(total)} บาท)`}
-          {paid ? <PaidStatus total={total} paid={paid} className="ml-1.5" /> : null}
+          {paid ? <PaidStatus total={total} paid={paid} later={later} className="ml-1.5" /> : null}
         </span>
         {canPay && total - paid > 0 ? <Button size="xs" disabled={busy} onClick={() => setOpen(true)} className="pointer-coarse:h-9 pointer-coarse:px-3">บันทึกโอน</Button> : null}
       </div>
@@ -1055,8 +1129,9 @@ function PaymentsPanel({ data, type, person, total, onChanged }: {
       {open ? (
         <PayDialog
           month={data.month}
-          title={`บันทึกโอนค่าจ้าง ${person.name} ${monthLabel(data.month)}`}
-          items={[{ staffId: person.staffId!, name: person.name, amount: total - paid }]}
+          title={`บันทึกโอนค่าจ้าง ${person.name} ${monthLabel(data.month)}${first ? ` รอบ ${roundText(first)}` : ""}`}
+          items={[{ staffId: person.staffId!, name: person.name, amount: first ? dueNow : total - paid }]}
+          defaultNote={first ? `รอบ ${roundText(first)}` : ""}
           onClose={(changed) => { setOpen(false); if (changed) onChanged(); }}
         />
       ) : null}
@@ -1065,14 +1140,14 @@ function PaymentsPanel({ data, type, person, total, onChanged }: {
 }
 
 /** กรอกการโอน: คนเดียว = แก้จำนวนเงินได้ (โอนบางส่วน) · หลายคน = ยอดค้างของแต่ละคน */
-function PayDialog({ month, title, items, onClose }: {
-  month: string; title: string; items: { staffId: number; name: string; amount: number }[]; onClose: (changed: boolean) => void;
+function PayDialog({ month, title, items, defaultNote = "", onClose }: {
+  month: string; title: string; items: { staffId: number; name: string; amount: number }[]; defaultNote?: string; onClose: (changed: boolean) => void;
 }) {
   const toast = useToast();
   const single = items.length === 1;
   const [amount, setAmount] = useState(String(Math.round(items[0]?.amount ?? 0)));
   const [paidOn, setPaidOn] = useState(todayKey());
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(defaultNote);
   // ลงย้อนหลังเดือนเก่า (โอนไปนานแล้ว) ไม่ต้องแจ้งเตือน — ค่าเริ่มต้น: แจ้งเฉพาะเดือนที่แล้ว / เดือนนี้
   const [notify, setNotify] = useState(month >= monthKey(-1));
   const [busy, setBusy] = useState(false);
@@ -1290,7 +1365,7 @@ function SumTable({ data, type, rows: all, onChanged }: { data: OwnerSummary; ty
                     {/* มือถือ: ยอดเงิน + ชั่วโมงอยู่ใต้ชื่อ (คอลัมน์ชื่อค้างไว้) ไม่ต้องเลื่อนขวาไปคอลัมน์สุดท้าย */}
                     <span className="mt-0.5 block text-xs font-semibold text-primary tabular-nums sm:hidden">
                       {num(r.hours)} ชม.{showPay ? ` · ${r.salaried && !subs.length ? "เงินเดือน" : rate ? `${money(payOf(r))} บาท${sub ? " (รวมในยอดคนรับเงิน)" : ""}` : "ไม่มีค่าจ้าง"}` : ""}
-                      {showPay && paysSelf ? <PaidStatus total={payOf(r)} paid={paidOf(data, r)} className="ml-1" /> : null}
+                      {showPay && paysSelf ? <PaidStatus total={payOf(r)} paid={paidOf(data, r)} later={laterPay(data, type, r)} className="ml-1" /> : null}
                     </span>
                     {/* ไลฟ์ Shopee (แท็บ MC Shopee) รวมอยู่ในชั่วโมง / ค่าจ้างแล้ว แสดงแยกให้เห็นว่าเป็น Shopee กี่ ชม. (+ เรท Shopee ถ้าตั้งแยก) */}
                     {items.some((d) => d.shopee) && data.details.some((d) => d.type === type && !d.cancelled && !d.shopee && d.name === r.name) ? (
@@ -1317,7 +1392,7 @@ function SumTable({ data, type, rows: all, onChanged }: { data: OwnerSummary; ty
                       >
                         {r.commit.tier
                           ? `Commit ${num(r.commit.tier.hours)}+ ชม. ✓ ${money(r.commit.tier.rate)}/ชม.`
-                          : `Commit ยังไม่ถึง ${num(r.commit.tiers[0].hours)} ชม. (${num(r.commit.hours ?? r.hours)}${r.commit.hours !== undefined ? " ชม. TikTok" : ""})`}
+                          : `Commit ยังไม่ถึง ${num(r.commit.tiers[0].hours)} ชม. (${num(r.commit.hours ?? r.commit.monthHours ?? r.hours)}${r.commit.hours !== undefined ? " ชม. TikTok" : ""})`}
                       </Badge>
                     ) : null}
                   </TableCell>
@@ -1369,7 +1444,7 @@ function SumTable({ data, type, rows: all, onChanged }: { data: OwnerSummary; ty
                           รวม {subs.map((s) => `${s.name} ${money(ownPay(data, type, s))}`).join(" · ")}
                         </span>
                       ) : null}
-                      {paysSelf ? <PaidStatus total={payOf(r)} paid={paidOf(data, r)} className="block" /> : null}
+                      {paysSelf ? <PaidStatus total={payOf(r)} paid={paidOf(data, r)} later={laterPay(data, type, r)} className="block" /> : null}
                     </TableCell>
                   ) : null}
                 </TableRow>

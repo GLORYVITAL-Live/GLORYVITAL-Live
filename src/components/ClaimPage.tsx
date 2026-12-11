@@ -5,11 +5,12 @@ import {
   ArrowDownIcon, ArrowUpIcon, CameraIcon, CarTaxiFrontIcon, FileDownIcon, ImageIcon, PencilIcon, PlusIcon, SunriseIcon, Trash2Icon, XIcon,
 } from "lucide-react";
 import {
-  COMPANY, MAX_IMAGES, TAX_LABEL, baht, claimFileName, missingLates, netOf, parseBaht, receiptTotal, round2, skipKey, splitVat, travelPeople,
+  COMPANY, MAX_IMAGES, TAX_LABEL, baht, claimFileName, claimRound, missingLates, netOf, parseBaht, receiptTotal, round2, skipKey, splitVat, travelPeople,
   type ClaimImage, type ClaimReceipt, type ClaimRide, type ClaimTravel, type ClaimsResponse, type TaxKind,
 } from "@/lib/claims";
 import { fmtDayMonth, monthKey, monthLabel, parseKey, todayKey } from "@/lib/format";
 import { shrinkImage } from "@/lib/image";
+import { payOnText, payRounds, roundText } from "@/lib/pay-rounds";
 import { platformLabel } from "@/lib/platform";
 import { DatePicker, MonthPicker as MonthField } from "@/components/date-picker";
 import { StatStrip } from "@/components/kpi";
@@ -37,6 +38,10 @@ export function ClaimPage() {
   const [state, setState] = useState<{ month: string; data?: ClaimsResponse & { message?: string }; error?: string }>({ month: "" });
   const [attempt, setAttempt] = useState(0);
   const reload = () => setAttempt((n) => n + 1);
+  // เดือนที่เบิก 2 รอบ: Owner ดู / ดาวน์โหลดทีละรอบ (ยังไม่เลือก = รอบของวันนี้)
+  const rounds = payRounds(month);
+  const [pick, setPick] = useState<1 | 2 | null>(null);
+  const no = pick ?? (rounds.length && todayKey() > rounds[0].to ? 2 : 1);
 
   useEffect(() => {
     let alive = true;
@@ -50,22 +55,49 @@ export function ClaimPage() {
   }, [month, attempt]);
 
   const data = state.month === month ? state.data : undefined;
+  const view = data?.manage && rounds.length ? claimRound(data, no) : data;
   return (
     <div className="pb-10">
       <PeriodBar
         picker={<MonthPicker mode="single" value={{ from: month, to: month }} onChange={(x) => setMonth(x.from)} />}
         prev={{ label: "เดือนก่อนหน้า", onClick: () => setMonth(monthKey(-1, month)) }}
         next={{ label: "เดือนถัดไป", disabled: month >= monthKey(), onClick: () => setMonth(monthKey(1, month)) }}
-        actions={data?.manage && data.ready ? <DownloadButton data={data} /> : undefined}
+        actions={view?.manage && view.ready ? <DownloadButton data={view} /> : undefined}
       />
       {!data ? (
         state.month === month && state.error ? <LoadError title="โหลดใบเบิกไม่สำเร็จ" message={state.error} onRetry={reload} /> : <LoadingBlock />
       ) : !data.ready ? (
         <Notice variant="warning" icon title="ยังใช้หน้านี้ไม่ได้">{data.message}</Notice>
       ) : data.manage ? (
-        <Manage data={data} onChange={reload} />
+        <>
+          {rounds.length ? (
+            <div className="my-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <ToggleGroup
+                type="single" spacing={1} value={String(no)} onValueChange={(v) => { if (v) setPick(v === "2" ? 2 : 1); }}
+                aria-label="รอบเบิก" className="rounded-full border bg-card p-1"
+              >
+                {rounds.map((r) => (
+                  <ToggleGroupItem key={r.no} value={String(r.no)} className="rounded-full! px-3 text-[13px] font-semibold text-muted-foreground data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!">
+                    รอบ {roundText(r)}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+              <span className="text-xs text-muted-foreground">
+                {no === 1 ? `บิลที่ส่งเข้าเว็บหลัง ${dayText(rounds[0].to)} อยู่รอบ ${roundText(rounds[1])}` : `${payOnText(rounds[1])} · รวมบิลก่อนหน้าที่เพิ่งส่งเข้ามาหลัง ${dayText(rounds[0].to)}`}
+              </span>
+            </div>
+          ) : null}
+          <Manage data={view!} allRides={data.rides} onChange={reload} />
+        </>
       ) : (
-        <Mine data={data} onChange={reload} />
+        <>
+          {rounds.length ? (
+            <Notice className="my-3">
+              เดือนนี้เบิก 2 รอบ: ส่งบิลภายใน <b>{dayText(rounds[0].to)}</b> ได้เงินรอบแรก · ส่งหลังจากนั้นอยู่รอบสอง ({payOnText(rounds[1])})
+            </Notice>
+          ) : null}
+          <Mine data={data} onChange={reload} />
+        </>
       )}
     </div>
   );
@@ -81,14 +113,14 @@ function DownloadButton({ data }: { data: ClaimsResponse }) {
       // ตัวสร้างไฟล์ Word โหลดตอนกดเท่านั้น
       const { downloadClaimDocx } = await import("@/lib/claim-docx");
       await downloadClaimDocx(data);
-      toast(`ดาวน์โหลด ${claimFileName(data.month)}.docx แล้ว`);
+      toast(`ดาวน์โหลด ${claimFileName(data.month, data.round)}.docx แล้ว`);
     } catch (err) {
       toast((err as Error).message, "error");
     }
     setBusy(false);
   }
   return (
-    <Button className="rounded-full px-4" size="lg" disabled={busy || empty} onClick={download} title={empty ? "เดือนนี้ยังไม่มีรายการ" : undefined}>
+    <Button className="rounded-full px-4" size="lg" disabled={busy || empty} onClick={download} title={empty ? `${data.round ? "รอบ" : "เดือน"}นี้ยังไม่มีรายการ` : undefined}>
       <FileDownIcon />{busy ? "กำลังสร้างไฟล์..." : "ดาวน์โหลด Word"}
     </Button>
   );
@@ -111,7 +143,8 @@ const Section = ({ title, sub, action, children }: { title: ReactNode; sub?: Rea
 
 type RideEdit = { ride?: ClaimRide; staffId?: number; date?: string };
 
-function Manage({ data, onChange }: { data: ClaimsResponse; onChange: () => void }) {
+/** allRides = บิลทั้งเดือน (ดูเฉพาะรอบ: วันเลิกดึกที่บิลไปอยู่อีกรอบ ไม่ขึ้นว่ายังไม่มีบิล) */
+function Manage({ data, allRides, onChange }: { data: ClaimsResponse; allRides: ClaimRide[]; onChange: () => void }) {
   const toast = useToast();
   const [ride, setRide] = useState<RideEdit | null>(null);
   const [receipt, setReceipt] = useState<ClaimReceipt | "new" | null>(null);
@@ -150,9 +183,9 @@ function Manage({ data, onChange }: { data: ClaimsResponse; onChange: () => void
   return (
     <>
       <StatStrip
-        head={`ใบเบิก ${monthLabel(data.month)}`} aside={`ไฟล์ Word มี ${data.receipts.length + (people.length ? 1 : 0)} ใบรับเงิน`}
+        head={`ใบเบิก ${monthLabel(data.month)}${data.round ? ` รอบ ${roundText(data.round)}` : ""}`} aside={`ไฟล์ Word มี ${data.receipts.length + (people.length ? 1 : 0)} ใบรับเงิน`}
         cells={[
-          { label: "รวมทั้งเดือน", value: `฿${baht(travelTotal + receiptsTotal)}` },
+          { label: data.round ? "รวมรอบนี้" : "รวมทั้งเดือน", value: `฿${baht(travelTotal + receiptsTotal)}` },
           { label: "ค่ารถ Admin", value: `฿${baht(travelTotal)}`, sub: `${people.reduce((a, p) => a + p.rides.length, 0)} บิล · ช่วงเช้า ${people.reduce((a, p) => a + p.mornings.length, 0)} วัน` },
           { label: "ของที่ซื้อ / ค่าบริการ", value: `฿${baht(receiptsTotal)}`, sub: `${data.receipts.length} ใบ` },
         ]}
@@ -178,7 +211,7 @@ function Manage({ data, onChange }: { data: ClaimsResponse; onChange: () => void
                   slots={data.mornings.filter((m) => m.staffId === p.id)} rate={data.travel.rate} skip={data.travel.skip} disabled={busy} onToggle={toggleMorning}
                 />
               ) : null}
-              {p.id !== null ? <LateHint dates={missingLates(p.id, data.lates, data.rides)} onPick={(date) => setRide({ staffId: p.id!, date })} /> : null}
+              {p.id !== null ? <LateHint dates={missingLates(p.id, data.lates, allRides)} onPick={(date) => setRide({ staffId: p.id!, date })} /> : null}
             </li>
           ))}
         </ul>
@@ -200,7 +233,7 @@ function Manage({ data, onChange }: { data: ClaimsResponse; onChange: () => void
               </li>
             ))}
           </ol>
-        ) : <p className="px-4 py-6 text-center text-sm text-muted-foreground">ยังไม่มีใบรับเงินของที่ซื้อในเดือนนี้</p>}
+        ) : <p className="px-4 py-6 text-center text-sm text-muted-foreground">ยังไม่มีใบรับเงินของที่ซื้อใน{data.round ? "รอบ" : "เดือน"}นี้</p>}
       </Section>
 
       {ride ? <RideDialog data={data} edit={ride} onClose={(changed) => { setRide(null); if (changed) onChange(); }} /> : null}

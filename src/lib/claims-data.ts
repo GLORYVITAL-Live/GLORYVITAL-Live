@@ -48,17 +48,19 @@ async function log(a: Access, action: string, table: string, id: number | null) 
 
 const pathsOf = (v: unknown) => (Array.isArray(v) ? v.filter((p): p is string => typeof p === "string") : []);
 type RideRow = {
-  id: number; month: string; staff_id: number | null; staff_name: string; ride_date: string; amount: number | string; note: string; images: unknown; updated_by: string;
+  id: number; month: string; staff_id: number | null; staff_name: string; ride_date: string; amount: number | string; note: string; images: unknown; updated_by: string; created_at: string;
 };
 type ReceiptRow = {
   id: number; month: string; sort: number; doc_date: string; payee: string; tax_id: string; address: string; phone: string; company: string;
-  tax_kind: string; items: unknown; images: unknown; updated_by: string; staff_id?: number | null; staff_name?: string;
+  tax_kind: string; items: unknown; images: unknown; updated_by: string; created_at: string; staff_id?: number | null; staff_name?: string;
 };
 type MonthRow = {
   doc_date: string | null; payee: string; tax_id: string; address: string; phone: string; company: string; morning_rate: number | string; skip: unknown;
 };
 type SlotRow = { admin_id: number; platform: string; live_date: string; start_time: string; end_time: string; starts_at: string; ends_at: string };
 const hm = (t: string) => String(t ?? "").slice(0, 5);
+/** เวลาในฐานข้อมูล -> วันที่ไทย */
+const bkkDay = (at: string) => new Date(Date.parse(at) + 7 * 3600_000).toISOString().slice(0, 10);
 const slotKey = (s: { platform: string; starts_at: string; ends_at: string }) => `${s.platform}|${Date.parse(s.starts_at)}|${Date.parse(s.ends_at)}`;
 
 /** Admin ประจำ (มีเงินเดือน ไม่ใช่ Admin เสริม) */
@@ -149,13 +151,13 @@ export async function claimsOf(a: Access, monthInput: string | null): Promise<Cl
     travel: a.manage ? travel : { ...defaults, rate: travel.rate, skip: travel.skip },
     rides: rideRows.map((r): ClaimRide => ({
       id: Number(r.id), month: r.month, staffId: r.staff_id === null ? null : Number(r.staff_id), staffName: r.staff_name, date: r.ride_date,
-      amount: Number(r.amount), note: r.note, images: images(r.images), updatedBy: r.updated_by,
+      amount: Number(r.amount), note: r.note, images: images(r.images), updatedBy: r.updated_by, sentOn: bkkDay(r.created_at),
     })),
     receipts: receiptRows.map((r): ClaimReceipt => ({
       id: Number(r.id), month: r.month, docDate: r.doc_date, payee: r.payee, taxId: r.tax_id, address: r.address, phone: r.phone, company: r.company,
       taxKind: (r.tax_kind === "vat" ? "vat" : "wht") satisfies TaxKind,
       items: (Array.isArray(r.items) ? r.items as ClaimItem[] : []).map((i) => ({ name: String(i.name ?? ""), amount: Number(i.amount) || 0, tax: Number(i.tax) || 0 })),
-      images: images(r.images), updatedBy: r.updated_by, sender: r.staff_name ?? "",
+      images: images(r.images), updatedBy: r.updated_by, sender: r.staff_name ?? "", sentOn: bkkDay(r.created_at),
     })),
     payees: [...payees.values()],
   };

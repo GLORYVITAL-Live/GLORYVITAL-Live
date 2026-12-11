@@ -2,8 +2,9 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import type { MyItem, MyResponse, MySlip, MySubItem } from "@/lib/types";
-import { fmtDayFull, fmtDayLong, fmtDayMonth, fmtDayShort, fmtHours, monthKey, monthLabel, money, parseKey, platformOf, relLabel } from "@/lib/format";
+import { fmtDayFull, fmtDayLong, fmtDayMonth, fmtDayShort, fmtHours, monthKey, monthLabel, money, parseKey, platformOf, relLabel, todayKey } from "@/lib/format";
 import { bonusPaidMinutes, lateCut, paidHours, platformRates, slotPay, tiersLabel } from "@/lib/pay";
+import { payOnText, payRounds, roundText } from "@/lib/pay-rounds";
 import { NIGHT_CANCEL_TEXT, UNDO_MINUTES, cancelContact, inUndoWindow, isNightCancel } from "@/lib/cancel-rule";
 import Link from "next/link";
 import {
@@ -105,6 +106,13 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
   const payments = data?.month === month ? data.payments ?? [] : [];
   const paid = payments.reduce((a, p) => a + p.amount, 0);
   const due = total + subTotal;
+  // เดือนที่เบิก 2 รอบ: ยอดของแต่ละรอบ (รอบแรก = ที่เหลือจากรอบสอง รวมแล้วเท่ายอดทั้งเดือนพอดี)
+  const rounds = payRounds(month);
+  const secondPay = rounds.length
+    ? payOf(active.filter((i) => i.date >= rounds[1].from)) + subs.reduce((a, s) => a + (s.items ?? []).reduce((b, i) => b + (i.date >= rounds[1].from ? i.pay : 0), 0), 0)
+    : 0;
+  // รอบแรกได้ครบแล้ว ที่เหลือเป็นเงินของรอบสองที่ยังไม่ถึงวันออก = ไม่เรียกว่าค้างจ่าย
+  const waitNext = !!rounds[1]?.payOn && todayKey() <= rounds[1].payOn && due - paid > 0 && due - paid <= secondPay + 0.5;
 
   const minH = data?.cancelMinHours ?? 6;
   // ช่วง 22:00–08:00 ยกเลิกผ่านเว็บไม่ได้: ปุ่มยกเลิกเปลี่ยนเป็นทัก LINE คนดูแลฝ่ายนั้น (เซิร์ฟเวอร์ตรวจซ้ำ — src/lib/cancel-rule.ts)
@@ -178,12 +186,23 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
                   ))}
                 </div>
               ) : null}
+              {rounds.length && due > 0 ? (
+                <div className="mt-1.5 border-t pt-1.5 text-xs tabular-nums">
+                  <span className="text-muted-foreground">เดือนนี้เบิก 2 รอบ</span>
+                  {rounds.map((r) => (
+                    <span key={r.no} className="mt-0.5 flex justify-between gap-2">
+                      <span>คิว {roundText(r)}{payOnText(r) ? <b className="ml-1.5 font-semibold text-primary">{payOnText(r)}</b> : null}</span>
+                      <b className="font-semibold">{money(r.no === 2 ? secondPay : due - secondPay)} บาท</b>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
               {paid > 0 ? (
                 <div className="mt-1.5 border-t pt-1.5 text-xs tabular-nums">
                   <div className="flex justify-between gap-2 font-semibold">
                     <span className="text-success">จ่ายแล้ว {money(paid)} บาท</span>
                     <span className={due - paid > 0 ? "text-foreground" : "text-muted-foreground"}>
-                      {due - paid > 0 ? `ค้างจ่าย ${money(due - paid)} บาท` : due - paid < 0 ? `รับเกิน ${money(paid - due)} บาท` : "ครบแล้ว ✓"}
+                      {waitNext ? `${payOnText(rounds[1])} ${money(due - paid)} บาท` : due - paid > 0 ? `ค้างจ่าย ${money(due - paid)} บาท` : due - paid < 0 ? `รับเกิน ${money(paid - due)} บาท` : "ครบแล้ว ✓"}
                     </span>
                   </div>
                   <span className="mt-0.5 block text-[11px] text-muted-foreground">

@@ -3,6 +3,7 @@ import type { LiveSession } from "@/lib/live-stats";
 import type { LiveTeam } from "@/lib/live-team";
 import type { MyQuota } from "@/lib/mc-quota";
 import type { McnClaim } from "@/lib/mcn-calc";
+import type { PayRound } from "@/lib/pay-rounds";
 import type { GmvSource } from "@/lib/trend-gmv";
 
 export type Role = "mc" | "admin" | "owner";
@@ -555,8 +556,9 @@ export type OwnerPerson = {
   /**
    * Commit แบบเทียร์ (null = ไม่มี) tier = เทียร์ที่เดือนนี้จองถึง (null = ยังไม่ถึงเทียร์แรก ใช้ baseRate)
    *   hours = ชั่วโมงที่นับ Commit เมื่อตั้งค่าจ้าง Shopee แยก (นับเฉพาะ TikTok) ไม่มี = ชั่วโมงรวม
+   *   monthHours = ชั่วโมงรวมทั้งเดือน (มุมมองรอบเบิก: hours ของคนนั้นเหลือเฉพาะรอบ แต่ Commit นับทั้งเดือน)
    */
-  commit: { tiers: CommitTier[]; baseRate: number; tier: CommitTier | null; next: CommitTier | null; hours?: number } | null;
+  commit: { tiers: CommitTier[]; baseRate: number; tier: CommitTier | null; next: CommitTier | null; hours?: number; monthHours?: number } | null;
   /** id ในตาราง staff (ใช้บันทึกการโอน) */
   staffId?: number;
   /** จ่ายค่าตัวผ่าน Mc คนนี้ (ชื่อ "Mc แนน") — ยอดเงินรวมอยู่กับคนนั้น (แสดงซ้อน / ไฟล์เบิก / บันทึกโอนที่คนนั้น) */
@@ -591,6 +593,8 @@ export type DropRow = {
 export type OwnerSummary = {
   ok: true;
   month: string;
+  /** ดูเฉพาะรอบเบิกนี้ (เดือนที่เบิก 2 รอบ — src/lib/pay-rounds.ts) · ไม่มี = ทั้งเดือน */
+  round?: PayRound;
   /** คิวหลุดของเดือน (เฉพาะคนที่เห็นฝั่ง Mc · คำนวณสดทุกครั้ง ไม่ขึ้นกับการปิดงวด) */
   drops?: DropRow[];
   /** ไฟล์เบิก MCN (เฉพาะ Owner ที่ติ๊ก "ดู Cost MCN" + เห็นค่าจ้างฝั่ง Mc) */
@@ -605,7 +609,7 @@ export type OwnerSummary = {
   details: OwnerDetail[];
   /** ฝั่งที่ปิดงวดแล้ว: ตัวเลขของฝั่งนั้นมาจากตอนปิด (src/lib/periods.ts) */
   periods?: Partial<Record<"mc" | "admin", { at: string; by: string }>>;
-  /** ข้อมูลจริงเปลี่ยนหลังปิดงวด (รายคน) — ไว้ปรับในงวดถัดไป */
+  /** ข้อมูลจริงเปลี่ยนหลังปิดงวด (รายคน) — ไว้ปรับในงวดถัดไป · ดูรอบ 2 = ส่วนต่างของรอบแรกที่ปิดไปแล้ว */
   changes?: Partial<Record<"mc" | "admin", PeriodChange[]>>;
   /** ประวัติปิด / เปิดงวดของเดือนนี้ (ใหม่ก่อน) */
   periodLog?: { side: "mc" | "admin"; closedAt: string; closedBy: string; reopenedAt: string | null; reopenedBy: string | null }[];

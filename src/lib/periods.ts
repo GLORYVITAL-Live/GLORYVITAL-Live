@@ -9,16 +9,18 @@ import type { Me, OwnerSummary } from "@/lib/types";
  *   ปิด = เก็บตัวเลขสรุปของฝั่งนั้น ณ ตอนปิด (snapshot) หน้าสรุปรายเดือน + ไฟล์เบิกใช้ชุดนี้เสมอ
  *   ข้อมูลจริงเปลี่ยนทีหลัง (แก้ชีตย้อนหลัง / เปลี่ยนค่าจ้าง) = แสดงส่วนต่างรายคน ไว้ปรับในงวดถัดไป (period-diff.ts)
  *   ปิด / เปิดได้เฉพาะ Owner ที่ตั้ง staff.can_close_periods (ตั้งด้วย SQL)
+ *   เดือนที่เบิก 2 รอบ (src/lib/pay-rounds.ts) ปิดรอบแรกแยกได้: until_date = วันสุดท้ายของรอบ (SQL 20261215000000_pay_rounds) · ว่าง = ทั้งเดือน
  */
 
 export { snapshotOf, type Side };
 type Summary = Omit<OwnerSummary, "scope">;
 export type PeriodRow = {
   id: number; month: string; side: Side; closed_at: string; closed_by: string; closed_email: string;
-  snapshot: PeriodSnapshot; reopened_at: string | null; reopened_by: string | null;
+  snapshot: PeriodSnapshot; reopened_at: string | null; reopened_by: string | null; until_date?: string | null;
 };
 
 export const PERIODS_SQL = "ต้องรัน SQL 20261024000000_pay_periods ใน Supabase ก่อน";
+export const ROUNDS_SQL = "ต้องรัน SQL 20261215000000_pay_rounds ใน Supabase ก่อน";
 const TYPE: Record<Side, "Mc" | "Admin"> = { mc: "Mc", admin: "Admin" };
 
 /** Owner คนนี้ปิด / เปิดงวดได้ไหม */
@@ -36,10 +38,10 @@ export async function periodRows(month: string) {
 
 /**
  * ใช้ตัวเลขตอนปิดแทนข้อมูลจริงของฝั่งที่ปิดงวดแล้ว (แก้ s ตรงๆ) คืนสถานะ / ส่วนต่าง / ประวัติ
- *   sides = ฝั่งที่คนดูมีสิทธิ์เห็น
+ *   sides = ฝั่งที่คนดูมีสิทธิ์เห็น · until = รอบเบิกที่จบวันนี้ (s = สรุปเฉพาะรอบนั้น) · ไม่ใส่ = ทั้งเดือน
  */
-export async function applyPeriods(s: Summary, month: string, sides: Side[]) {
-  const rows = (await periodRows(month)).filter((r) => sides.includes(r.side));
+export async function applyPeriods(s: Summary, month: string, sides: Side[], until: string | null = null) {
+  const rows = (await periodRows(month)).filter((r) => sides.includes(r.side) && (r.until_date ?? null) === until);
   const periods: NonNullable<OwnerSummary["periods"]> = {};
   const changes: NonNullable<OwnerSummary["changes"]> = {};
   for (const side of sides) {
@@ -51,7 +53,7 @@ export async function applyPeriods(s: Summary, month: string, sides: Side[]) {
       people: row.snapshot.people.filter((p) => !isTestAccount(p.name)),
       details: row.snapshot.details.filter((d) => !isTestAccount(d.name)),
     };
-    changes[side] = periodChanges(snap, snapshotOf(s, side));
+    changes[side] = periodChanges(snap, snapshotOf(s, side), until ? side : undefined);
     periods[side] = { at: row.closed_at, by: row.closed_by };
     s[side] = snap.people;
     s.details = [...s.details.filter((d) => d.type !== TYPE[side]), ...snap.details];
