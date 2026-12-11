@@ -21,6 +21,8 @@ const TABLES: Record<string, string> = {
   pay_docs: "email", pay_periods: "id", equipment: "id",
   // ใบ 50 ทวิ (การจับคู่ที่ Owner ทำไว้) + เอกสารยืนยันการรับเงิน (ไฟล์อยู่ใน Drive แล้ว เก็บแค่ข้อมูล)
   tawi_docs: "id", pay_receipts: "id", receipt_files: "id",
+  // ใบเบิกประจำเดือน + บิลค่ารถ (รูปบิลอยู่ใน Storage bucket "claims" ไม่ได้อยู่ในไฟล์สำรอง)
+  claim_rides: "id", claim_receipts: "id", claim_months: "month",
 };
 
 async function readTable(name: string, order: string) {

@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  CalendarCheckIcon, CameraIcon, ChevronRightIcon, ClipboardListIcon, ClockIcon, HeadsetIcon, MapPinIcon, MicIcon, WalletIcon,
+  CalendarCheckIcon, CameraIcon, CarTaxiFrontIcon, ChevronRightIcon, ClipboardListIcon, ClockIcon, HeadsetIcon, MapPinIcon, MicIcon, WalletIcon,
 } from "lucide-react";
 import type { MyItem, MyResponse } from "@/lib/types";
 import { fmtDayShort, fmtHours, monthKey, parseKey, todayKey } from "@/lib/format";
@@ -17,7 +17,7 @@ import { LoadError, PlatformBadge, Stats, api } from "@/components/shared";
  *   · งานที่ต้องทำ (หลักฐานค้าง / จองคิว / ตารางของฉัน / กฎ) · แร็งค์ (Mc)
  *   ข้อมูลจาก /api/my (ตัวเดียวกับตารางของฉัน) · ยอดเงินดูในตารางของฉัน (สูตรค่าจ้างอยู่ที่นั่นที่เดียว)
  */
-export function StaffHome({ role, roles, onRole, onOpenMine, onOpenRules, onGo, canBook, proofCount }: {
+export function StaffHome({ role, roles, onRole, onOpenMine, onOpenRules, onGo, onClaim, canBook, proofCount }: {
   role: "mc" | "admin";
   /** บัญชีที่เป็นทั้ง Mc และ Admin = สลับได้ */
   roles: ("mc" | "admin")[];
@@ -25,6 +25,8 @@ export function StaffHome({ role, roles, onRole, onOpenMine, onOpenRules, onGo, 
   onOpenMine: () => void;
   onOpenRules: () => void;
   onGo: (page: "mc" | "admin" | "proof") => void;
+  /** ส่งบิลค่ารถ (Admin ประจำ) */
+  onClaim?: () => void;
   /** มีหน้าจอง / รับคิวผ่านเว็บ (Mc ทุกคน · Admin เสริม) */
   canBook: boolean;
   /** slot ที่ยังไม่แนบหลักฐาน (ป้ายเมนูหลักฐานไลฟ์ · Admin) */
@@ -143,6 +145,7 @@ export function StaffHome({ role, roles, onRole, onOpenMine, onOpenRules, onGo, 
         {isAdmin && proofCount === 0 ? (
           <Row icon={<CameraIcon />} title="หลักฐานไลฟ์" sub="ไม่มีงานค้าง" onClick={() => onGo("proof")} />
         ) : null}
+        {onClaim ? <Row icon={<CarTaxiFrontIcon />} title="ส่งบิลค่ารถ" sub="แนบรูปบิลกลับบ้านหลังไลฟ์ดึก · ค่ารถช่วงเช้าเว็บคิดให้" onClick={onClaim} /> : null}
         <Row
           icon={<WalletIcon />} title="ตารางของฉัน" onClick={onOpenMine}
           sub={cur.profile.workRule ? "คิวทั้งเดือน · รายละเอียดแต่ละคิว" : "คิวทั้งเดือน · ยอดเงิน · สลิป · ใบ 50 ทวิ"}

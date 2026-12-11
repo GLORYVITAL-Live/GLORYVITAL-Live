@@ -4,9 +4,10 @@ import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as Rea
 import { useRouter } from "next/navigation";
 import {
   ActivityIcon, ArrowUpIcon, BriefcaseIcon, CalendarDaysIcon, CalendarRangeIcon, CameraIcon, ChartColumnIcon, CrownIcon, HeadsetIcon, HouseIcon, LogOutIcon, MicIcon, MoonIcon,
-  GraduationCapIcon, PackageIcon, PackageOpenIcon, ShoppingBagIcon, SunIcon, type LucideIcon,
+  CarTaxiFrontIcon, GraduationCapIcon, PackageIcon, PackageOpenIcon, ShoppingBagIcon, SunIcon, type LucideIcon,
 } from "lucide-react";
 import { boardsOf, type Board } from "@/lib/live-team";
+import { claimAccess } from "@/lib/claims";
 import { trendAccess } from "@/lib/trend-access";
 import type { Badges, Me, OwnerScope, Role } from "@/lib/types";
 import dynamic from "next/dynamic";
@@ -24,6 +25,7 @@ import { LivePill } from "@/components/LivePill";
 const Loading = () => <LoadingBlock />;
 const Nothing = () => null;
 const CeoLive = dynamic(() => import("@/components/CeoLive").then((m) => m.CeoLive), { loading: Loading });
+const ClaimPage = dynamic(() => import("@/components/ClaimPage").then((m) => m.ClaimPage), { loading: Loading });
 const EquipmentPage = dynamic(() => import("@/components/EquipmentPage").then((m) => m.EquipmentPage), { loading: Loading });
 const HomeView = dynamic(() => import("@/components/HomeView").then((m) => m.HomeView), { loading: Loading });
 const StaffHome = dynamic(() => import("@/components/StaffHome").then((m) => m.StaffHome), { loading: Loading });
@@ -64,7 +66,7 @@ export const MODES = {
   },
   owner: {
     sub: "Owner", title: "หน้าเจ้าของ", label: "Owner",
-    hint: "สรุปค่าจ้างรายเดือน · ผลงาน Mc · ตาราง slot (แพลนทั้งเดือน / ใส่คนรายวัน) · พนักงาน · กฎการทำงาน",
+    hint: "สรุปค่าจ้างรายเดือน · ใบเบิก · ผลงาน Mc · ตาราง slot (แพลนทั้งเดือน / ใส่คนรายวัน) · พนักงาน · กฎการทำงาน",
     rule: "",
   },
   home: {
@@ -92,6 +94,12 @@ export const MODES = {
   trend: {
     sub: "Live data", title: "เจาะไลฟ์", label: "เจาะไลฟ์",
     hint: "ข้อมูลราย 30 นาทีของไลฟ์ TikTok · ดาวน์โหลดไฟล์ที่ชื่อลงท้าย _trend_stats.xlsx จาก TikTok แล้วอัปโหลดที่นี่ เลือกได้หลายไฟล์ (อย่าเปลี่ยนชื่อไฟล์)",
+    rule: "",
+  },
+  // ค่ารถของ Admin ประจำ (ผู้ใช้ขอ 2026-12-11): ส่งบิลเอง · Owner ดู / ทำใบเบิกทั้งเดือนที่หน้าเจ้าของ > ใบเบิก
+  claim: {
+    sub: "Claim", title: "ค่ารถ", label: "ค่ารถ",
+    hint: "ส่งบิลค่ารถกลับบ้านหลังไลฟ์ดึก (แคปหน้าจอ Grab / Bolt) · ค่ารถช่วงเช้าของคิว 07:30 เว็บคิดให้เอง",
     rule: "",
   },
   equipment: {
@@ -125,22 +133,22 @@ export const MODES = {
  * หน้าที่เลือกได้จากเมนู = บทบาท + หน้าหลักฐานไลฟ์ (Admin ทุกคน / Owner ฝั่ง Mc) + สถิติไลฟ์ / Plan Slot Live (Owner ที่ติ๊กสิทธิ์)
  *   + CEO Live (บัญชี Marketing — Owner ดูได้ที่แท็บ CEO Live ในหน้าสถิติไลฟ์) + เทรนนิ่ง (ทุกคน)
  */
-type Page = Role | "home" | "me" | "proof" | "stats" | "trend" | "plan" | "ceo" | "equipment" | "training" | "borrow";
+type Page = Role | "home" | "me" | "proof" | "stats" | "trend" | "claim" | "plan" | "ceo" | "equipment" | "training" | "borrow";
 /** ลำดับในเมนูเลือกหน้า */
-const PAGE_ORDER: Page[] = ["home", "me", "owner", "stats", "ceo", "plan", "mc", "admin", "proof", "trend", "equipment", "borrow", "training"];
+const PAGE_ORDER: Page[] = ["home", "me", "owner", "stats", "ceo", "plan", "mc", "admin", "proof", "trend", "claim", "equipment", "borrow", "training"];
 /** ชื่อสั้น + ไอคอนในแถบเมนู */
 const PAGE_SHORT: Record<Page, string> = {
   home: "หน้าแรก", me: "หน้าแรก", owner: "เจ้าของ", stats: "Analytics", trend: "เจาะไลฟ์", ceo: "CEO Live", plan: "แพลน slot", mc: "Mc", admin: "Admin", proof: "หลักฐานไลฟ์", equipment: "อุปกรณ์",
-  training: "เทรนนิ่ง", borrow: "ขอยืม",
+  training: "เทรนนิ่ง", borrow: "ขอยืม", claim: "ค่ารถ",
 };
 const PAGE_ICON: Record<Page, LucideIcon> = {
   home: HouseIcon, me: HouseIcon, owner: BriefcaseIcon, stats: ChartColumnIcon, trend: ActivityIcon, ceo: CrownIcon, plan: CalendarRangeIcon, mc: MicIcon, admin: HeadsetIcon, proof: CameraIcon, equipment: PackageIcon,
-  training: GraduationCapIcon, borrow: PackageOpenIcon,
+  training: GraduationCapIcon, borrow: PackageOpenIcon, claim: CarTaxiFrontIcon,
 };
 /** กลุ่มในเมนูด้านซ้าย (จอคอม) */
 const PAGE_GROUP: Record<Page, string> = {
   home: "ภาพรวม", me: "ภาพรวม", stats: "ภาพรวม", ceo: "ภาพรวม",
-  owner: "งานไลฟ์", plan: "งานไลฟ์", mc: "งานไลฟ์", admin: "งานไลฟ์", proof: "งานไลฟ์", trend: "งานไลฟ์",
+  owner: "งานไลฟ์", plan: "งานไลฟ์", mc: "งานไลฟ์", admin: "งานไลฟ์", proof: "งานไลฟ์", trend: "งานไลฟ์", claim: "งานไลฟ์",
   equipment: "อื่นๆ", borrow: "อื่นๆ", training: "อื่นๆ",
 };
 /** ความหมายของป้ายตัวเลขบนเมนู (src/lib/badges.ts) */
@@ -230,6 +238,7 @@ function Shell({ me }: { me: Me | null }) {
   // Cost / ROI: Owner ที่เห็นตัวเลขเงินอย่างน้อยหนึ่งส่วน (จัดการ Mc / Admin / แพลนได้ · ดูอย่างเดียวไม่เห็นเงิน)
   const costAccess = !!me?.owner && (me.owner.mc || me.owner.admin || me.owner.plan);
   const trend = trendAccess(me);
+  const claim = claimAccess(me);
   const roles = rolesOf(me).filter((r) => !(ownerPage && isPreview(me, r)));
   const pages: Page[] = [
     // หน้าแรก (งานค้าง): Owner ที่จัดการ Mc หรือ Admin · หน้าแรกของตัวเอง: Mc / Admin (เป็น Owner ด้วย = เมนู "งานของฉัน")
@@ -241,6 +250,8 @@ function Shell({ me }: { me: Me | null }) {
     ...(me?.owner?.see.analytics || costAccess ? ["stats" as const] : []),
     // เจาะไลฟ์: Admin ทุกคน (มีหน้า Analytics อยู่แล้ว = ดูที่แท็บเจาะไลฟ์ในหน้านั้น)
     ...(trend.view && !me?.owner?.see.analytics && !costAccess ? ["trend" as const] : []),
+    // ค่ารถ: Admin ประจำส่งบิลเอง (เป็น Owner ที่ทำใบเบิกได้ด้วย = ใช้ที่หน้าเจ้าของ > ใบเบิก)
+    ...(claim.mine !== null && !claim.manage ? ["claim" as const] : []),
     // CEO Live: บัญชี Marketing (Owner ที่เข้าสถิติไลฟ์ได้ ดูที่แท็บ CEO Live ในหน้านั้นแทน)
     ...(me?.marketing && !me.owner?.see.analytics ? ["ceo" as const] : []),
     // Plan Slot Live: Owner ที่มีสิทธิ์นี้แต่ไม่มีหน้าเจ้าของ (คนอื่นใช้ที่หน้าเจ้าของ > ตาราง slot)
@@ -348,6 +359,12 @@ function Shell({ me }: { me: Me | null }) {
     writeLocal(ROLE_KEY, next);
     window.scrollTo({ top: 0 });
   };
+  // ส่งบิลค่ารถ (Admin ประจำ): หน้าแยก หรือแท็บใบเบิกในหน้าเจ้าของถ้าเป็น Owner ด้วย
+  const openClaim = claim.mine === null ? undefined : () => {
+    if (claim.manage) writeLocal(OWNER_TAB_KEY, "claims");
+    writeLocal(ROLE_KEY, claim.manage ? "owner" : "claim");
+    window.scrollTo({ top: 0 });
+  };
   // หน้าเจาะไลฟ์ (อัปโหลดไฟล์ = GMV ของ Mc ขึ้นเอง): Admin = หน้าแยก · คนที่มีหน้า Analytics = แท็บในหน้านั้น · ไม่มีสิทธิ์ = ไม่มีปุ่ม
   const openTrend = !trend.view ? undefined : () => {
     const own = pages.includes("trend");
@@ -400,7 +417,7 @@ function Shell({ me }: { me: Me | null }) {
   const registered = pages.length > 0;
   const name = me && role ? displayName(me, role)
     : me && page === "me" && homeRole ? displayName(me, homeRole)
-    : me && (page === "proof" || page === "trend") ? me.owner?.name || me.admin?.name || ""
+    : me && (page === "proof" || page === "trend" || page === "claim") ? me.owner?.name || me.admin?.name || ""
       : me && (page === "home" || page === "stats" || page === "plan") ? me.owner?.name || ""
         : me && page === "ceo" ? me.marketing?.name || ""
           : me && page === "equipment" ? me.owner?.name || me.admin?.name || ""
@@ -580,12 +597,13 @@ function Shell({ me }: { me: Me | null }) {
           role={homeRole} roles={homeRoles} onRole={(r) => writeLocal(HOME_ROLE_KEY, r)}
           onOpenMine={() => setMyOpen(true)} onOpenRules={() => setRulesManual(true)}
           onGo={(p) => { writeLocal(ROLE_KEY, p); window.scrollTo({ top: 0 }); }}
-          canBook={homeCanBook} proofCount={badges.proof ?? 0}
+          canBook={homeCanBook} proofCount={badges.proof ?? 0} onClaim={homeRole === "admin" ? openClaim : undefined}
         />
       ) : null}
       {me && registered && page === "proof" ? <ProofPage onTrend={openTrend} /> : null}
       {me && registered && page === "stats" ? <LiveStats readOnly={!me.owner?.analytics} analytics={!!me.owner?.see.analytics} cost={costAccess} only={me.owner?.analyticsPlatform ?? null} trend={trend} /> : null}
       {me && registered && page === "trend" ? <div className="pb-10"><LiveTrend access={trend} /></div> : null}
+      {me && registered && page === "claim" ? <ClaimPage /> : null}
       {me && registered && page === "plan" ? <PlanSlots readOnly={!me.owner?.plan} release={{ mc: !!me.owner?.mc, admin: !!me.owner?.admin }} only={me.owner?.platform ?? null} /> : null}
       {me && registered && page === "ceo" ? <CeoLive /> : null}
       {me && registered && page === "equipment" ? <EquipmentPage /> : null}
@@ -668,18 +686,20 @@ function TopNav({ page, pages, onPick, label, badges }: {
 
 const OWNER_TAB_KEY = "glory_owner_tab";
 
-/** หน้าเจ้าของ: สรุปรายเดือน | ผลงาน Mc | ตาราง slot | พนักงาน | กฎ (จำแท็บล่าสุดไว้ในเครื่อง) — เห็นเฉพาะฝั่งที่มีสิทธิ์ */
+/** หน้าเจ้าของ: สรุปรายเดือน | ใบเบิก | ผลงาน Mc | ตาราง slot | พนักงาน | กฎ (จำแท็บล่าสุดไว้ในเครื่อง) — เห็นเฉพาะฝั่งที่มีสิทธิ์ */
 function OwnerTabs({ me }: { me: Me }) {
   const o = me.owner!;
   // scope = ฝั่งที่เปิดดูได้ / edit = ฝั่งที่จัดการได้ (ดูได้อย่างเดียว = ไม่มีปุ่มแก้ และไม่เห็นค่าจ้าง)
   const scope: OwnerScope = { mc: o.see.mc, admin: o.see.admin };
   const edit: OwnerScope = { mc: o.mc, admin: o.admin };
   const canGrantPlan = o.plan;
+  const claims = claimAccess(me).manage;
   const saved = useLocal(OWNER_TAB_KEY);
   // ผลงาน Mc (อันดับ + แคมเปญ) ใช้ยอด GMV ราย Mc จึงเห็นเฉพาะ Owner ที่จัดการ Mc ได้
   // [id, ชื่อเต็ม, ชื่อสั้นบนมือถือ (5 แท็บชื่อเต็มยาวเกินจอ 375px)]
   const tabs = [
     ["summary", "สรุปรายเดือน", "สรุป"],
+    ...(claims ? [["claims", "ใบเบิก", "ใบเบิก"] as const] : []),
     ...(scope.mc ? [["performance", "ผลงาน Mc", "ผลงาน Mc"] as const] : []),
     ["slots", "ตาราง slot", "ตาราง slot"], ["staff", "พนักงาน", "พนักงาน"], ["rules", "กฎการทำงาน", "กฎ"],
   ] as const;
@@ -717,6 +737,7 @@ function OwnerTabs({ me }: { me: Me }) {
         </Notice>
       ) : null}
       <TabsContent value="summary"><OwnerView requester={o.name} /></TabsContent>
+      {claims ? <TabsContent value="claims"><ClaimPage /></TabsContent> : null}
       {scope.mc ? <TabsContent value="performance"><PerformanceView /></TabsContent> : null}
       <TabsContent value="slots">
         <SlotWorkspace me={me} scope={scope} edit={edit} plan={o.see.plan ? (o.plan ? "edit" : "view") : null} />

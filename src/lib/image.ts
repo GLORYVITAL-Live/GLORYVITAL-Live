@@ -12,7 +12,11 @@ export async function shrinkImage(file: File, maxWidth = 1600): Promise<Blob> {
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(img.naturalWidth * scale);
     canvas.height = Math.round(img.naturalHeight * scale);
-    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const ctx = canvas.getContext("2d")!;
+    // JPG ไม่มีพื้นโปร่งใส: รูป PNG พื้นใสให้เป็นพื้นขาว (ไม่งั้นกลายเป็นพื้นดำ)
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
     if (!blob) throw new Error("ย่อรูปไม่สำเร็จ");
     return blob;
