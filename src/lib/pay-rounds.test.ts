@@ -5,11 +5,11 @@ import { payOnText, payRounds, roundSummary, roundText } from "@/lib/pay-rounds"
 import type { OwnerDetail, OwnerPerson } from "@/lib/types";
 
 describe("รอบเบิก", () => {
-  test("ธ.ค. 2026: 1–25 แล้ว 26–31 เงินออก 8 ม.ค. 2027 · เดือนอื่นเบิกรอบเดียว", () => {
+  test("ธ.ค. 2026: 1–25 แล้ว 26–31 เงินออก 6 ม.ค. 2027 · เดือนอื่นเบิกรอบเดียว", () => {
     expect(payRounds("2026-12")).toEqual([
-      { no: 1, from: "2026-12-01", to: "2026-12-25", payOn: null }, { no: 2, from: "2026-12-26", to: "2026-12-31", payOn: "2027-01-08" },
+      { no: 1, from: "2026-12-01", to: "2026-12-25", payOn: null }, { no: 2, from: "2026-12-26", to: "2026-12-31", payOn: "2027-01-06" },
     ]);
-    expect(payRounds("2026-12").map((r) => [roundText(r), payOnText(r)])).toEqual([["1–25 ธ.ค.", ""], ["26–31 ธ.ค.", "เงินออก 8 ม.ค."]]);
+    expect(payRounds("2026-12").map((r) => [roundText(r), payOnText(r)])).toEqual([["1–25 ธ.ค.", ""], ["26–31 ธ.ค.", "เงินออก 6 ม.ค."]]);
     expect([payRounds("2026-11"), payRounds("2027-01"), payRounds("2025-12")]).toEqual([[], [], []]);
   });
 });
