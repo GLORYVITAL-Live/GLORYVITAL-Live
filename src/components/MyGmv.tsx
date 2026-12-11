@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { InfoIcon } from "lucide-react";
+import { ChevronDownIcon, InfoIcon } from "lucide-react";
 import {
   SOURCE_NOTE, SPLIT_NOTE, STATUS_TEXT, baht, dayText, hrs, inMonth, monShort, monText, monthSeries, prevNote, quarterSeries, rateOf, shiftMonth, slotGmv, slotRate, slotTime, summary, topSlots, yearSeries,
   type MyGmvAgg, type MyGmvData, type MyGmvPeriod, type MyGmvSlot,
@@ -11,10 +11,14 @@ import { StatStrip } from "@/components/kpi";
 import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
 import { AppDialog, DialogBody, MonthNav, api } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useLocal, writeLocal } from "@/lib/hooks";
+import { liveTeamOf, onBoard, type Board } from "@/lib/live-team";
+import { isShopeePlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 /**
@@ -83,11 +87,49 @@ export function MyGmv({ open, onClose }: { open: boolean; onClose: () => void })
 }
 
 type McOption = { id: number; name: string; salaried: boolean; platform: string };
-const OWNER_GMV_KEY = "glory_owner_gmv_mc";
+const OWNER_GMV_BOARD_KEY = "glory_owner_gmv_board";
+/** คนล่าสุดที่เลือกไว้ แยกตามแพลตฟอร์ม */
+const OWNER_GMV_KEY: Record<Board, string> = { tiktok: "glory_owner_gmv_mc", shopee: "glory_owner_gmv_mc_shopee" };
+const BOARDS: [Board, string][] = [["tiktok", "TikTok"], ["shopee", "Shopee"]];
+
+/** รายชื่อ Mc เปิดลงมาใต้ปุ่ม (พิมพ์ค้นหาได้) · Mc ประจำอยู่กลุ่มบน */
+function McPicker({ mcs, board, value, onPick }: { mcs: McOption[]; board: Board; value: McOption | undefined; onPick: (id: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const groups = [["Mc ประจำ", mcs.filter((m) => m.salaried)], ["Mc", mcs.filter((m) => !m.salaried)]] as const;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" role="combobox" aria-expanded={open} aria-label="เลือก Mc" className="h-9 min-w-48 justify-between rounded-full bg-card px-3.5 font-medium">
+          {value?.name ?? "เลือก Mc"}
+          <ChevronDownIcon className={cn("text-muted-foreground transition-transform", open && "rotate-180")} />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" side="bottom" className="w-(--radix-popover-trigger-width) min-w-60 p-0">
+        <Command>
+          <CommandInput placeholder="พิมพ์ชื่อ Mc เพื่อค้นหา..." aria-label="ค้นหา Mc" />
+          <CommandList>
+            <CommandEmpty>ไม่พบชื่อนี้</CommandEmpty>
+            {groups.map(([title, list]) => (list.length ? (
+              <CommandGroup key={title} heading={title}>
+                {list.map((m) => (
+                  <CommandItem key={m.id} value={`${m.name} ${m.id}`} data-checked={m.id === value?.id} onSelect={() => { onPick(m.id); setOpen(false); }} className="pointer-coarse:py-2.5">
+                    {m.name}
+                    {liveTeamOf(m.platform) === "both" ? <span className="text-xs whitespace-nowrap text-muted-foreground">+ {board === "shopee" ? "TikTok" : "Shopee"}</span> : null}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ) : null))}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 /**
  * หน้าเจ้าของ > ผลงาน Mc > ยอดขายราย Mc (ผู้ใช้ขอ 2026-11-26: Owner ดึงสไลด์ชุดเดียวกับที่ Mc ประจำเห็นได้)
- *   เลือก Mc (Mc ประจำขึ้นก่อน · จำคนล่าสุด) -> รายงาน + สไลด์ / Excel ของคนนั้น
+ *   เลือกแพลตฟอร์ม (ผู้ใช้ขอ 2026-12-11) -> เลือก Mc ของแพลตฟอร์มนั้น (Mc ประจำขึ้นก่อน · จำคนล่าสุด) -> รายงาน + สไลด์ / Excel ของคนนั้น
+ *   Mc ทีม TikTok + Shopee อยู่ทั้งสองแพลตฟอร์ม = นับเฉพาะคิวของแพลตฟอร์มที่เลือก
  */
 export function McGmvPanel() {
   const [mcs, setMcs] = useState<McOption[] | null>(null);
@@ -102,9 +144,14 @@ export function McGmvPanel() {
       .catch((err) => { if (alive) setListError((err as Error).message); });
     return () => { alive = false; };
   }, []);
-  const saved = Number(useLocal(OWNER_GMV_KEY)) || null;
-  const id = mcs?.some((m) => m.id === saved) ? saved : mcs?.[0]?.id ?? null;
-  const { data, error, retry } = useGmvData(id ? `/api/owner/mc-gmv?id=${id}` : null);
+  const board: Board = useLocal(OWNER_GMV_BOARD_KEY) === "shopee" ? "shopee" : "tiktok";
+  const saved = Number(useLocal(OWNER_GMV_KEY[board])) || null;
+  const list = (mcs ?? []).filter((m) => onBoard(m.platform, board));
+  const mc = list.find((m) => m.id === saved) ?? list[0];
+  const { data: all, error, retry } = useGmvData(mc ? `/api/owner/mc-gmv?id=${mc.id}` : null);
+  const data = all && mc && liveTeamOf(mc.platform) === "both"
+    ? { ...all, name: `${all.name} (${board === "shopee" ? "Shopee" : "TikTok"})`, slots: all.slots.filter((s) => isShopeePlatform(s.platform) === (board === "shopee")) }
+    : all;
 
   if (listError) return <div className="mt-4"><GmvState error={listError} onRetry={() => location.reload()} /></div>;
   return (
@@ -112,21 +159,29 @@ export function McGmvPanel() {
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-lg font-bold">ยอดขายราย Mc</h2>
         {mcs ? (
-          <Select value={id ? String(id) : undefined} onValueChange={(v) => writeLocal(OWNER_GMV_KEY, v)}>
-            <SelectTrigger aria-label="เลือก Mc" className="h-9 min-w-48 rounded-full bg-card"><SelectValue placeholder="เลือก Mc" /></SelectTrigger>
-            <SelectContent position="popper" className="max-h-80">
-              {mcs.map((m) => (
-                <SelectItem key={m.id} value={String(m.id)}>{m.name}{m.salaried ? " · Mc ประจำ" : ""}{m.platform === "shopee" ? " · Shopee" : ""}</SelectItem>
+          <>
+            <ToggleGroup
+              type="single" spacing={1} value={board} onValueChange={(v) => { if (v) writeLocal(OWNER_GMV_BOARD_KEY, v); }}
+              aria-label="แพลตฟอร์ม" className="rounded-full border bg-card p-1"
+            >
+              {BOARDS.map(([b, text]) => (
+                <ToggleGroupItem key={b} value={b} className="rounded-full! px-3 text-[13px] font-semibold text-muted-foreground data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!">
+                  {text} <span className="font-normal tabular-nums">{mcs.filter((m) => onBoard(m.platform, b)).length}</span>
+                </ToggleGroupItem>
               ))}
-            </SelectContent>
-          </Select>
+            </ToggleGroup>
+            <McPicker mcs={list} board={board} value={mc} onPick={(id) => writeLocal(OWNER_GMV_KEY[board], String(id))} />
+          </>
         ) : null}
       </div>
       <p className="text-xs text-muted-foreground">
         ชุดเดียวกับที่ Mc ประจำเห็นใน &quot;ตารางของฉัน &gt; ยอดขายของฉัน&quot; · กดปุ่มสไลด์เพื่อดึง PowerPoint / Google Slides
+        {mc && liveTeamOf(mc.platform) === "both" ? <b className="block font-semibold text-foreground">{mc.name} ไลฟ์ทั้งสองแพลตฟอร์ม · ตัวเลขนี้นับเฉพาะคิว {board === "shopee" ? "Shopee" : "TikTok"}</b> : null}
       </p>
       <div className="rounded-xl border bg-card p-3 sm:p-4">
-        {data && id ? <GmvView key={id} data={data} /> : <GmvState error={error} onRetry={retry} />}
+        {data && mc ? <GmvView key={`${mc.id}|${board}`} data={data} />
+          : mcs && !mc ? <p className="py-6 text-center text-sm text-muted-foreground">ยังไม่มี Mc ในแพลตฟอร์มนี้</p>
+            : <GmvState error={error} onRetry={retry} />}
       </div>
     </div>
   );
