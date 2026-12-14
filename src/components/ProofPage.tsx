@@ -17,8 +17,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { computeGmv, fmtGmv, type GmvSlot } from "@/lib/gmv";
 import { shrinkImage } from "@/lib/image";
 import { isShopeePlatform, isTrendPlatform } from "@/lib/platform";
+import { mergeGaps, mergeNeighbor, mergePick, mergeTimes } from "@/lib/proof-merge";
 import { cn } from "@/lib/utils";
-import type { ProofSlot, SlotGmv } from "@/lib/types";
+import type { ProofInfo, ProofSlot, SlotGmv } from "@/lib/types";
 
 /** canEdit = แนบ / กรอก GMV ได้ · editable = slot ที่แก้ได้ (null = ทุก slot / [] = ดูได้อย่างเดียว) */
 type DayData = { date: string; all: boolean; canEdit?: boolean; editable?: number[] | null; slots: ProofSlot[] };
@@ -227,9 +228,11 @@ function useRemoveProof(onDone: () => void) {
 }
 
 /** การ์ด slot หนึ่ง: เวลา / Mc / Admin + สถานะหลักฐาน + GMV (ใช้ทั้งมุมมองรายวัน / ราย Mc) */
-function SlotCard({ s, on, canEdit, editTrend = false, now, showAdmin, hideMc, busy, onToggle, onRemove, onGmv, onTrend, tour = false }: {
+function SlotCard({ s, on, canEdit, editTrend = false, now, showAdmin, hideMc, busy, onToggle, onRemove, onGmv, onTrend, merge, tour = false }: {
   s: ProofSlot;
   on: boolean;
+  /** slot ข้างเคียงมีหลักฐานแล้ว = ปุ่มรวบเข้ารูปเดียวกัน (label = เวลาของ slot นั้น) */
+  merge?: { label: string; onClick: () => void };
   /** คำแนะนำการใช้เว็บชี้การ์ดนี้ (slot แรกของวัน) */
   tour?: boolean;
   canEdit: boolean;
@@ -286,7 +289,16 @@ function SlotCard({ s, on, canEdit, editTrend = false, now, showAdmin, hideMc, b
         ) : s.salaried ? <div className="mt-1 text-xs text-muted-foreground">Mc ประจำ ไม่ต้องแนบหลักฐาน</div>
           : !started ? <div className="mt-1 text-xs text-muted-foreground">ยังไม่ถึงเวลาไลฟ์ (แนบหลักฐานได้หลังเริ่มไลฟ์)</div>
             : !ended ? <div className="mt-1 text-xs text-muted-foreground">กำลังไลฟ์ · แนบหลักฐานได้เมื่อจบไลฟ์</div>
-              : <div className="mt-1 text-xs font-semibold text-destructive">ยังไม่มีหลักฐาน</div>}
+              : (
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                  <span className="font-semibold text-destructive">ยังไม่มีหลักฐาน</span>
+                  {merge ? (
+                    <Button variant="outline" size="sm" disabled={busy} onClick={merge.onClick} className="bg-card pointer-coarse:min-h-9">
+                      รวบเข้าหลักฐาน {merge.label}
+                    </Button>
+                  ) : null}
+                </div>
+              )}
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs pointer-coarse:mt-2">
           {s.gmv ? (
             <span className="font-semibold tabular-nums">
@@ -375,6 +387,19 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
     : [];
   const picked = day ? day.slots.filter((s) => selected.includes(s.mcSlotId)) : [];
   const done = need.filter((s) => s.proof).length;
+  // รวบเข้าหลักฐานเดิม (ลืมติ๊กรวมตอนแนบ): ต้องแก้ได้ทุก slot ที่ผูกรูปนั้นอยู่
+  const [mergePlan, setMergePlan] = useState<MergePlan | null>(null);
+  const planFor = (proofId: number, adding: ProofSlot[]): MergePlan | null => {
+    const existing = day ? day.slots.filter((s) => s.proof?.id === proofId) : [];
+    return existing.length && existing.every(canEditSlot) ? { proof: existing[0].proof!, existing, adding } : null;
+  };
+  const pickMerge = mergePick(picked);
+  const barMerge = pickMerge ? planFor(pickMerge.proofId, pickMerge.adding) : null;
+  const cardMerge = (s: ProofSlot) => {
+    const n = day && canEditSlot(s) && ended(s) ? mergeNeighbor(s, day.slots) : null;
+    const plan = n?.proof ? planFor(n.proof.id, [s]) : null;
+    return n && plan ? { label: `${n.start}–${n.end}`, onClick: () => setMergePlan(plan) } : undefined;
+  };
 
   const platforms = useMemo(() => [...new Set((day?.slots ?? []).map((s) => s.platform))], [day]);
   const groups = platforms
@@ -536,6 +561,7 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
                     onToggle={() => toggle(s)}
                     onRemove={() => remove(s)}
                     onGmv={() => setGmvSlot(s)}
+                    merge={cardMerge(s)}
                   />
                 ))}
               </div>
@@ -546,17 +572,33 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
 
       {picked.length ? (
         <div className="slot-bar-open app-bar fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] backdrop-blur">
-          <div className="mx-auto flex max-w-[760px] items-center gap-2">
-            <div className="min-w-0 flex-1 text-sm">
+          {/* ติ๊กรวม slot ที่มีหลักฐานแล้ว + slot ที่ยังไม่มี = รวบเข้ารูปเดิมได้ (มือถือ: ปุ่มลงบรรทัดใหม่) */}
+          <div className={cn("mx-auto flex max-w-[760px] items-center gap-2", barMerge && "flex-wrap sm:flex-nowrap")}>
+            <div className={cn("min-w-0 flex-1 text-sm", barMerge && "basis-full sm:basis-0")}>
               <strong>เลือก {picked.length} slot</strong>
               <span className="block truncate text-xs text-muted-foreground">
                 {picked[0].platform} · {picked.map((s) => `${s.start}–${s.end}`).join(", ")}
               </span>
             </div>
             <Button variant="outline" size="lg" onClick={() => setSelected([])}>ล้าง</Button>
-            <Button size="lg" onClick={() => setUploadOpen(true)}>แนบหลักฐาน</Button>
+            {barMerge ? (
+              <>
+                <Button variant="outline" size="lg" className="ml-auto sm:ml-0" onClick={() => setUploadOpen(true)}>แนบรูปใหม่</Button>
+                <Button size="lg" onClick={() => setMergePlan(barMerge)}>รวบเข้าหลักฐานเดิม</Button>
+              </>
+            ) : <Button size="lg" onClick={() => setUploadOpen(true)}>แนบหลักฐาน</Button>}
           </div>
         </div>
+      ) : null}
+
+      {mergePlan ? (
+        <MergeDialog
+          plan={mergePlan}
+          onClose={(saved) => {
+            setMergePlan(null);
+            if (saved) { setSelected([]); reload(); }
+          }}
+        />
       ) : null}
 
       {gmvSlot ? (
@@ -999,6 +1041,155 @@ function DriveBox({ tick, canRun }: { tick: number; canRun: boolean }) {
   );
 }
 
+/** ตรวจเวลาเริ่ม–จบที่กรอก: invalid = บันทึกไม่ได้ · spanText = ไลฟ์ยาวเท่าไร · warn = เตือน (ไม่บล็อก) */
+function checkLiveTime(start: string, end: string, slots: ProofSlot[], openedAt: number) {
+  const startMs = fromInput(start), endMs = fromInput(end);
+  const span = endMs - startMs;
+  const invalid = !start || !end || Number.isNaN(span) ? "ใส่เวลาเริ่มและจบให้ครบ"
+    : span <= 0 ? "เวลาจบต้องหลังเวลาเริ่ม" : span > 24 * 3600_000 ? "ช่วงเวลายาวเกิน 24 ชั่วโมง ตรวจวันที่อีกครั้ง" : "";
+  const spanText = invalid ? "" : (() => {
+    const s = Math.round(span / 1000);
+    return `${Math.floor(s / 3600)} ชม. ${Math.floor((s % 3600) / 60)} นาที ${s % 60} วินาที`;
+  })();
+  // เตือน (ไม่บล็อก): เวลาในอนาคต / ไม่ทับเวลา slot ที่เลือกเลย = น่าจะกรอกวันที่หรือเลือก slot ผิด
+  const warn = invalid ? ""
+    : endMs > openedAt + 5 * 60_000 ? "เวลาจบไลฟ์ที่กรอกเป็นเวลาในอนาคต ตรวจเวลาอีกครั้ง"
+      : !slots.some((s) => startMs < s.endMs && endMs > s.startMs) ? "เวลาเริ่ม–จบที่กรอกไม่ทับเวลา slot ที่เลือกเลย ตรวจวันที่ / เวลา หรือ slot ที่เลือกอีกครั้ง"
+        : "";
+  return { invalid, spanText, warn };
+}
+
+/** ช่องเวลาเริ่ม / จบไลฟ์จริง (ช่องสีเหลือง = ระบบเติมจากเวลา slot ยังไม่ได้แก้) ใช้ทั้งแนบหลักฐาน / รวบเข้าหลักฐานเดิม */
+function LiveTimeFields({ start, end, touched, busy, invalid, spanText, warn, onStart, onEnd }: {
+  start: string; end: string; touched: { start: boolean; end: boolean }; busy: boolean;
+  invalid: string; spanText: string; warn: string;
+  onStart: (v: string) => void; onEnd: (v: string) => void;
+}) {
+  const untouched = !touched.start || !touched.end;
+  const prefillCls = "border-warning-border bg-warning/40";
+  return (
+    <>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <div>
+          <Label htmlFor="proof-start" className="mb-1.5">เริ่มไลฟ์จริง</Label>
+          <Input
+            id="proof-start" type="datetime-local" step={1} value={start} disabled={busy}
+            className={cn(!touched.start && prefillCls)} onChange={(e) => onStart(e.target.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="proof-end" className="mb-1.5">จบไลฟ์จริง</Label>
+          <Input
+            id="proof-end" type="datetime-local" step={1} value={end} disabled={busy}
+            className={cn(!touched.end && prefillCls)} onChange={(e) => onEnd(e.target.value)}
+          />
+        </div>
+      </div>
+      <Notice variant={invalid || untouched ? "warning" : "info"}>
+        {invalid || (
+          <>
+            ไลฟ์จริง <strong>{spanText}</strong>
+            {untouched
+              ? <> · <strong>ช่องสีเหลืองยังเป็นเวลาตาม slot ที่ระบบเติมไว้</strong> ตรวจ / แก้ให้ตรงกับเวลาเริ่ม–จบในแดชบอร์ด</>
+              : " · ตรวจให้ตรงกับเวลาในรูป"}
+          </>
+        )}
+      </Notice>
+      {warn ? <Notice variant="warning" className="font-semibold">{warn}</Notice> : null}
+    </>
+  );
+}
+
+/** หลักฐานที่จะรวบ slot เข้าไป: existing = slot ของวันนี้ที่ผูกรูปนี้อยู่แล้ว · adding = slot ที่ยังไม่มีหลักฐาน */
+type MergePlan = { proof: ProofInfo; existing: ProofSlot[]; adding: ProofSlot[] };
+
+/**
+ * รวบ slot ที่ยังไม่มีหลักฐานเข้าหลักฐานเดิม ไม่ต้องอัปรูปซ้ำ (ผู้ใช้ขอ 2026-12-14: ลืมติ๊กรวมตอนแนบ)
+ *   เวลาเริ่ม–จบใช้คิด Mc มาสาย / ไลฟ์ชดเชย: ขอบที่ขยายตาม slot ใหม่เป็นสีเหลือง ให้ตรวจกับเวลาในรูป
+ */
+function MergeDialog({ plan, onClose }: { plan: MergePlan; onClose: (saved: boolean) => void }) {
+  const toast = useToast();
+  const { proof, existing, adding } = plan;
+  const all = [...existing, ...adding].sort((a, b) => a.startMs - b.startMs);
+  const [init] = useState(() => mergeTimes(proof, adding));
+  const [start, setStart] = useState(() => toInput(init.start));
+  const [end, setEnd] = useState(() => toInput(init.end));
+  const [touched, setTouched] = useState({ start: !init.startFromSlot, end: !init.endFromSlot });
+  const [busy, setBusy] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [openedAt] = useState(() => Date.now());
+  const { invalid, ...timeCheck } = checkLiveTime(start, end, all, openedAt);
+  const gaps = mergeGaps(all);
+  const times = (list: ProofSlot[]) => list.map((s) => `${s.start}–${s.end}`).join(", ");
+
+  async function save() {
+    if (invalid) return;
+    setBusy(true);
+    try {
+      const res = await api<{ message: string; warning?: string }>(
+        "/api/proofs", { proofId: proof.id, slotIds: adding.map((s) => s.mcSlotId), startedAt: start, endedAt: end }, "PUT",
+      );
+      if (!res.ok) throw new Error(res.message);
+      toast(res.message);
+      if (res.warning) toast(res.warning, "error");
+      onClose(true);
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AppDialog
+      open
+      onClose={() => onClose(false)}
+      busy={busy}
+      title="รวบเข้าหลักฐานเดิม"
+      description={`${all[0].platform} · ${all.map((s) => `${s.start}–${s.end} ${s.mcName}`).join(" / ")}`}
+    >
+      <DialogBody className="space-y-3">
+        <Notice>
+          <strong>{times(adding)}</strong> จะใช้รูปเดียวกับ <strong>{times(existing)}</strong> (แนบโดย {proof.by}) ไม่ต้องอัปรูปใหม่
+        </Notice>
+        <a href={`/api/proofs/image?id=${proof.id}`} target="_blank" rel="noopener noreferrer" className="block">
+          {imgFailed ? null : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={`/api/proofs/image?id=${proof.id}`} alt="รูปหลักฐานเดิม" onError={() => setImgFailed(true)}
+              className="max-h-72 w-full rounded-lg border object-contain"
+            />
+          )}
+          <span className="mt-1 block text-xs font-semibold text-primary underline">{imgFailed ? "เปิดดูรูปหลักฐานเดิม" : "เปิดรูปเต็ม"}</span>
+        </a>
+        <p className="text-xs text-muted-foreground">
+          เวลาเริ่ม–จบด้านล่าง = ไลฟ์จริงทั้งช่วง ({times(all)}) ใช้คิด Mc มาสาย / ไลฟ์ชดเชย · ตรวจให้ตรงกับเวลาในรูป
+        </p>
+        <LiveTimeFields
+          start={start} end={end} touched={touched} busy={busy} invalid={invalid} {...timeCheck}
+          onStart={(v) => { setStart(v); setTouched((t) => ({ ...t, start: true })); }}
+          onEnd={(v) => { setEnd(v); setTouched((t) => ({ ...t, end: true })); }}
+        />
+        {gaps.length ? (
+          <Notice variant="warning" className="font-semibold">
+            slot ไม่ต่อกัน (ว่าง {gaps.map((g) => `${hm.format(g.from)}–${hm.format(g.to)}`).join(", ")}) · ถ้าเป็นไลฟ์คนละครั้ง ให้แนบรูปแยกแทน
+          </Notice>
+        ) : null}
+        {isTrendPlatform(all[0].platform) ? null : (
+          <p className="text-xs text-muted-foreground">GMV ไม่เปลี่ยน · slot ที่รวบเข้ามา กด &quot;กรอก GMV&quot; บนการ์ดได้ตามเดิม</p>
+        )}
+      </DialogBody>
+      {!busy && invalid ? <p className="text-right text-xs font-semibold text-destructive">แก้เวลา: {invalid}</p> : null}
+      <DialogActions>
+        <Button variant="outline" size="lg" disabled={busy} onClick={() => onClose(false)}>ยกเลิก</Button>
+        <Button size="lg" disabled={busy || !!invalid} onClick={save}>
+          {busy ? "กำลังบันทึก..." : `รวบ ${adding.length} slot เข้าหลักฐานนี้`}
+        </Button>
+      </DialogActions>
+    </AppDialog>
+  );
+}
+
 function UploadDialog({ slots, onClose, step }: { slots: ProofSlot[]; onClose: (saved: boolean) => void; step?: QueueStep }) {
   const toast = useToast();
   // โหมดทีละคิว: เริ่มจากรูปของคิวก่อนหน้า (ยังใช้อยู่ใน ProofQueue ห้าม revoke)
@@ -1050,22 +1241,8 @@ function UploadDialog({ slots, onClose, step }: { slots: ProofSlot[]; onClose: (
     return () => window.removeEventListener("paste", onPaste);
   });
 
-  const startMs = fromInput(start), endMs = fromInput(end);
-  const span = endMs - startMs;
-  const invalid = !start || !end || Number.isNaN(span) ? "ใส่เวลาเริ่มและจบให้ครบ"
-    : span <= 0 ? "เวลาจบต้องหลังเวลาเริ่ม" : span > 24 * 3600_000 ? "ช่วงเวลายาวเกิน 24 ชั่วโมง ตรวจวันที่อีกครั้ง" : "";
-  const spanText = invalid ? "" : (() => {
-    const s = Math.round(span / 1000);
-    return `${Math.floor(s / 3600)} ชม. ${Math.floor((s % 3600) / 60)} นาที ${s % 60} วินาที`;
-  })();
-  // เตือน (ไม่บล็อก): เวลาในอนาคต / ไม่ทับเวลา slot ที่เลือกเลย = น่าจะกรอกวันที่หรือเลือก slot ผิด
   const [openedAt] = useState(() => Date.now());
-  const timeWarn = invalid ? ""
-    : endMs > openedAt + 5 * 60_000 ? "เวลาจบไลฟ์ที่กรอกเป็นเวลาในอนาคต ตรวจเวลาอีกครั้ง"
-      : !slots.some((s) => startMs < s.endMs && endMs > s.startMs) ? "เวลาเริ่ม–จบที่กรอกไม่ทับเวลา slot ที่เลือกเลย ตรวจวันที่ / เวลา หรือ slot ที่เลือกอีกครั้ง"
-        : "";
-  const untouched = !timeTouched.start || !timeTouched.end;
-  const prefillCls = "border-warning-border bg-warning/40";
+  const { invalid, ...timeCheck } = checkLiveTime(start, end, slots, openedAt);
 
   async function save() {
     if (!image || invalid || gmvError) return;
@@ -1117,35 +1294,11 @@ function UploadDialog({ slots, onClose, step }: { slots: ProofSlot[]; onClose: (
           ) : null}
         </div>
 
-        <div className="grid gap-2 sm:grid-cols-2">
-          <div>
-            <Label htmlFor="proof-start" className="mb-1.5">เริ่มไลฟ์จริง</Label>
-            <Input
-              id="proof-start" type="datetime-local" step={1} value={start} disabled={busy}
-              className={cn(!timeTouched.start && prefillCls)}
-              onChange={(e) => { setStart(e.target.value); setTimeTouched((t) => ({ ...t, start: true })); }}
-            />
-          </div>
-          <div>
-            <Label htmlFor="proof-end" className="mb-1.5">จบไลฟ์จริง</Label>
-            <Input
-              id="proof-end" type="datetime-local" step={1} value={end} disabled={busy}
-              className={cn(!timeTouched.end && prefillCls)}
-              onChange={(e) => { setEnd(e.target.value); setTimeTouched((t) => ({ ...t, end: true })); }}
-            />
-          </div>
-        </div>
-        <Notice variant={invalid || untouched ? "warning" : "info"}>
-          {invalid || (
-            <>
-              ไลฟ์จริง <strong>{spanText}</strong>
-              {untouched
-                ? <> · <strong>ช่องสีเหลืองยังเป็นเวลาตาม slot ที่ระบบเติมไว้</strong> ตรวจ / แก้ให้ตรงกับเวลาเริ่ม–จบในแดชบอร์ด</>
-                : " · ตรวจให้ตรงกับเวลาในรูป"}
-            </>
-          )}
-        </Notice>
-        {timeWarn ? <Notice variant="warning" className="font-semibold">{timeWarn}</Notice> : null}
+        <LiveTimeFields
+          start={start} end={end} touched={timeTouched} busy={busy} invalid={invalid} {...timeCheck}
+          onStart={(v) => { setStart(v); setTimeTouched((t) => ({ ...t, start: true })); }}
+          onEnd={(v) => { setEnd(v); setTimeTouched((t) => ({ ...t, end: true })); }}
+        />
         {trend ? (
           <p className="text-xs text-muted-foreground">GMV ไม่ต้องกรอก ระบบดึงจากไฟล์เจาะไลฟ์ของไลฟ์นี้ให้ทุกคิว</p>
         ) : <div className="space-y-2">

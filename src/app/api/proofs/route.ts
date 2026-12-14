@@ -18,12 +18,15 @@ import type { Me } from "@/lib/types";
 //          รูปเดียวผูกได้หลาย slot (ไลฟ์ครั้งเดียวคลุมหลาย slot) slot ที่มีหลักฐานอยู่แล้วจะถูกแทนที่
 //          gmv (JSON ไม่บังคับ): [{ id, input: "205564", auto: true }] auto = หักยอดสะสมของ slot ก่อนหน้าให้
 //          (slot ที่ยอดมาจากไฟล์เจาะไลฟ์แล้ว = ไม่แตะยอด)
+//   PUT    { proofId, slotIds, startedAt, endedAt }  รวบ slot ที่ยังไม่มีหลักฐานเข้าหลักฐานเดิม (ลืมติ๊กรวมตอนแนบ) ไม่ต้องอัปรูปซ้ำ
+//          เวลาเริ่ม–จบของหลักฐานปรับให้ครอบ slot ที่รวบเข้ามา (ใช้คิดมาสาย / ชดเชย)
 //   PATCH  { items: [{ id, input, auto }] }  กรอก / แก้ยอด GMV ของ slot (ทุก slot รวม Mc ประจำ ไม่ต้องมีหลักฐาน)
 //          ยอดที่มาจากไฟล์เจาะไลฟ์ แก้ได้เฉพาะ Owner (แก้แล้วไฟล์ไม่เขียนทับ · ล้างช่อง = กลับไปใช้ยอดจากไฟล์)
 //   DELETE { id }  ลบหลักฐาน (คนที่อัปโหลด หรือ Owner ฝั่ง Mc)
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const bkkHm = (iso: string) => new Date(Date.parse(iso) + 7 * 3600_000).toISOString().slice(11, 16);
+const bkkHms = (d: Date) => new Date(d.getTime() + 7 * 3600_000).toISOString().slice(11, 19);
 
 /**
  * หลังบันทึก GMV: slot ถัดไปที่หักยอดอัตโนมัติไว้ คิดใหม่ตามยอดก่อนหน้าที่เปลี่ยน + ลงประวัติ คืนจำนวนที่ปรับ
@@ -114,6 +117,23 @@ export async function GET(request: Request) {
 /** "2026-09-16T19:30:58" (เวลาไทย) -> Date */
 const bkkTime = (s: string) => new Date(`${s.length === 16 ? `${s}:00` : s}+07:00`);
 
+/** เวลาเริ่ม / จบไลฟ์จริงที่ส่งมา (เวลาไทย) -> Date หรือข้อความผิดพลาด */
+function liveTimes(startText: string, endText: string): { error: string } | { startedAt: Date; endedAt: Date } {
+  if (!DT_RE.test(startText) || !DT_RE.test(endText)) return { error: "กรุณาใส่เวลาเริ่มและจบไลฟ์ให้ครบ" };
+  const startedAt = bkkTime(startText), endedAt = bkkTime(endText);
+  if (Number.isNaN(startedAt.getTime()) || Number.isNaN(endedAt.getTime())) return { error: "เวลาเริ่ม/จบไม่ถูกต้อง" };
+  if (endedAt <= startedAt) return { error: "เวลาจบต้องหลังเวลาเริ่ม" };
+  if (endedAt.getTime() - startedAt.getTime() > 24 * 3600_000) return { error: "ช่วงเวลาไลฟ์ยาวเกิน 24 ชั่วโมง ตรวจวันที่อีกครั้ง" };
+  return { startedAt, endedAt };
+}
+
+/** เตือน (ไม่บล็อก): เวลาในหลักฐานไม่ทับ slot ที่เลือกเลย / เป็นเวลาในอนาคต = น่าจะกรอกเวลาหรือเลือก slot ผิด */
+function liveTimeWarning(startedAt: Date, endedAt: Date, slots: { startMs: number; endMs: number }[], now: number) {
+  return endedAt.getTime() > now + 5 * 60_000 ? "เวลาจบไลฟ์ที่กรอกเป็นเวลาในอนาคต ตรวจเวลาอีกครั้ง"
+    : !slots.some((s) => startedAt.getTime() < s.endMs && endedAt.getTime() > s.startMs) ? "เวลาเริ่ม–จบที่กรอกไม่ทับเวลา slot ที่เลือกเลย ตรวจเวลา / slot อีกครั้ง"
+      : "";
+}
+
 export async function POST(request: Request) {
   const r = await requireProofEditor();
   if ("res" in r) return r.res;
@@ -131,12 +151,9 @@ export async function POST(request: Request) {
   if (!ids.length) return fail("ยังไม่ได้เลือก slot");
   if (ids.length > MAX_SLOTS) return fail(`เลือกได้ไม่เกิน ${MAX_SLOTS} slot ต่อรูป`);
 
-  const startText = String(form.get("startedAt") ?? ""), endText = String(form.get("endedAt") ?? "");
-  if (!DT_RE.test(startText) || !DT_RE.test(endText)) return fail("กรุณาใส่เวลาเริ่มและจบไลฟ์ให้ครบ");
-  const startedAt = bkkTime(startText), endedAt = bkkTime(endText);
-  if (Number.isNaN(startedAt.getTime()) || Number.isNaN(endedAt.getTime())) return fail("เวลาเริ่ม/จบไม่ถูกต้อง");
-  if (endedAt <= startedAt) return fail("เวลาจบต้องหลังเวลาเริ่ม");
-  if (endedAt.getTime() - startedAt.getTime() > 24 * 3600_000) return fail("ช่วงเวลาไลฟ์ยาวเกิน 24 ชั่วโมง ตรวจวันที่อีกครั้ง");
+  const times = liveTimes(String(form.get("startedAt") ?? ""), String(form.get("endedAt") ?? ""));
+  if ("error" in times) return fail(times.error);
+  const { startedAt, endedAt } = times;
 
   // ตรวจสิทธิ์: ทุก slot ที่เลือกต้องอยู่ในรายการที่คนนี้เห็น (Admin = slot ของตัวเอง)
   const db = createAdminClient();
@@ -151,10 +168,7 @@ export async function POST(request: Request) {
   const now = Date.now();
   const notYet = picked.filter((s) => s.startMs > now);
   if (notYet.length) return fail(`slot ${notYet.map((s) => `${s.start}–${s.end}`).join(", ")} ยังไม่ถึงเวลาไลฟ์ แนบหลักฐานได้หลังเริ่มไลฟ์`);
-  // เตือน (ไม่บล็อก): เวลาในหลักฐานไม่ทับ slot ที่เลือกเลย / เป็นเวลาในอนาคต = น่าจะกรอกเวลาหรือเลือก slot ผิด
-  const timeWarn = endedAt.getTime() > now + 5 * 60_000 ? "เวลาจบไลฟ์ที่กรอกเป็นเวลาในอนาคต ตรวจเวลาอีกครั้ง"
-    : !picked.some((s) => startedAt.getTime() < s.endMs && endedAt.getTime() > s.startMs) ? "เวลาเริ่ม–จบที่กรอกไม่ทับเวลา slot ที่เลือกเลย ตรวจเวลา / slot อีกครั้ง"
-      : "";
+  const timeWarn = liveTimeWarning(startedAt, endedAt, picked, now);
 
   // ยอด GMV ต่อ slot (ไม่บังคับ) คิดใหม่ฝั่ง server
   let gmvRaw: unknown = [];
@@ -218,6 +232,80 @@ export async function POST(request: Request) {
     // คำเตือนที่ไม่บล็อกการบันทึก (หน้าเว็บแสดงแยกเป็นสีแดง)
     warning: [timeWarn, shiftWarn].filter(Boolean).join(" · "),
   });
+}
+
+/**
+ * รวบ slot ที่ยังไม่มีหลักฐานเข้าหลักฐานเดิม (ผู้ใช้ขอ 2026-12-14: แนบ 21:30–23:30 แล้วลืมติ๊ก 19:30–21:30 รวมไปด้วย)
+ *   body: { proofId, slotIds: slot ที่จะรวบเข้ามา, startedAt / endedAt: เวลาไลฟ์จริงทั้งช่วง (เวลาไทย) }
+ *   ต้องแก้ได้ทุก slot ในหลักฐานนี้ (Admin = slot ของตัวเองทั้งหมด) · GMV ไม่แตะ
+ */
+export async function PUT(request: Request) {
+  const r = await requireProofEditor();
+  if ("res" in r) return r.res;
+  const body = await request.json().catch(() => null);
+  const proofId = Number(body?.proofId);
+  if (!Number.isInteger(proofId) || proofId <= 0) return fail("ไม่รู้จักหลักฐานนี้");
+  const raw: unknown[] = Array.isArray(body?.slotIds) ? body.slotIds : [];
+  const ids = [...new Set(raw.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!ids.length) return fail("ยังไม่ได้เลือก slot ที่จะรวบ");
+  const times = liveTimes(String(body?.startedAt ?? ""), String(body?.endedAt ?? ""));
+  if ("error" in times) return fail(times.error);
+  const { startedAt, endedAt } = times;
+
+  const db = createAdminClient();
+  const { data: p } = await db.from("live_proofs").select("id, platform").eq("id", proofId).maybeSingle();
+  if (!p) return fail("ไม่พบหลักฐานนี้ (อาจถูกลบไปแล้ว) ลองรีเฟรชหน้า", 404);
+  const { data: links, error: linkErr } = await db.from("live_proof_slots").select("mc_slot_id, drive_file_id").eq("proof_id", proofId);
+  if (linkErr) return fail(linkErr.message, 500);
+  const linked = (links ?? []).map((x) => Number(x.mc_slot_id));
+  const adding = ids.filter((id) => !linked.includes(id));
+  if (!adding.length) return fail("slot ที่เลือกอยู่ในหลักฐานนี้แล้ว");
+  const all = [...linked, ...adding];
+  if (all.length > MAX_SLOTS) return fail(`รูปเดียวผูกได้ไม่เกิน ${MAX_SLOTS} slot`);
+
+  // ตรวจสิทธิ์: ทุก slot ในหลักฐาน (เดิม + ที่รวบเข้ามา) ต้องเป็น slot ที่คนนี้แก้ได้
+  const { data: rows, error } = await db.from("mc_slots").select("id, live_date").in("id", all);
+  if (error) return fail(error.message, 500);
+  if (!rows || rows.length !== all.length) return fail("ไม่พบ slot บางรายการ ลองรีเฟรชหน้า");
+  const dates = rows.map((x) => String(x.live_date)).sort();
+  const visible = (await proofSlots(r.me, dates[0], dates[dates.length - 1])).filter((s) => all.includes(s.mcSlotId));
+  if (visible.length !== all.length) return fail("มี slot ในหลักฐานนี้ที่คุณแก้ไม่ได้ (ไม่ใช่ slot ของคุณ หรือถูกยกเลิกแล้ว)", 403);
+  const added = visible.filter((s) => adding.includes(s.mcSlotId));
+  if (added.some((s) => s.platform !== p.platform)) return fail("รวบได้เฉพาะ slot ช่องเดียวกับหลักฐาน (ไลฟ์ 1 ครั้ง = 1 ช่อง)");
+  if (added.some((s) => s.salaried)) return fail("slot ของ Mc ประจำไม่ต้องแนบหลักฐาน");
+  const other = added.find((s) => s.proof && s.proof.id !== proofId);
+  if (other) return fail(`slot ${other.start}–${other.end} มีหลักฐานอีกรูปอยู่แล้ว · ลบหลักฐานนั้นก่อน หรือติ๊กแล้วแนบรูปใหม่ทับ`);
+  const now = Date.now();
+  const notYet = added.filter((s) => s.startMs > now);
+  if (notYet.length) return fail(`slot ${notYet.map((s) => `${s.start}–${s.end}`).join(", ")} ยังไม่ถึงเวลาไลฟ์ แนบหลักฐานได้หลังเริ่มไลฟ์`);
+  const timeWarn = liveTimeWarning(startedAt, endedAt, visible, now);
+
+  // ผูก slot ใหม่ · ไฟล์ใน Drive ของ Mc คนเดียวกัน อัปใหม่ให้ชื่อไฟล์มีเวลาของทุก slot (ไฟล์เดิมทิ้งถังขยะ)
+  const mcs = new Set(added.map((s) => s.mcName));
+  const redo = visible.filter((s) => linked.includes(s.mcSlotId) && mcs.has(s.mcName)).map((s) => s.mcSlotId);
+  const oldFiles = (links ?? []).filter((x) => redo.includes(Number(x.mc_slot_id))).map((x) => x.drive_file_id as string | null);
+  const { error: upErr } = await db.from("live_proof_slots").upsert(
+    [...adding, ...redo].map((id) => ({ mc_slot_id: id, proof_id: proofId, drive_file_id: null, drive_url: null, drive_folder_id: null, drive_error: null })),
+    { onConflict: "mc_slot_id" },
+  );
+  if (upErr) return fail("รวบเข้าหลักฐานไม่สำเร็จ: " + upErr.message, 500);
+  // หลักฐานลงวันที่ของ slot แรก (รวบ slot ของวันก่อนหน้าเข้ามา = เลื่อนวันตาม)
+  const { error: timeErr } = await db.from("live_proofs")
+    .update({ started_at: startedAt.toISOString(), ended_at: endedAt.toISOString(), live_date: dates[0] }).eq("id", proofId);
+
+  after(async () => {
+    await trashUnusedDriveFiles(oldFiles).catch(() => undefined);
+    await syncProofsToDrive({ proofIds: [proofId] }).catch((err) => console.warn("อัปหลักฐานขึ้น Drive ไม่สำเร็จ:", err));
+  });
+
+  const name = r.me.owner?.name || r.me.admin?.name || r.me.email;
+  const span = `${bkkHms(startedAt)}-${bkkHms(endedAt)}`;
+  await db.from("booking_logs").insert(added.map((s) => ({
+    email: r.me.email, role: r.me.owner?.mc ? "Owner" : "Admin", name, action: `รวบเข้าหลักฐานไลฟ์เดิม (ไลฟ์จริง ${span})`,
+    slot_table: "mc_slots", slot_id: s.mcSlotId, platform: s.platform, live_date: s.date, time_range: `${s.start}-${s.end}`, result: "สำเร็จ",
+  })));
+  if (timeErr) return fail(`รวบ ${added.length} slot แล้ว แต่บันทึกเวลาเริ่ม–จบไม่สำเร็จ: ${timeErr.message} · ลองรวบใหม่อีกครั้ง`, 500);
+  return ok({ message: `รวบ ${added.length} slot เข้าหลักฐานเดิมแล้ว (ไลฟ์จริง ${span})`, warning: timeWarn });
 }
 
 /** กรอก / แก้ยอด GMV ของ slot (ไม่ต้องอัปรูป) body: { items: [{ id, input, auto }] } */
