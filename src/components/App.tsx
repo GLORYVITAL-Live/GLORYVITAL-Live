@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as Rea
 import { useRouter } from "next/navigation";
 import {
   ActivityIcon, ArrowUpIcon, BriefcaseIcon, CalendarDaysIcon, CalendarRangeIcon, CameraIcon, ChartColumnIcon, CircleHelpIcon, CrownIcon, HeadsetIcon, HouseIcon, LogOutIcon, MicIcon, MoonIcon,
-  CarTaxiFrontIcon, GraduationCapIcon, PackageIcon, PackageOpenIcon, ShoppingBagIcon, SunIcon, type LucideIcon,
+  CarTaxiFrontIcon, GraduationCapIcon, PackageIcon, PackageOpenIcon, ShirtIcon, ShoppingBagIcon, SunIcon, type LucideIcon,
 } from "lucide-react";
 import { boardsOf, type Board } from "@/lib/live-team";
 import { claimAccess } from "@/lib/claims";
@@ -41,6 +41,7 @@ const RulesEditor = dynamic(() => import("@/components/RulesEditor").then((m) =>
 const SlotWorkspace = dynamic(() => import("@/components/SlotWorkspace").then((m) => m.SlotWorkspace), { loading: Loading });
 const StaffManager = dynamic(() => import("@/components/StaffManager").then((m) => m.StaffManager), { loading: Loading });
 const TrainingPage = dynamic(() => import("@/components/TrainingPage").then((m) => m.TrainingPage), { loading: Loading });
+const FramesPage = dynamic(() => import("@/components/LiveFrames").then((m) => m.FramesPage), { loading: Loading });
 const BorrowPage = dynamic(() => import("@/components/Loans").then((m) => m.BorrowPage), { loading: Loading });
 // หน้าต่าง / ป้ายในหน้าจอง (ไม่ต้องมีตัวโหลด)
 const MySchedule = dynamic(() => import("@/components/MySchedule").then((m) => m.MySchedule), { loading: Nothing });
@@ -119,6 +120,12 @@ export const MODES = {
     hint: "วิดีโอ product training และสไลด์บรีฟโปรดักต์ กดเล่นในหน้านี้ได้เลย",
     rule: "",
   },
+  // เฟรมไลฟ์ (ผู้ใช้ขอ 2026-12-14): ย้ายออกจากหน้าเทรนนิ่งมาเป็นเมนูหลัก ให้ Mc เห็นง่าย
+  frames: {
+    sub: "Live frame", title: "เฟรมไลฟ์", label: "เฟรมไลฟ์",
+    hint: "เฟรมของแต่ละช่องในช่วงนี้ + บรีฟการแต่งตัว และ Look แต่งหน้า / แต่งตัว Mc · ดูก่อนไปไลฟ์ทุกครั้ง",
+    rule: "",
+  },
   borrow: {
     sub: "Borrow", title: "ขอยืมอุปกรณ์", label: "ขอยืมอุปกรณ์",
     hint: "ยืมอุปกรณ์โปรดักชั่นของทีมไลฟ์: เลือกวันเวลายืม / คืน แล้วเลือกของที่ว่าง ใส่สถานที่ใช้งาน ส่งคำขอให้ทีมงานอนุมัติ",
@@ -135,7 +142,7 @@ export const MODES = {
  * หน้าที่เลือกได้จากเมนู = บทบาท + หน้าหลักฐานไลฟ์ (Admin ทุกคน / Owner ฝั่ง Mc) + สถิติไลฟ์ / Plan Slot Live (Owner ที่ติ๊กสิทธิ์)
  *   + CEO Live (บัญชี Marketing — Owner ดูได้ที่แท็บ CEO Live ในหน้าสถิติไลฟ์) + เทรนนิ่ง (ทุกคน)
  */
-type Page = Role | "home" | "me" | "proof" | "stats" | "trend" | "claim" | "plan" | "ceo" | "equipment" | "training" | "borrow";
+type Page = Role | "home" | "me" | "proof" | "stats" | "trend" | "claim" | "plan" | "ceo" | "equipment" | "training" | "frames" | "borrow";
 /** หน้า "ค่ารถ" ของคนดูแลพร็อพ / ชุด (ติ๊กจัดการอุปกรณ์): ส่งบิลของที่ซื้อได้ด้วย จึงใช้ชื่อ "ใบเบิก" */
 const CLAIM_BUY = {
   sub: "Claim", title: "ใบเบิก", label: "ใบเบิก",
@@ -143,20 +150,20 @@ const CLAIM_BUY = {
   rule: "",
 };
 /** ลำดับในเมนูเลือกหน้า */
-const PAGE_ORDER: Page[] = ["home", "me", "owner", "stats", "ceo", "plan", "mc", "admin", "proof", "trend", "claim", "equipment", "borrow", "training"];
+const PAGE_ORDER: Page[] = ["home", "me", "owner", "stats", "ceo", "plan", "mc", "admin", "frames", "proof", "trend", "claim", "equipment", "borrow", "training"];
 /** ชื่อสั้น + ไอคอนในแถบเมนู */
 const PAGE_SHORT: Record<Page, string> = {
   home: "หน้าแรก", me: "หน้าแรก", owner: "เจ้าของ", stats: "Analytics", trend: "เจาะไลฟ์", ceo: "CEO Live", plan: "แพลน slot", mc: "Mc", admin: "Admin", proof: "หลักฐานไลฟ์", equipment: "อุปกรณ์",
-  training: "เทรนนิ่ง", borrow: "ขอยืม", claim: "ค่ารถ",
+  training: "เทรนนิ่ง", frames: "เฟรมไลฟ์", borrow: "ขอยืม", claim: "ค่ารถ",
 };
 const PAGE_ICON: Record<Page, LucideIcon> = {
   home: HouseIcon, me: HouseIcon, owner: BriefcaseIcon, stats: ChartColumnIcon, trend: ActivityIcon, ceo: CrownIcon, plan: CalendarRangeIcon, mc: MicIcon, admin: HeadsetIcon, proof: CameraIcon, equipment: PackageIcon,
-  training: GraduationCapIcon, borrow: PackageOpenIcon, claim: CarTaxiFrontIcon,
+  training: GraduationCapIcon, frames: ShirtIcon, borrow: PackageOpenIcon, claim: CarTaxiFrontIcon,
 };
 /** กลุ่มในเมนูด้านซ้าย (จอคอม) */
 const PAGE_GROUP: Record<Page, string> = {
   home: "ภาพรวม", me: "ภาพรวม", stats: "ภาพรวม", ceo: "ภาพรวม",
-  owner: "งานไลฟ์", plan: "งานไลฟ์", mc: "งานไลฟ์", admin: "งานไลฟ์", proof: "งานไลฟ์", trend: "งานไลฟ์", claim: "งานไลฟ์",
+  owner: "งานไลฟ์", plan: "งานไลฟ์", mc: "งานไลฟ์", admin: "งานไลฟ์", frames: "งานไลฟ์", proof: "งานไลฟ์", trend: "งานไลฟ์", claim: "งานไลฟ์",
   equipment: "อื่นๆ", borrow: "อื่นๆ", training: "อื่นๆ",
 };
 /** ความหมายของป้ายตัวเลขบนเมนู (src/lib/badges.ts) */
@@ -268,7 +275,9 @@ function Shell({ me }: { me: Me | null }) {
     ...(me?.equipment ? ["equipment" as const] : []),
     // ขอยืมอุปกรณ์: บัญชีทีมอื่นในบริษัท + Marketing (ทีมเราจัดการคำขอที่หน้าอุปกรณ์ > คำขอยืม)
     ...(me?.borrower ? ["borrow" as const] : []),
-    // เทรนนิ่ง (วิดีโอ product training + สไลด์บรีฟ + เฟรมไลฟ์สำหรับคนที่จัดการบรีฟการแต่งตัว): ทุกคนในทีมไลฟ์ (ไม่รวมบัญชีทีมอื่น)
+    // เฟรมไลฟ์ + บรีฟการแต่งตัว + Look: Mc / Admin (ดู) · คนที่แก้บรีฟได้ · Owner ฝั่ง Mc (ผู้ใช้ขอ 2026-12-14 ย้ายออกจากเทรนนิ่ง)
+    ...(me && (me.mc || me.admin || me.briefs || me.owner?.see.mc) ? ["frames" as const] : []),
+    // เทรนนิ่ง (วิดีโอ product training + สไลด์บรีฟ): ทุกคนในทีมไลฟ์ (ไม่รวมบัญชีทีมอื่น)
     ...(me && (me.mc || me.admin || me.owner || me.marketing) ? ["training" as const] : []),
   ].sort((a, b) => PAGE_ORDER.indexOf(a) - PAGE_ORDER.indexOf(b));
   // หน้าที่ใช้ล่าสุด (จำไว้ในเครื่อง) ไม่เคยใช้ = บทบาทแรก · หน้า Cost เดิม = แท็บ Cost ในหน้า Analytics
@@ -430,7 +439,7 @@ function Shell({ me }: { me: Me | null }) {
       : me && (page === "home" || page === "stats" || page === "plan") ? me.owner?.name || ""
         : me && page === "ceo" ? me.marketing?.name || ""
           : me && page === "equipment" ? me.owner?.name || me.admin?.name || ""
-            : me && page === "training" ? me.owner?.name || (me.mc ? `Mc ${me.mc.name}` : "") || me.admin?.name || me.marketing?.name || ""
+            : me && (page === "training" || page === "frames") ? me.owner?.name || (me.mc ? `Mc ${me.mc.name}` : "") || me.admin?.name || me.marketing?.name || ""
               : me && page === "borrow" ? me.borrower?.name || "" : "";
 
   // เมนูหน้า: จอกว้าง = แถบปุ่มใต้หัวเว็บ / มือถือ = แถบล่าง (หน้าจองคิวมีแถบจองอยู่ล่างแล้ว จึงใช้แถบบนแทน)
@@ -456,7 +465,7 @@ function Shell({ me }: { me: Me | null }) {
   // คำอธิบายใต้ชื่อหน้า (ใช้เป็นกล่องคำแนะนำกลางจอด้วย ถ้าหน้านั้นไม่มีจุดให้ชี้)
   const hint = noBoard
     ? "ทีม Shopee — คิว Shopee มีแต่ Mc จึงไม่มี slot ให้รับคิวในหน้านี้"
-    : page === "training" && me?.briefs ? `${MODES.training.hint} · แท็บเฟรมไลฟ์: เฟรมของแต่ละช่อง / ช่วงวัน + บรีฟการแต่งตัวให้ Mc`
+    : page === "frames" && me?.briefs ? `${MODES.frames.hint} · คุณแก้บรีฟการแต่งตัว / Look ได้ในหน้านี้ (เฟรมแก้ที่แท็บ "Frame live" ในชีต)`
       : mode?.hint ?? "เข้าสู่ระบบด้วยอีเมลที่ลงทะเบียนไว้ ระบบจะพาไปหน้าของ Mc หรือ Admin ให้อัตโนมัติ";
   // ป๊อปอัปแนะนำการใช้เว็บ (ผู้ใช้ขอ 2026-12-14): หน้าที่เปิด + แท็บเจาะไลฟ์ในหน้า Analytics (มีคำแนะนำของตัวเอง)
   const statsTab = useLocal(STATS_TAB_KEY);
@@ -559,7 +568,7 @@ function Shell({ me }: { me: Me | null }) {
                   className={cn("press flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-0.5 py-1.5 text-[11px] font-semibold [&_svg]:size-5", on ? "text-primary" : "text-muted-foreground")}
                 >
                   {/* หน้าที่เลือก: พื้นชมพูอ่อนรอบไอคอน · ป้ายตัวเลขงานค้างมุมขวาบนของไอคอน */}
-                  <span className={cn("relative rounded-full px-3.5 py-0.5 transition-colors duration-300", on && "bg-tint")}>
+                  <span className={cn("relative rounded-full py-0.5 transition-colors duration-300", pages.length >= 8 ? "px-2.5" : "px-3.5", on && "bg-tint")}>
                     <Icon />
                     {badgeOf(badges, p) ? <CountBadge n={badgeOf(badges, p)} className="absolute -top-1 right-0.5 h-4 min-w-4 text-[10px]" /> : null}
                   </span>
@@ -634,6 +643,7 @@ function Shell({ me }: { me: Me | null }) {
       {me && registered && page === "ceo" ? <CeoLive /> : null}
       {me && registered && page === "equipment" ? <EquipmentPage /> : null}
       {me && registered && page === "training" ? <TrainingPage /> : null}
+      {me && registered && page === "frames" ? <FramesPage /> : null}
       {me && registered && page === "borrow" ? <BorrowPage /> : null}
       {!me || !registered ? (
         <StateBox title="เข้าสู่ระบบเพื่อดูตาราง">Mc จะเห็น slot ที่เปิดให้จอง ส่วน Admin จะเห็น slot ที่รอ Admin</StateBox>

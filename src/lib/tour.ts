@@ -17,7 +17,7 @@ export type TourStep = {
 };
 
 /** mine = หน้าต่าง "ตารางของฉัน" (ไม่ใช่หน้า · ขึ้นตอนเปิดหน้าต่างครั้งแรก) */
-export const TOUR_IDS = ["home", "me", "mc", "admin", "owner", "proof", "stats", "trend", "claim", "plan", "ceo", "equipment", "training", "borrow", "mine"] as const;
+export const TOUR_IDS = ["home", "me", "mc", "admin", "owner", "proof", "stats", "trend", "claim", "plan", "ceo", "equipment", "training", "frames", "borrow", "mine"] as const;
 export type TourId = (typeof TOUR_IDS)[number];
 export const isTourId = (v: string): v is TourId => (TOUR_IDS as readonly string[]).includes(v);
 
@@ -168,9 +168,23 @@ export const TOURS: Record<TourId, TourStep[]> = {
       list: [
         { at: "training-tab-video", text: "วิดีโอเทรนนิ่ง: กดเล่นในหน้านี้ · คลิปที่มีป้าย \"บังคับ\" Mc ใหม่ต้องดูจบก่อนจองคิว" },
         { at: "training-tab-slides", text: "สไลด์บรีฟโปรดักต์: เปิดอ่านทีละหน้า" },
-        { at: "training-tab-frames", text: "เฟรมไลฟ์: เฟรมของแต่ละช่อง / ช่วงวัน + บรีฟการแต่งตัว" },
         { at: "training-tab-views", text: "ผู้เข้าชม: ใครดูคลิปไหนแล้วบ้าง" },
       ],
+    },
+  ],
+  // หน้าเฟรมไลฟ์ (ผู้ใช้ขอ 2026-12-14 ย้ายออกจากเทรนนิ่ง)
+  frames: [
+    {
+      at: "frames-tabs", title: "เฟรมไลฟ์ & การแต่งตัว",
+      list: [
+        { at: "frames-tab-frames", text: "เฟรม + บรีฟ: เฟรมของแต่ละช่องในช่วงนี้ และชุดที่ต้องใส่" },
+        { at: "frames-tab-look", text: "Look: แต่งหน้า / แต่งตัว ผู้หญิง / ผู้ชาย ใช้ทุกไลฟ์ (รูป Ref)" },
+      ],
+    },
+    { at: "frames-filter", title: "เลือกช่อง", body: "ดูเฉพาะช่องที่คุณไลฟ์ · \"ดูช่วงที่ผ่านมา\" = เฟรมของช่วงก่อนหน้า" },
+    {
+      at: "frames-list", title: "ดูก่อนไปไลฟ์",
+      body: "ช่วงที่มีป้าย \"ตอนนี้\" คือเฟรมที่ใช้อยู่ กดที่เฟรมเพื่อเล่นวิดีโอ · บรีฟการแต่งตัวอยู่ด้านบนของแต่ละช่วง\nรายละเอียดคิวในตารางของฉันก็มีเฟรมของคิวนั้นด้วย",
     },
   ],
   borrow: [
@@ -216,6 +230,7 @@ export const TOURS: Record<TourId, TourStep[]> = {
 /** หน้าที่ข้อมูลโหลดทีหลัง: รอจุดนี้ขึ้นก่อนเริ่มแนะนำ (ไม่มี = จุดไหนก็ได้ของหน้านั้น) */
 export const READY_AT: Partial<Record<TourId, string[]>> = {
   mine: ["mine-slot", "mine-empty"],
+  frames: ["frames-list"],
 };
 
 // ---------- ที่จำไว้ในเครื่อง ----------

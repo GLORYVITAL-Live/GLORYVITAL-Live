@@ -8,7 +8,7 @@ import type { LookGender, LooksResponse } from "@/lib/types";
 // Look แต่งหน้า + แต่งตัว (รูป Ref) แยกผู้หญิง / ผู้ชาย — src/lib/looks.ts
 //   GET                        ทุกคนในทีมไลฟ์ (Mc / Admin เห็นในโปรไฟล์)
 //   PATCH { key, note }        แก้ข้อความ      ┐
-//   POST  multipart key+photo  เพิ่มรูป (JPG / PNG / WebP ไม่เกิน 4 MB) ├ คนที่จัดการบรีฟการแต่งตัวได้ (me.briefs) ที่ เทรนนิ่ง > เฟรมไลฟ์
+//   POST  multipart key+photo  เพิ่มรูป (JPG / PNG / WebP ไม่เกิน 4 MB) ├ คนที่จัดการบรีฟการแต่งตัวได้ (me.briefs) ที่หน้าเฟรมไลฟ์
 //   DELETE { key, path }       ลบรูป          ┘
 // key = "female" / "male" · ทุกการแก้บันทึกใน booking_logs (slot_table = "look_refs")
 

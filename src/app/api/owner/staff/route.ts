@@ -134,7 +134,7 @@ function clean(role: Role, body: Record<string, unknown>, partial: boolean) {
   if (role === "admin" && (!partial || "is_extra_admin" in body)) out.is_extra_admin = !!body.is_extra_admin;
   // หน้าอุปกรณ์โปรดักชั่น (SQL 20261025000000_equipment): บันทึกเฉพาะตอนส่งมา
   if (role === "admin" && "can_manage_equipment" in body) out.can_manage_equipment = body.can_manage_equipment === true;
-  // บรีฟการแต่งตัว (เทรนนิ่ง > เฟรมไลฟ์ · SQL 20261113000000_live_frames): บันทึกเฉพาะตอนส่งมา
+  // บรีฟการแต่งตัว (หน้าเฟรมไลฟ์ · SQL 20261113000000_live_frames): บันทึกเฉพาะตอนส่งมา
   if (role === "admin" && "can_manage_briefs" in body) out.can_manage_briefs = body.can_manage_briefs === true;
   // ทีมไลฟ์ tiktok / shopee (SQL 20261031000000_live_platform): บันทึกเฉพาะตอนส่งมา
   if (isCrew(role) && "live_platform" in body) out.live_platform = liveTeamOf(body.live_platform);

@@ -60,7 +60,7 @@ type Person = {
   pushDevices?: number;
   /** Admin: เข้าหน้าอุปกรณ์โปรดักชั่นได้ (ไม่มี = ยังไม่ได้รัน SQL 20261025000000_equipment) */
   can_manage_equipment?: boolean;
-  /** Admin: จัดการบรีฟการแต่งตัว (เทรนนิ่ง > เฟรมไลฟ์ · ไม่มี = ยังไม่ได้รัน SQL 20261113000000_live_frames) */
+  /** Admin: จัดการบรีฟการแต่งตัว (หน้าเฟรมไลฟ์ · ไม่มี = ยังไม่ได้รัน SQL 20261113000000_live_frames) */
   can_manage_briefs?: boolean;
   /** Mc / Admin: ทีมไลฟ์ (ไม่มี = ยังไม่ได้รัน SQL 20261031000000_live_platform ทุกคนเป็น TikTok) */
   live_platform?: LiveTeam;
@@ -721,7 +721,7 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
   // Admin ประจำ: เข้าหน้าอุปกรณ์โปรดักชั่น (ส่งเมื่อรัน SQL แล้ว = มีค่ามากับรายชื่อ หรือเพิ่มคนใหม่)
   const [equipment, setEquipment] = useState(person?.can_manage_equipment ?? false);
   const equipReady = person ? person.can_manage_equipment !== undefined : true;
-  // Admin (ประจำ / เสริม): จัดการบรีฟการแต่งตัว (เทรนนิ่ง > เฟรมไลฟ์) — ส่งเมื่อรัน SQL แล้ว หรือติ๊กไว้ (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
+  // Admin (ประจำ / เสริม): จัดการบรีฟการแต่งตัว (หน้าเฟรมไลฟ์) — ส่งเมื่อรัน SQL แล้ว หรือติ๊กไว้ (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
   const [briefs, setBriefs] = useState(person?.can_manage_briefs ?? false);
   const briefsReady = person ? person.can_manage_briefs !== undefined : true;
   // ทีมไลฟ์: ติ๊ก TikTok / Shopee (ติ๊กทั้งคู่ = จองได้ทั้งสองหน้า · ต้องติ๊กอย่างน้อยหนึ่งอย่าง)
@@ -1101,7 +1101,7 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
               จัดการบรีฟการแต่งตัว
               <span className="block text-xs text-muted-foreground">
                 {briefsReady
-                  ? "เห็นแท็บ \"เฟรมไลฟ์\" ในหน้าเทรนนิ่ง: ดูเฟรมทุกช่วง + เขียนบรีฟ / แนบรูปชุดตัวอย่างให้ Mc"
+                  ? "แก้ได้ในหน้า \"เฟรมไลฟ์\": เขียนบรีฟ / แนบรูปชุดตัวอย่าง + Look แต่งหน้า / แต่งตัวให้ Mc"
                   : "ต้องรัน SQL 20261113000000_live_frames ใน Supabase ก่อน"}
               </span>
             </span>

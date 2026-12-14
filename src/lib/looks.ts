@@ -5,7 +5,7 @@ import { LOOK_GENDERS, type BriefView, type LookGender } from "@/lib/types";
 /**
  * Look แต่งหน้า + แต่งตัว (รูป Ref) แยกผู้หญิง / ผู้ชาย ใช้ทุกไลฟ์ — SQL 20261130000000_look_refs
  *   ตาราง look_refs 1 แถวต่อเพศ: ข้อความ + รูปใน bucket live-briefs (looks/<gender>/...)
- *   Mc / Admin เห็นในโปรไฟล์ · แก้ที่ เทรนนิ่ง > เฟรมไลฟ์ (สิทธิ์เดียวกับบรีฟการแต่งตัว)
+ *   Mc / Admin เห็นในโปรไฟล์ · แก้ที่หน้าเฟรมไลฟ์ (สิทธิ์เดียวกับบรีฟการแต่งตัว)
  */
 
 export const LOOKS_SQL = "ต้องรัน SQL 20261130000000_look_refs ใน Supabase ก่อน";

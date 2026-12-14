@@ -81,7 +81,7 @@ export async function getMe(): Promise<Me | null> {
       me.owner.analyticsPlatform = analyticsPlatformOf(process.env.DEV_ANALYTICS_PLATFORM);
     }
   }
-  // Admin ที่ติ๊ก "จัดการบรีฟการแต่งตัว" (เทรนนิ่ง > เฟรมไลฟ์ · ยังไม่ได้รัน SQL 20261113000000_live_frames = ไม่ได้ ไม่กระทบการ login)
+  // Admin ที่ติ๊ก "จัดการบรีฟการแต่งตัว" (หน้าเฟรมไลฟ์ · ยังไม่ได้รัน SQL 20261113000000_live_frames = ไม่ได้ ไม่กระทบการ login)
   if (me.admin && !me.briefs) {
     const { data: b } = await createAdminClient().from("staff").select("can_manage_briefs").eq("id", me.admin.id).maybeSingle();
     me.briefs = b?.can_manage_briefs === true;

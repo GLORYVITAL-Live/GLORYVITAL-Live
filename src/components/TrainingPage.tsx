@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ExternalLinkIcon, EyeIcon, EyeOffIcon, ListChecksIcon, MaximizeIcon, PencilIcon, PlayIcon, PlusIcon, PresentationIcon,
-  RefreshCwIcon, Settings2Icon, ShirtIcon, SquarePlayIcon, Trash2Icon, UsersIcon, VideoIcon, XIcon,
+  RefreshCwIcon, Settings2Icon, SquarePlayIcon, Trash2Icon, UsersIcon, VideoIcon, XIcon,
 } from "lucide-react";
-import { LiveFrames } from "@/components/LiveFrames";
 import { AppDialog, DialogActions, DialogBody, LoadError, LoadingBlock, Notice, api, useConfirm, useToast } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -37,7 +36,8 @@ export function TrainingPage() {
   const [data, setData] = useState<Training | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [tab, setTab] = useState<"video" | "slides" | "views" | "frames">("video");
+  // เฟรมไลฟ์ + บรีฟการแต่งตัว ย้ายไปเป็นหน้าของตัวเองในเมนูหลักแล้ว (ผู้ใช้ขอ 2026-12-14 · src/components/LiveFrames.tsx)
+  const [tab, setTab] = useState<"video" | "slides" | "views">("video");
   const [playing, setPlaying] = useState<TrainingVideo | null>(null);
   const [manage, setManage] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -132,18 +132,13 @@ export function TrainingPage() {
             setTab(v as typeof tab);
           }}
         >
-          {/* Owner / คนที่จัดการบรีฟได้ มี 3–4 แท็บ: จอมือถือใช้ชื่อสั้น */}
+          {/* Owner ที่จัดการได้ มี 3 แท็บ: จอมือถือใช้ชื่อสั้น */}
           <ToggleGroupItem value="video" aria-label="วิดีโอเทรนนิ่ง" data-tour="training-tab-video" className="flex-1 font-semibold sm:flex-none">
-            <VideoIcon />{canManage || data.frames ? <><span className="sm:hidden">วิดีโอ</span><span className="max-sm:hidden">วิดีโอเทรนนิ่ง</span></> : "วิดีโอเทรนนิ่ง"} ({shown})
+            <VideoIcon />{canManage ? <><span className="sm:hidden">วิดีโอ</span><span className="max-sm:hidden">วิดีโอเทรนนิ่ง</span></> : "วิดีโอเทรนนิ่ง"} ({shown})
           </ToggleGroupItem>
           <ToggleGroupItem value="slides" aria-label="สไลด์บรีฟโปรดักต์" data-tour="training-tab-slides" className="flex-1 font-semibold sm:flex-none">
-            <PresentationIcon />{canManage || data.frames ? <><span className="sm:hidden">สไลด์</span><span className="max-sm:hidden">สไลด์บรีฟโปรดักต์</span></> : "สไลด์บรีฟโปรดักต์"}
+            <PresentationIcon />{canManage ? <><span className="sm:hidden">สไลด์</span><span className="max-sm:hidden">สไลด์บรีฟโปรดักต์</span></> : "สไลด์บรีฟโปรดักต์"}
           </ToggleGroupItem>
-          {data.frames ? (
-            <ToggleGroupItem value="frames" aria-label="เฟรมไลฟ์ + บรีฟการแต่งตัว" data-tour="training-tab-frames" className="flex-1 font-semibold sm:flex-none">
-              <ShirtIcon /><span className="sm:hidden">เฟรม</span><span className="max-sm:hidden">เฟรมไลฟ์</span>
-            </ToggleGroupItem>
-          ) : null}
           {canManage ? <ToggleGroupItem value="views" aria-label="ผู้เข้าชม" data-tour="training-tab-views" className="flex-1 font-semibold sm:flex-none"><UsersIcon /><span className="sm:hidden">คนดู</span><span className="max-sm:hidden">ผู้เข้าชม</span></ToggleGroupItem> : null}
         </ToggleGroup>
         {canManage && tab === "video" ? (
@@ -153,7 +148,7 @@ export function TrainingPage() {
         ) : null}
       </div>
 
-      {tab === "frames" && data.frames ? <LiveFrames /> : tab === "views" && canManage ? <><RequiredProgress /><ViewsPanel /></> : tab === "slides" ? (
+      {tab === "views" && canManage ? <><RequiredProgress /><ViewsPanel /></> : tab === "slides" ? (
         data.slides ? (
           // อ่านทีละหน้าในเว็บ (นับหน้าได้) · อ่านสไลด์ผ่าน API ไม่ได้ = กรอบของ Google แบบเดิม
           data.deck ? (

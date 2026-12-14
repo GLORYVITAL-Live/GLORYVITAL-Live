@@ -93,7 +93,7 @@ async function briefsBetween(first: string, last: string) {
 }
 
 /**
- * เทรนนิ่ง > เฟรมไลฟ์: เฟรมที่ยังไม่จบ (ตั้งแต่ since) + บรีฟ
+ * หน้าเฟรมไลฟ์: เฟรมที่ยังไม่จบ (ตั้งแต่ since) + บรีฟ
  *   ใส่ชนิดไฟล์ (วิดีโอ / รูป) ให้เฉพาะเฟรมที่แสดง
  */
 export async function listFrames(since: string): Promise<{

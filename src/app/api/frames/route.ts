@@ -1,12 +1,15 @@
 import { fail, ok, requireMe } from "@/lib/api";
+import { isStaff } from "@/lib/auth";
 import { addDays } from "@/lib/window";
 import { todayKey } from "@/lib/format";
 import { addBriefImage, frameWindows, listFrames, removeBriefImage, saveBriefNote } from "@/lib/live-frames";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { FramesResponse } from "@/lib/types";
 
-// เทรนนิ่ง > เฟรมไลฟ์ + บรีฟการแต่งตัว (Owner ที่จัดการ Mc ได้ + Admin ที่ติ๊ก can_manage_briefs — me.briefs)
-//   GET ?past=1                เฟรมที่ยังไม่จบ (past = รวมที่จบใน 60 วันก่อน) + บรีฟ · ?refresh=1 = อ่านชีตใหม่ทันที
+// หน้าเฟรมไลฟ์ (เมนูหลัก · ผู้ใช้ขอ 2026-12-14 ย้ายออกจากเทรนนิ่ง ให้ Mc เห็นง่าย)
+//   GET ?past=1                ทุกคนในทีมไลฟ์: เฟรมที่ยังไม่จบ (past = รวมที่จบใน 60 วันก่อน) + บรีฟ
+//                              ?refresh=1 = อ่านชีตใหม่ทันที (เฉพาะคนที่แก้บรีฟได้) · canEdit = me.briefs
+//   แก้บรีฟ: Owner ที่จัดการ Mc ได้ + Admin ที่ติ๊ก can_manage_briefs (me.briefs)
 //   PATCH { key, note }        แก้ข้อความบรีฟ
 //   POST  multipart key+photo  เพิ่มรูปชุดตัวอย่าง (JPG / PNG / WebP ไม่เกิน 4 MB)
 //   DELETE { key, path }       ลบรูป
@@ -28,12 +31,14 @@ async function log(email: string, who: string, action: string) {
 const keyText = (key: string) => key.replace(/^all\|/, "ทุกช่อง|").split("|").join(" ");
 
 export async function GET(request: Request) {
-  const r = await requireBriefs();
+  const r = await requireMe();
   if ("res" in r) return r.res;
+  if (!isStaff(r.me)) return fail("บัญชีนี้ดูเฟรมไลฟ์ไม่ได้", 403);
+  const canEdit = r.me.briefs === true;
   const params = new URL(request.url).searchParams;
-  if (params.has("refresh")) await frameWindows(true);
+  if (canEdit && params.has("refresh")) await frameWindows(true);
   const res = await listFrames(params.has("past") ? addDays(todayKey(), -60) : todayKey());
-  return ok<FramesResponse>({ ...res, canEdit: true });
+  return ok<FramesResponse>({ ...res, canEdit });
 }
 
 export async function PATCH(request: Request) {

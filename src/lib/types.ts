@@ -35,7 +35,7 @@ export type Me = {
   borrower?: { id: number; name: string; team: string } | null;
   /** หน้าอุปกรณ์โปรดักชั่น (ดู / เพิ่ม / แก้ได้): Owner ที่จัดการ Mc หรือ Admin ได้ + Admin ที่ติ๊ก can_manage_equipment */
   equipment: boolean;
-  /** จัดการบรีฟการแต่งตัว (เทรนนิ่ง > เฟรมไลฟ์): Owner ที่จัดการ Mc ได้ + Admin ที่ติ๊ก can_manage_briefs */
+  /** แก้บรีฟการแต่งตัว + Look ในหน้าเฟรมไลฟ์: Owner ที่จัดการ Mc ได้ + Admin ที่ติ๊ก can_manage_briefs */
   briefs?: boolean;
 };
 
@@ -45,7 +45,7 @@ export type FrameFile = { id: string; kind: "video" | "image" | "file"; name: st
 export type BriefView = { note: string; images: { path: string; url: string }[]; updatedBy: string; updatedAt: string };
 /** เฟรมไลฟ์ของช่อง + ช่วงวัน (จากแท็บ "Frame live" ในชีตวางแผน) + บรีฟการแต่งตัว */
 export type FrameView = { key: string; platform: string; from: string; to: string; frame: FrameFile | null; product: FrameFile | null; brief: BriefView | null };
-/** เทรนนิ่ง > เฟรมไลฟ์ · ready = ตั้งชีตแล้ว · message = อ่านชีตไม่สำเร็จ / ยังไม่ได้รัน SQL */
+/** หน้าเฟรมไลฟ์ · ready = ตั้งชีตแล้ว · message = อ่านชีตไม่สำเร็จ / ยังไม่ได้รัน SQL · canEdit = แก้บรีฟได้ (me.briefs) */
 export type FramesResponse = {
   ready: boolean; message: string | null; canEdit: boolean; frames: FrameView[];
   /** บรีฟรวมของแต่ละช่วงวัน key = "วันเริ่ม|วันจบ" (ยังไม่เขียน = null) */
@@ -196,8 +196,6 @@ export type Training = {
   manage: { ready: boolean; message: string | null } | null;
   gate?: { on: boolean; applies: boolean; slides?: boolean; passed: boolean; done: string[] } | null;
   deck?: { pages: number; rev: string } | null;
-  /** เห็นแท็บเฟรมไลฟ์ + จัดการบรีฟการแต่งตัวได้ (me.briefs) */
-  frames?: boolean;
 };
 
 /**

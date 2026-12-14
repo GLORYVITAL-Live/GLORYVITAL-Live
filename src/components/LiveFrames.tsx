@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ImagePlusIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { ImagePlusIcon, RefreshCwIcon, ShirtIcon, SparklesIcon, XIcon } from "lucide-react";
 import { FrameMedia } from "@/components/FrameMedia";
+import { LookPanel } from "@/components/LookGuide";
 import { LoadError, LoadingBlock, Notice, api, useConfirm, useToast } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,11 +17,12 @@ import { LOOK_GENDERS, type BriefView, type FrameView, type FramesResponse, type
 import { cn } from "@/lib/utils";
 
 /**
- * เทรนนิ่ง > เฟรมไลฟ์ (Owner ที่จัดการ Mc ได้ + Admin ที่ติ๊กสิทธิ์บรีฟการแต่งตัว)
- *   Look แต่งหน้า/แต่งตัว (รูป Ref ผู้หญิง / ผู้ชาย ใช้ทุกไลฟ์) อยู่บนสุด → Mc / Admin เห็นในโปรไฟล์ (src/components/LookGuide.tsx)
- *   เฟรมจากแท็บ "Frame live" ในชีตวางแผน (แก้เฟรมที่ชีต — เว็บอ่านใหม่ทุก 10 นาที / กดรีเฟรช)
- *   บรีฟการแต่งตัว (ข้อความ + รูปชุดตัวอย่าง) 1 ชุดต่อช่วงวัน ใช้กับทุกช่อง (ส่วนใหญ่แคมเปญเดียวกัน เฟรมคล้ายกัน)
- *     → Mc / Admin เห็นในรายละเอียด slot ของตัวเอง
+ * หน้าเฟรมไลฟ์ (เมนูหลัก · ผู้ใช้ขอ 2026-12-14 ย้ายออกจากหน้าเทรนนิ่ง — Mc แทบไม่ได้เข้าหน้าเทรนนิ่ง)
+ *   ทุกคนในทีมไลฟ์ดูได้ · แก้บรีฟ / Look ได้: Owner ที่จัดการ Mc ได้ + Admin ที่ติ๊กสิทธิ์บรีฟการแต่งตัว (canEdit จากเซิร์ฟเวอร์)
+ *   แท็บ "เฟรม + บรีฟ": เฟรมจากแท็บ "Frame live" ในชีตวางแผน (แก้เฟรมที่ชีต — เว็บอ่านใหม่ทุก 10 นาที / กดรีเฟรช)
+ *     + บรีฟการแต่งตัว (ข้อความ + รูปชุดตัวอย่าง) 1 ชุดต่อช่วงวัน ใช้กับทุกช่อง (ส่วนใหญ่แคมเปญเดียวกัน เฟรมคล้ายกัน)
+ *     → Mc / Admin เห็นในรายละเอียด slot ของตัวเองด้วย (ตารางของฉัน)
+ *   แท็บ "Look": แต่งหน้า/แต่งตัว (รูป Ref ผู้หญิง / ผู้ชาย ใช้ทุกไลฟ์) → เห็นในโปรไฟล์ด้วย (src/components/LookGuide.tsx)
  */
 
 const MAX_IMAGES = 12;
@@ -35,8 +37,24 @@ function rangeText(from: string, to: string) {
   return `${fmtDayMonth.format(parseKey(from))} – ${fmtDayMonth.format(parseKey(to))}`;
 }
 
-export function LiveFrames() {
-  return <><LookEditors /><FramesList /></>;
+export function FramesPage() {
+  const [tab, setTab] = useState<"frames" | "look">("frames");
+  return (
+    <div className="pb-10">
+      <ToggleGroup
+        type="single" variant="outline" spacing={0} value={tab} onValueChange={(v) => { if (v) setTab(v as typeof tab); }}
+        aria-label="เลือกหมวด" data-tour="frames-tabs" className="mb-3 w-full bg-card sm:w-auto"
+      >
+        <ToggleGroupItem value="frames" aria-label="เฟรม + บรีฟการแต่งตัว" data-tour="frames-tab-frames" className="flex-1 font-semibold sm:flex-none">
+          <ShirtIcon /><span className="sm:hidden">เฟรม + บรีฟ</span><span className="max-sm:hidden">เฟรม + บรีฟการแต่งตัว</span>
+        </ToggleGroupItem>
+        <ToggleGroupItem value="look" aria-label="Look แต่งหน้า / แต่งตัว" data-tour="frames-tab-look" className="flex-1 font-semibold sm:flex-none">
+          <SparklesIcon /><span className="sm:hidden">Look</span><span className="max-sm:hidden">Look แต่งหน้า / แต่งตัว</span>
+        </ToggleGroupItem>
+      </ToggleGroup>
+      {tab === "frames" ? <FramesList /> : <Looks />}
+    </div>
+  );
 }
 
 function FramesList() {
@@ -64,8 +82,9 @@ function FramesList() {
   const reload = () => setTick((n) => n + 1);
 
   if (!data) return error ? <LoadError title="โหลดเฟรมไลฟ์ไม่สำเร็จ" message={error} onRetry={reload} /> : <LoadingBlock />;
-  if (!data.ready) return <Notice variant="warning" icon title="ยังเปิดเฟรมไลฟ์ไม่ได้">{data.message}</Notice>;
+  if (!data.ready) return <div data-tour="frames-list"><Notice variant="warning" icon title="ยังเปิดเฟรมไลฟ์ไม่ได้">{data.message}</Notice></div>;
 
+  const canEdit = data.canEdit;
   const today = todayKey();
   const platforms = [...new Set(data.frames.map((f) => f.platform))];
   const shown = data.frames.filter((f) => platform === "all" || f.platform === platform);
@@ -74,14 +93,17 @@ function FramesList() {
   for (const f of shown) groups.set(`${f.from}|${f.to}`, [...(groups.get(`${f.from}|${f.to}`) ?? []), f]);
 
   return (
-    <div>
-      <h2 className="mb-1 text-base font-bold">เฟรมไลฟ์ + บรีฟการแต่งตัว</h2>
+    <div data-tour="frames-list">
       <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-        เฟรมมาจากแท็บ &quot;Frame live&quot; ในชีตวางแผน (แก้ / เพิ่มเฟรมที่ชีต) · เขียนบรีฟการแต่งตัว + แนบรูปชุดตัวอย่าง 1 ชุดต่อช่วงวัน ใช้กับทุกช่อง
-        — Mc / Admin เห็นเฟรมและบรีฟในรายละเอียด slot ของตัวเอง (ตารางของฉัน)
+        {canEdit ? (
+          <>
+            เฟรมมาจากแท็บ &quot;Frame live&quot; ในชีตวางแผน (แก้ / เพิ่มเฟรมที่ชีต) · เขียนบรีฟการแต่งตัว + แนบรูปชุดตัวอย่าง 1 ชุดต่อช่วงวัน ใช้กับทุกช่อง
+            — Mc / Admin เห็นในหน้านี้ และในรายละเอียดคิวของตัวเอง (ตารางของฉัน)
+          </>
+        ) : "เฟรมของแต่ละช่องในช่วงนี้ + บรีฟการแต่งตัว ดูก่อนไปไลฟ์ทุกครั้ง · กดที่เฟรมเพื่อเล่นวิดีโอ"}
       </p>
       {data.message ? <Notice variant="warning" icon className="mb-3" title="อ่านชีตเฟรม">{data.message}</Notice> : null}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
+      <div data-tour="frames-filter" className="mb-3 flex flex-wrap items-center gap-2">
         <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={platform} onValueChange={(v) => { if (v) setPlatform(v); }} aria-label="ช่อง" className="no-scrollbar max-w-full overflow-x-auto bg-card">
           <ToggleGroupItem value="all" className="text-xs font-semibold">ทุกช่อง</ToggleGroupItem>
           {platforms.map((p) => (
@@ -92,12 +114,14 @@ function FramesList() {
         </ToggleGroup>
         <span className="ml-auto flex gap-2">
           <Button size="sm" variant="outline" className="bg-card" onClick={() => setPast(!past)} aria-pressed={past}>{past ? "ซ่อนช่วงที่ผ่านมา" : "ดูช่วงที่ผ่านมา"}</Button>
-          <Button
-            size="sm" variant="outline" className="bg-card" disabled={refreshing} aria-label="อ่านชีตเฟรมใหม่"
-            onClick={() => { refresh.current = true; setRefreshing(true); reload(); }}
-          >
-            <RefreshCwIcon className={cn(refreshing && "animate-spin")} />รีเฟรช
-          </Button>
+          {canEdit ? (
+            <Button
+              size="sm" variant="outline" className="bg-card" disabled={refreshing} aria-label="อ่านชีตเฟรมใหม่"
+              onClick={() => { refresh.current = true; setRefreshing(true); reload(); }}
+            >
+              <RefreshCwIcon className={cn(refreshing && "animate-spin")} />รีเฟรช
+            </Button>
+          ) : null}
         </span>
       </div>
 
@@ -113,10 +137,12 @@ function FramesList() {
                 {now ? <Badge>ตอนนี้</Badge> : to < today ? <Badge variant="outline" className="text-muted-foreground">ผ่านแล้ว</Badge> : null}
               </h2>
               {/* บรีฟเดียวของช่วงวันนี้ ใช้กับทุกช่อง (นับช่องจากเฟรมทั้งหมด ไม่ใช่เฉพาะที่กรองอยู่) */}
-              <BriefEditor
-                key={k} apiKey={briefKey(from, to)} brief={data.briefs?.[k] ?? null}
-                count={data.frames.filter((f) => f.from === from && f.to === to).length} onChanged={reload}
-              />
+              {canEdit ? (
+                <BriefEditor
+                  key={k} apiKey={briefKey(from, to)} brief={data.briefs?.[k] ?? null}
+                  count={data.frames.filter((f) => f.from === from && f.to === to).length} onChanged={reload}
+                />
+              ) : <BriefRead brief={data.briefs?.[k] ?? null} />}
               <ul className="mt-3 grid gap-3 sm:grid-cols-2">
                 {list.map((f) => <FrameCard key={f.key} f={f} />)}
               </ul>
@@ -124,6 +150,29 @@ function FramesList() {
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/** บรีฟการแต่งตัวของช่วงวัน แบบดูอย่างเดียว (Mc / Admin) */
+function BriefRead({ brief }: { brief: BriefView | null }) {
+  if (!brief?.note && !brief?.images.length) {
+    return <p className="rounded-xl border border-dashed px-3 py-2 text-xs text-muted-foreground">ยังไม่มีบรีฟการแต่งตัวสำหรับช่วงนี้</p>;
+  }
+  return (
+    <div className="rounded-xl border bg-card p-3">
+      <span className="mb-1 flex items-center gap-1.5 text-sm font-semibold"><ShirtIcon className="size-4 text-primary" aria-hidden />บรีฟการแต่งตัว</span>
+      {brief.note ? <p className="text-sm leading-relaxed whitespace-pre-line">{brief.note}</p> : null}
+      {brief.images.length ? (
+        <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+          {brief.images.map((img) => (
+            <a key={img.path} href={img.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border">
+              {/* eslint-disable-next-line @next/next/no-img-element -- ลิงก์ชั่วคราวจาก Supabase Storage */}
+              <img src={img.url} alt="ชุดตัวอย่าง" loading="lazy" className="aspect-square w-full object-cover" />
+            </a>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -155,8 +204,8 @@ const LOOK_TEXT: Record<LookGender, EditorText> = {
   },
 };
 
-/** Look แต่งหน้า/แต่งตัว (รูป Ref) ผู้หญิง / ผู้ชาย — Mc / Admin เห็นในโปรไฟล์ของตัวเอง */
-function LookEditors() {
+/** แท็บ Look: แต่งหน้า/แต่งตัว (รูป Ref) ผู้หญิง / ผู้ชาย — คนที่แก้ได้ = กล่องแก้ · คนอื่น = ดูอย่างเดียว (เหมือนในโปรไฟล์) */
+function Looks() {
   const [data, setData] = useState<LooksResponse | null>(null);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
@@ -173,15 +222,14 @@ function LookEditors() {
   }, [tick]);
   const reload = () => setTick((n) => n + 1);
 
+  if (!data) return error ? <LoadError title="โหลด Look ไม่สำเร็จ" message={error} onRetry={reload} /> : <LoadingBlock className="h-24" />;
+  if (!data.canEdit) return <LookPanel data={data} />;
   return (
-    <section className="mb-6">
-      <h2 className="mb-1 text-base font-bold">Look แต่งหน้า / แต่งตัว Mc</h2>
+    <section>
       <p className="mb-2 text-xs leading-relaxed text-muted-foreground">
-        โทนการแต่งหน้าแต่งตัวที่ใช้ทุกไลฟ์ (ไม่ขึ้นกับเฟรม) — Mc / Admin เห็นในโปรไฟล์ของตัวเอง (ตารางของฉัน → Look แต่งหน้า/แต่งตัว Mc)
+        โทนการแต่งหน้าแต่งตัวที่ใช้ทุกไลฟ์ (ไม่ขึ้นกับเฟรม) — Mc / Admin เห็นในหน้านี้ และในโปรไฟล์ของตัวเอง (ตารางของฉัน → Look แต่งหน้า/แต่งตัว Mc)
       </p>
-      {!data ? (
-        error ? <LoadError title="โหลด Look ไม่สำเร็จ" message={error} onRetry={reload} /> : <LoadingBlock className="h-24" />
-      ) : !data.ready ? (
+      {!data.ready ? (
         <Notice variant="warning" icon title="ยังเปิด Look ไม่ได้">{data.message}</Notice>
       ) : (
         <div className="grid gap-3 lg:grid-cols-2">
