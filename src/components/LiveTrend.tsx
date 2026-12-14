@@ -8,6 +8,7 @@ import {
   alignByClock, colAt, compareDay, dayMinute, groupBySlot, parseTrend, sameTimeLive, slotOf, trendCol, trendEnd, trendOrder, trendSpans,
   type CompareKind, type TrendCol, type TrendKind, type TrendRow, type TrendSlot,
 } from "@/lib/live-trend";
+import { platformLabel, slotPlatformOf } from "@/lib/platform";
 import type { TrendAccess } from "@/lib/trend-access";
 import type { ExportBook, Cell, NumFmt } from "@/lib/export";
 import { useLocal, writeLocal } from "@/lib/hooks";
@@ -23,7 +24,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-// Analytics > เจาะไลฟ์: ข้อมูลราย 30 นาทีของไลฟ์ TikTok (ไฟล์ ..._trend_stats.xlsx) — ผู้ใช้ขอ 2026-12-09 สำหรับช่องหลัก GLORY VITAL
+// Analytics > เจาะไลฟ์: ข้อมูลราย 30 นาทีของไลฟ์ TikTok (ไฟล์ ..._trend_stats.xlsx) — ผู้ใช้ขอ 2026-12-09 (ช่องหลัก GLORY VITAL) · 2026-12-14 ทุกช่อง TikTok (ต้องใช้ GMV ของ Mc ช่องรองด้วย)
 //   กราฟราย 30 นาที + แถบคิว Mc ใต้กราฟ · สรุปตามคิว (ยอดนี้ใช้เป็น GMV ของ Mc ในคิวนั้น ไม่ต้องกรอก) · รวมต่อคน · ตารางทุกคอลัมน์ในไฟล์ · ส่งออก Excel
 
 /** exported = มีไลฟ์นี้ในไฟล์ Export แล้ว (ยังไม่มี = ความยาว / GMV จากข้อมูลรายช่วง) */
@@ -35,6 +36,8 @@ type Detail = {
 };
 
 const PICK_KEY = "glory_live_trend_pick";
+// ตัวกรองช่อง (ผู้ใช้ขอ 2026-12-14: เจาะไลฟ์มีทุกช่อง TikTok แล้ว dropdown รวมทุกช่องหายาก → กรองช่อง + ช่วงเวลา)
+const CH_KEY = "glory_live_trend_channel";
 // vs รายวัน: แบบเทียบ + ไลฟ์ที่เลือกเอง (จำไว้ในเครื่อง)
 const CMP_KEY = "glory_live_trend_cmp";
 const CMP_PICK_KEY = "glory_live_trend_cmp_pick";
@@ -58,8 +61,21 @@ const hoursText = (sec: number) => {
   const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
   return m ? `${h} ชม. ${m} นาที` : `${h} ชม.`;
 };
-const lifeLabel = (l: Pick<Life, "startedAt" | "accountName" | "durationSec">) =>
-  `${bkkDay.format(new Date(l.startedAt))} ${timeOf(Date.parse(l.startedAt))} · ${l.accountName}${l.durationSec ? ` · ${hoursText(l.durationSec)}` : ""}`;
+/** ชื่อช่องของไลฟ์ (ชื่อปัจจุบันแบบที่ใช้ทั้งเว็บ เช่น GLORY LOVE) · บัญชีที่ไม่รู้จัก = ชื่อบัญชีในไฟล์ */
+const channelOf = (l: Pick<Life, "accountId" | "accountName">) => {
+  const p = slotPlatformOf("TikTok", l.accountId);
+  return p ? platformLabel(p) : l.accountName;
+};
+/** ลำดับปุ่มช่อง: ช่องหลักก่อน · ช่องอื่นตามชื่อ */
+const CHANNEL_ORDER = ["GLORY VITAL", "GLORY LOVE", "Cherry Glory"];
+const channelRank = (name: string) => { const i = CHANNEL_ORDER.indexOf(name); return i < 0 ? CHANNEL_ORDER.length : i; };
+/** ช่วงเวลาไลฟ์ "09:29–13:29" (ยังไม่รู้ความยาว = เวลาเริ่ม) */
+const rangeText = (l: Pick<Life, "startedAt" | "durationSec">) => {
+  const start = Date.parse(l.startedAt);
+  return l.durationSec ? `${timeOf(start)}–${timeOf(start + l.durationSec * 1000)}` : timeOf(start);
+};
+const lifeLabel = (l: Pick<Life, "startedAt" | "accountId" | "accountName" | "durationSec">) =>
+  `${bkkDay.format(new Date(l.startedAt))} ${rangeText(l)} · ${channelOf(l)}${l.durationSec ? ` · ${hoursText(l.durationSec)}` : ""}`;
 
 /** ตัวเลขตามชนิดคอลัมน์ (อัตราในไฟล์เป็นทศนิยม 0.12 = 12%) */
 function fmt(kind: TrendKind, v: number | null | undefined) {
@@ -115,6 +131,21 @@ function DayPick({ counts, value, onPick, label = "วันที่" }: { coun
   );
 }
 
+/** หัวข้อตัวกรองเล็ก ๆ หน้ากลุ่มปุ่ม */
+const FilterLabel = ({ children }: { children: ReactNode }) => <span className="text-sm font-semibold text-muted-foreground">{children}</span>;
+
+/** ปุ่มตัวกรองแบบเม็ดยา (เลือกได้ทีละอัน) แบบเดียวกับปุ่ม "เทียบกับ" */
+function Pill({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <Button
+      size="sm" variant="outline" aria-pressed={on} onClick={onClick}
+      className={cn("rounded-full", on && "border-transparent bg-tint text-tint-foreground hover:bg-tint hover:text-tint-foreground")}
+    >
+      {children}
+    </Button>
+  );
+}
+
 export function LiveTrend({ access }: { access: TrendAccess }) {
   const toast = useToast();
   const confirm = useConfirm();
@@ -136,25 +167,44 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
     return () => { alive = false; };
   }, [attempt]);
 
-  // ตัวกรอง วัน → ไลฟ์ (ผู้ใช้ขอ 2026-12-09) · ใหม่สุดก่อน · ไลฟ์ข้ามเที่ยงคืนนับวันที่เริ่ม
+  // ตัวกรอง ช่อง → วัน → ช่วงเวลา (ผู้ใช้ขอ 2026-12-09 วัน → ไลฟ์ · 2026-12-14 แยกช่อง) · ใหม่สุดก่อน · ไลฟ์ข้ามเที่ยงคืนนับวันที่เริ่ม
   const sorted = useMemo(() => [...(lives ?? [])].sort((x, y) => Date.parse(y.startedAt) - Date.parse(x.startedAt)), [lives]);
-  const pick = sorted.find((l) => keyOf(l) === saved) ?? sorted[0] ?? null;
+  const channels = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const l of sorted) m.set(channelOf(l), (m.get(channelOf(l)) ?? 0) + 1);
+    return [...m.entries()].map(([name, n]) => ({ name, n })).sort((a, b) => channelRank(a.name) - channelRank(b.name) || a.name.localeCompare(b.name));
+  }, [sorted]);
+  const savedCh = useLocal(CH_KEY);
+  const savedLife = sorted.find((l) => keyOf(l) === saved);
+  const channel = channels.find((c) => c.name === savedCh)?.name ?? (savedLife ? channelOf(savedLife) : channels[0]?.name ?? "");
+  const mine = useMemo(() => sorted.filter((l) => channelOf(l) === channel), [sorted, channel]);
+  const pick = mine.find((l) => keyOf(l) === saved) ?? mine[0] ?? null;
   const days = useMemo(() => {
     const m = new Map<string, Life[]>();
-    for (const l of sorted) m.set(dayOf(l.startedAt), [...(m.get(dayOf(l.startedAt)) ?? []), l]);
+    for (const l of mine) m.set(dayOf(l.startedAt), [...(m.get(dayOf(l.startedAt)) ?? []), l]);
     return [...m.entries()].map(([day, list]) => ({ day, list: list.reverse() }));
-  }, [sorted]);
+  }, [mine]);
   const dayCounts = useMemo(() => new Map(days.map((x) => [x.day, x.list.length])), [days]);
   const pickDay = pick ? dayOf(pick.startedAt) : "";
   const sessions = days.find((x) => x.day === pickDay)?.list ?? [];
+
+  /** เปลี่ยนช่อง: วันเดิมถ้าช่องนั้นมีไลฟ์ (ไลฟ์แรกของวัน) ไม่มี = ไลฟ์ล่าสุดของช่องนั้น */
+  function pickChannel(name: string) {
+    const list = sorted.filter((l) => channelOf(l) === name);
+    const sameDay = list.filter((l) => dayOf(l.startedAt) === pickDay);
+    const next = sameDay.at(-1) ?? list[0];
+    writeLocal(CH_KEY, name);
+    if (next) writeLocal(PICK_KEY, keyOf(next));
+  }
 
   // vs รายวัน (ผู้ใช้ขอ 2026-12-09 เหมือนเทียบวันของ Analytics) · ค่าเริ่ม = วันก่อน · เทียบช่วงเวลาเดียวกันของวัน
   const savedMode = useLocal(CMP_KEY) as CmpMode | null;
   const cmpMode: CmpMode = savedMode && CMP_MODES.some(([id]) => id === savedMode) ? savedMode : "dod";
   const cmpSaved = useLocal(CMP_PICK_KEY);
-  const presetOf = (k: CompareKind) => (pick ? sameTimeLive(sorted, pick, compareDay(pickDay, k)) : null);
+  // เทียบกับไลฟ์ช่องเดียวกันเท่านั้น
+  const presetOf = (k: CompareKind) => (pick ? sameTimeLive(mine, pick, compareDay(pickDay, k)) : null);
   const cmpLife = !pick || cmpMode === "none" ? null
-    : cmpMode === "pick" ? sorted.find((l) => keyOf(l) === cmpSaved && l !== pick) ?? null
+    : cmpMode === "pick" ? mine.find((l) => keyOf(l) === cmpSaved && l !== pick) ?? null
       : presetOf(cmpMode);
   const cmpDay = cmpLife ? dayOf(cmpLife.startedAt) : "";
   const cmpSessions = (days.find((x) => x.day === cmpDay)?.list ?? []).filter((l) => l !== pick);
@@ -166,7 +216,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
     const files = Array.from(list ?? []);
     if (!files.length) return;
     setBusy(true);
-    let last: string | null = null, done = 0;
+    let last: Life | null = null, done = 0;
     for (const f of files) {
       try {
         const parsed = parseTrend(f.name, readXlsx(new Uint8Array(await f.arrayBuffer())));
@@ -174,7 +224,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
         const res = await api<{ live: Life; replaced: boolean; rows: number; gmvSlots?: number }>("/api/live-stats/trend", { fileName: f.name, ...parsed });
         if (!res.ok) { toast(`${f.name}: ${res.message}`, "error"); continue; }
         done++;
-        last = keyOf(res.live);
+        last = res.live;
         toast(`บันทึก ${res.rows} ช่วงแล้ว → ไลฟ์ ${lifeLabel(res.live)}${res.replaced ? " (แทนที่ของเดิม)" : ""}${res.gmvSlots ? ` · GMV ของ Mc ขึ้นให้แล้ว ${res.gmvSlots} คิว` : ""}`);
       } catch (err) {
         toast(`${f.name}: ${(err as Error).message}`, "error");
@@ -182,7 +232,8 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
     }
     setBusy(false);
     if (fileRef.current) fileRef.current.value = "";
-    if (last) writeLocal(PICK_KEY, last);
+    // ไปที่ไลฟ์ล่าสุดที่อัปโหลด (เปลี่ยนช่องตามด้วย)
+    if (last) { writeLocal(CH_KEY, channelOf(last)); writeLocal(PICK_KEY, keyOf(last)); }
     if (done) setAttempt((n) => n + 1);
   }
 
@@ -225,25 +276,33 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
+        <FilterLabel>ช่อง</FilterLabel>
+        <div role="group" aria-label="ช่อง" className="flex flex-wrap gap-1.5">
+          {channels.map((c) => (
+            <Pill key={c.name} on={c.name === channel} onClick={() => pickChannel(c.name)}>
+              {c.name}<span className="font-normal text-muted-foreground tabular-nums">{c.n}</span>
+            </Pill>
+          ))}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {uploadButton}
+          {!access.remove || !pick ? null : <IconButton label="ลบข้อมูลราย 30 นาทีของไลฟ์นี้" onClick={remove}><Trash2Icon /></IconButton>}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
         <DayPick
           counts={dayCounts} value={pickDay}
           onPick={(v) => { const first = days.find((x) => x.day === v)?.list[0]; if (first) writeLocal(PICK_KEY, keyOf(first)); }}
         />
-        <Select value={pick ? keyOf(pick) : ""} onValueChange={(v) => writeLocal(PICK_KEY, v)}>
-          <SelectTrigger className="w-full min-w-0 rounded-full bg-card sm:w-auto sm:min-w-72 sm:max-w-md sm:flex-1" aria-label="ไลฟ์ (session)">
-            <SelectValue placeholder="เลือกไลฟ์" />
-          </SelectTrigger>
-          <SelectContent>
-            {sessions.map((l) => (
-              <SelectItem key={keyOf(l)} value={keyOf(l)}>
-                {timeOf(Date.parse(l.startedAt))} · {l.accountName}{l.durationSec ? ` · ${hoursText(l.durationSec)}` : ""}
-                {l.gmv !== null ? <span className="text-muted-foreground"> · {fmtMetric("baht", l.gmv)}</span> : null}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {uploadButton}
-        {!access.remove || !pick ? null : <IconButton label="ลบข้อมูลราย 30 นาทีของไลฟ์นี้" onClick={remove}><Trash2Icon /></IconButton>}
+        <FilterLabel>ช่วงเวลา</FilterLabel>
+        <div role="group" aria-label="ช่วงเวลา" className="flex flex-wrap gap-1.5">
+          {sessions.map((l) => (
+            <Pill key={keyOf(l)} on={l === pick} onClick={() => writeLocal(PICK_KEY, keyOf(l))}>
+              <span className="tabular-nums">{rangeText(l)}</span>
+              {l.gmv !== null ? <span className="font-normal text-muted-foreground tabular-nums">{fmtMetric("baht", l.gmv, true)}</span> : null}
+            </Pill>
+          ))}
+        </div>
       </div>
 
       {/* vs: ปุ่มลัดแบบเดียวกับเทียบวันของ Analytics + เลือกเองจากปฏิทิน */}
@@ -277,7 +336,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
                 <SelectContent>
                   {cmpSessions.map((l) => (
                     <SelectItem key={keyOf(l)} value={keyOf(l)}>
-                      {timeOf(Date.parse(l.startedAt))} · {l.accountName}{l.durationSec ? ` · ${hoursText(l.durationSec)}` : ""}
+                      {rangeText(l)}{l.durationSec ? ` · ${hoursText(l.durationSec)}` : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -289,7 +348,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
           {cmpMode === "none" ? "ดูไลฟ์เดียว ไม่เทียบ"
             : cmpLife ? <>เทียบกับ <span className="font-medium text-foreground">{lifeLabel(cmpLife)}</span> · นับเฉพาะช่วงเวลาเดียวกันของวัน</>
               : cmpMode === "pick" ? "เลือกวันที่จะเทียบในปฏิทิน (กดได้เฉพาะวันที่อัปโหลดไฟล์แล้ว)"
-                : "ไม่มีข้อมูลราย 30 นาทีของบัญชีนี้ในวันนั้น — อัปโหลดไฟล์ของวันนั้น หรือกด \"เลือกเอง\""}
+                : "ไม่มีข้อมูลราย 30 นาทีของช่องนี้ในวันนั้น — อัปโหลดไฟล์ของวันนั้น หรือกด \"เลือกเอง\""}
         </p>
       </section>
 
@@ -339,7 +398,7 @@ function TrendView({ life, cmp, names }: { life: Life; cmp: Life | null; names: 
     <>
       {cmp && other.error ? <LoadError title="โหลดไลฟ์ที่เทียบไม่สำเร็จ" message={other.error} onRetry={other.retry} /> : null}
       <TrendBody
-        d={data} accountName={life.accountName} mainName={names[0]}
+        d={data} accountName={channelOf(life)} mainName={names[0]}
         c={cmp && other.data ? { d: other.data, name: names[1], life: cmp } : null} cmpLoading={!!cmp && !other.data && !other.error}
       />
     </>
