@@ -2,7 +2,7 @@ import { after } from "next/server";
 import { fail, monthRange, ok, requireMe } from "@/lib/api";
 import { bkkToday } from "@/lib/data";
 import { syncProofsToDrive, trashUnusedDriveFiles } from "@/lib/drive";
-import { isShopeePlatform, withPlatformLabels } from "@/lib/platform";
+import { isShopeePlatform, isTrendPlatform, withPlatformLabels } from "@/lib/platform";
 import {
   PROOF_BUCKET, asEditor, canEditAll, canEditProofs, canSeeAll, canUseProofs, parseGmvEntries, proofSlots, recomputeAfterSave, removeOrphanProofs,
   resolveGmv, saveGmv,
@@ -93,13 +93,14 @@ export async function GET(request: Request) {
   const today = bkkToday();
   const until = last < today ? last : today;
   const now = Date.now();
-  // total / done = slot ที่ต้องแนบหลักฐาน · gmvMissing = slot ที่ยังไม่กรอก GMV (รวม Mc ประจำ)
-  const days = new Map<string, { date: string; total: number; done: number; gmvMissing: number }>();
+  // total / done = slot ที่ต้องแนบหลักฐาน · gmvMissing = slot ที่ยังไม่กรอก GMV (Facebook Live / Shopee · รวม Mc ประจำ)
+  //   trendMissing = slot TikTok ที่ยังไม่มี GMV (ไม่ต้องกรอก รอไฟล์เจาะไลฟ์ · ผู้ใช้ขอ 2026-12-14)
+  const days = new Map<string, { date: string; total: number; done: number; gmvMissing: number; trendMissing: number }>();
   if (first <= until) {
     for (const s of await proofSlots(r.me, first, until)) {
       if (s.endMs > now) continue; // ยังไลฟ์ไม่จบ = ยังไม่นับว่าขาด
-      const d = days.get(s.date) ?? { date: s.date, total: 0, done: 0, gmvMissing: 0 };
-      if (!s.gmv && !s.gmvCoveredBy) d.gmvMissing++;
+      const d = days.get(s.date) ?? { date: s.date, total: 0, done: 0, gmvMissing: 0, trendMissing: 0 };
+      if (!s.gmv && !s.gmvCoveredBy) d[isTrendPlatform(s.platform) ? "trendMissing" : "gmvMissing"]++;
       if (!s.salaried) { // Mc ประจำ ไม่ต้องแนบหลักฐาน ไม่นับว่าขาด
         d.total++;
         if (s.proof) d.done++;
@@ -146,7 +147,7 @@ export async function POST(request: Request) {
   const picked = (await proofSlots(r.me, dates[0], dates[dates.length - 1])).filter((s) => ids.includes(s.mcSlotId));
   if (picked.length !== ids.length) return fail("มี slot ที่คุณแนบหลักฐานไม่ได้ (ไม่ใช่ slot ของคุณ หรือถูกยกเลิกแล้ว)", 403);
   if (new Set(picked.map((s) => s.platform)).size > 1) return fail("เลือกได้ทีละแพลตฟอร์ม (ไลฟ์ 1 ครั้ง = 1 แพลตฟอร์ม)");
-  if (picked.some((s) => s.salaried)) return fail("slot ของ Mc ประจำไม่ต้องแนบหลักฐาน (กรอก GMV ได้จากปุ่ม \"กรอก GMV\")");
+  if (picked.some((s) => s.salaried)) return fail("slot ของ Mc ประจำไม่ต้องแนบหลักฐาน");
   const now = Date.now();
   const notYet = picked.filter((s) => s.startMs > now);
   if (notYet.length) return fail(`slot ${notYet.map((s) => `${s.start}–${s.end}`).join(", ")} ยังไม่ถึงเวลาไลฟ์ แนบหลักฐานได้หลังเริ่มไลฟ์`);
@@ -158,7 +159,8 @@ export async function POST(request: Request) {
   // ยอด GMV ต่อ slot (ไม่บังคับ) คิดใหม่ฝั่ง server
   let gmvRaw: unknown = [];
   try { gmvRaw = JSON.parse(String(form.get("gmv") ?? "[]")); } catch {}
-  const fromTrend = new Set(picked.filter((s) => s.gmv?.source).map((s) => s.mcSlotId));
+  // TikTok: GMV มาจากไฟล์เจาะไลฟ์เท่านั้น ไม่รับยอดที่ส่งมากับหลักฐาน
+  const fromTrend = new Set(picked.filter((s) => s.gmv?.source || isTrendPlatform(s.platform)).map((s) => s.mcSlotId));
   const gmv = await resolveGmv(db, parseGmvEntries(gmvRaw).filter((e) => ids.includes(e.id) && !fromTrend.has(e.id)));
   const gmvError = gmv.find((g) => g.error);
   if (gmvError) return fail(`GMV ${picked.find((s) => s.mcSlotId === gmvError.id)?.start ?? ""}: ${gmvError.error}`);
@@ -237,6 +239,11 @@ export async function PATCH(request: Request) {
   // ยอดจากไฟล์เจาะไลฟ์: Admin แก้ทับไม่ได้ (กันกรอกแบบเดิมจนยอดเพี้ยน) · Owner แก้ได้เมื่อไฟล์ไม่ตรงจริง
   const fromTrend = new Set(visible.filter((s) => s.gmv?.source).map((s) => s.mcSlotId));
   if (fromTrend.size && !canEditAll(r.me)) return fail("ยอดนี้มาจากไฟล์เจาะไลฟ์แล้ว ไม่ต้องกรอก · ถ้าตัวเลขไม่ถูก แจ้ง Owner ให้แก้", 403);
+  // ช่อง TikTok ไม่ต้องกรอก GMV แล้ว (ผู้ใช้ขอ 2026-12-14): ยอดขึ้นเองเมื่ออัปโหลดไฟล์เจาะไลฟ์ · Owner แก้ได้เฉพาะคิวที่มียอดอยู่แล้ว
+  const trendSlots = visible.filter((s) => isTrendPlatform(s.platform));
+  if (trendSlots.length && !canEditAll(r.me)) return fail("GMV ของ TikTok ไม่ต้องกรอก ระบบดึงจากไฟล์เจาะไลฟ์ · อัปโหลดไฟล์เจาะไลฟ์ของไลฟ์นั้นแทน", 403);
+  const noFile = trendSlots.find((s) => !s.gmv && entries.some((e) => e.id === s.mcSlotId && e.input.trim()));
+  if (noFile) return fail(`GMV ${noFile.start}–${noFile.end} ยังไม่มีไฟล์เจาะไลฟ์ ไม่ต้องกรอก · อัปโหลดไฟล์แล้วยอดขึ้นเอง`, 400);
 
   const gmv = await resolveGmv(db, entries);
   const bad = gmv.find((g) => g.error);
