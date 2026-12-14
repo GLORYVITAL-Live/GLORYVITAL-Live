@@ -59,6 +59,7 @@ export function ClaimPage() {
   return (
     <div className="pb-10">
       <PeriodBar
+        tour="claim-month"
         picker={<MonthPicker mode="single" value={{ from: month, to: month }} onChange={(x) => setMonth(x.from)} />}
         prev={{ label: "เดือนก่อนหน้า", onClick: () => setMonth(monthKey(-1, month)) }}
         next={{ label: "เดือนถัดไป", disabled: month >= monthKey(), onClick: () => setMonth(monthKey(1, month)) }}
@@ -126,8 +127,8 @@ function DownloadButton({ data }: { data: ClaimsResponse }) {
   );
 }
 
-const Section = ({ title, sub, action, children }: { title: ReactNode; sub?: ReactNode; action?: ReactNode; children: ReactNode }) => (
-  <section className="mt-4 rounded-2xl border bg-card">
+const Section = ({ title, sub, action, children, tour }: { title: ReactNode; sub?: ReactNode; action?: ReactNode; children: ReactNode; tour?: string }) => (
+  <section data-tour={tour} className="mt-4 rounded-2xl border bg-card">
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3">
       <div className="min-w-0 flex-1">
         <h2 className="text-base font-bold">{title}</h2>
@@ -253,6 +254,7 @@ function Mine({ data, onChange }: { data: ClaimsResponse; onChange: () => void }
   return (
     <>
       <Section
+        tour="claim-rides"
         title="บิลค่ารถของฉัน" sub={`ที่จะเบิกในเดือน ${monthLabel(data.month)} · บิลเดือนก่อนที่ยังไม่ได้เบิก ส่งในเดือนนี้ได้`}
         action={<Button onClick={() => setRide({})}><PlusIcon />ส่งบิล</Button>}
       >
@@ -269,6 +271,7 @@ function Mine({ data, onChange }: { data: ClaimsResponse; onChange: () => void }
       ) : null}
       {data.buy ? (
         <Section
+          tour="claim-buy"
           title="ของที่ซื้อ" sub="ชุด / พร็อพ / ของใช้ไลฟ์ที่ออกเงินไปก่อน · ร้านละ 1 บิล แนบรูปบิลหรือหน้าคำสั่งซื้อ"
           action={<Button onClick={() => setReceipt("new")}><PlusIcon />ส่งบิล</Button>}
         >

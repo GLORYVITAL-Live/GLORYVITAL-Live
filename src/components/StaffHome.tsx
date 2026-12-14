@@ -93,7 +93,7 @@ export function StaffHome({ role, roles, onRole, onOpenMine, onOpenRules, onGo, 
   return (
     <div className="space-y-3 pb-6">
       {roles.length > 1 ? (
-        <div role="tablist" aria-label="ดูในบทบาท" className="inline-flex rounded-full border bg-card p-1">
+        <div role="tablist" aria-label="ดูในบทบาท" data-tour="me-roles" className="inline-flex rounded-full border bg-card p-1">
           {roles.map((r) => (
             <button
               key={r} type="button" role="tab" aria-selected={r === role} onClick={() => onRole(r)}
@@ -106,7 +106,7 @@ export function StaffHome({ role, roles, onRole, onOpenMine, onOpenRules, onGo, 
       ) : null}
 
       {/* คิววันนี้ / พรุ่งนี้ */}
-      <section className="rounded-xl border bg-card px-3 py-2.5">
+      <section data-tour="me-queue" className="rounded-xl border bg-card px-3 py-2.5">
         <h2 className="flex items-center gap-1.5 text-sm font-bold"><CalendarCheckIcon className="size-4 text-primary" aria-hidden />คิวของฉัน</h2>
         {todays.length || tomorrows.length ? (
           <>
@@ -123,7 +123,7 @@ export function StaffHome({ role, roles, onRole, onOpenMine, onOpenRules, onGo, 
       </section>
 
       {/* เดือนนี้ */}
-      <div>
+      <div data-tour="me-month">
         <Stats items={[[String(active.length), "slot เดือนนี้"], [hrs(hours), "ชั่วโมง"], [String(days), "วันที่มีคิว"]]} />
         <p className="-mt-1.5 px-1 text-xs text-muted-foreground">
           ไลฟ์แล้ว {done} จาก {active.length} slot{active.length - done ? ` · รอไลฟ์อีก ${active.length - done} slot` : ""}
@@ -134,7 +134,7 @@ export function StaffHome({ role, roles, onRole, onOpenMine, onOpenRules, onGo, 
       {cur.profile.workRule ? <MyWorkRules open role={role} month={thisMonth} className="mb-0" /> : null}
 
       {/* งานที่ต้องทำ / ทางลัด */}
-      <section className="divide-y rounded-xl border bg-card">
+      <section data-tour="me-actions" className="divide-y rounded-xl border bg-card">
         {isAdmin && proofCount > 0 ? (
           <Row icon={<CameraIcon />} warn title={`แนบหลักฐานไลฟ์ค้าง ${proofCount} slot`} sub="แนบรูปแดชบอร์ด + เวลาเริ่ม–จบจริง (ใช้ทำเบิก)" onClick={() => onGo("proof")} />
         ) : null}

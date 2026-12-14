@@ -1152,7 +1152,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
 
   return (
     <div className="pb-28">
-      <div className="my-2 flex flex-wrap items-center gap-2">
+      <div data-tour="plan-bar" className="my-2 flex flex-wrap items-center gap-2">
         {only ? (
           <span className="rounded-md border bg-card px-3 py-1.5 text-sm font-semibold">แพลน {MODE_LABEL[only]}</span>
         ) : (
@@ -1233,7 +1233,7 @@ export function PlanSlots({ readOnly = false, release = NO_RELEASE, only = null 
           <datalist id="plan-campaigns">{campaignChoices.map((c) => <option key={c} value={c} />)}</datalist>
           <datalist id="plan-platforms">{[...new Set([...platforms, ...plan.platforms])].filter((p) => modeOf(p) === mode).map((p) => <option key={p} value={platformLabel(p)} />)}</datalist>
 
-          <div className="mt-4 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+          <div data-tour="plan-summary" className="mt-4 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
             <strong className="text-base">{mode === "shopee" ? "Shopee " : ""}{monthLabel(month)}</strong>
             <span className="text-muted-foreground tabular-nums">
               {mode === "shopee" ? `${agencyLive.length} slot · ${num(allHours)} ชม.` : `${live.length} slot · ${num(hours)} ชม.`}
@@ -1979,7 +1979,7 @@ function PatternPanel({ month, platforms, campaigns, onAdd, onCopyPrev }: {
   }
 
   return (
-    <Card className="my-3 shadow-card">
+    <Card data-tour="plan-pattern" className="my-3 shadow-card">
       <CardContent className="space-y-4 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <strong className="flex items-center gap-1.5 text-base"><WandSparklesIcon className="size-4 text-primary" />เติมทั้งเดือน</strong>

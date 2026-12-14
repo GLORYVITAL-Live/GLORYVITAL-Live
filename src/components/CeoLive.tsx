@@ -99,7 +99,7 @@ export function CeoLiveView({ data, onChanged }: { data: CeoLiveData; onChanged?
       ) : null}
       {data.canEdit ? <UploadBar data={data} onOpen={() => setUploading(true)} /> : null}
 
-      <section className="my-3 rounded-2xl border bg-card p-3 sm:p-4">
+      <section data-tour="ceo-range" className="my-3 rounded-2xl border bg-card p-3 sm:p-4">
         <h2 className="text-lg font-bold">ภาพรวม CEO Live</h2>
         <div className="mt-2 flex flex-wrap items-end gap-2">
           <div className="min-w-36 flex-1">
@@ -196,7 +196,7 @@ function Overview({ days, scope, onPick }: { days: CeoDay[]; scope: CeoScope; on
   ];
   return (
     <>
-      <section className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
+      <section data-tour="ceo-chart" className="my-4 rounded-2xl border bg-card p-3 sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold">GMV ทั้งวัน: วัน CEO Live เทียบวันก่อน</h2>
           <Legend series={series} />

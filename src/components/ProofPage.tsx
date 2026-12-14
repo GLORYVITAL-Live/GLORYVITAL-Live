@@ -183,7 +183,7 @@ export function ProofPage({ onTrend }: { onTrend?: () => void }) {
   return (
     <div className="pb-28">
       <ToggleGroup
-        type="single" spacing={1} aria-label="มุมมอง" value={view}
+        type="single" spacing={1} aria-label="มุมมอง" data-tour="proof-view" value={view}
         onValueChange={(v) => { if (v) writeLocal(VIEW_KEY, v); }}
         className="mb-2 rounded-full border bg-card p-1"
       >
@@ -227,9 +227,11 @@ function useRemoveProof(onDone: () => void) {
 }
 
 /** การ์ด slot หนึ่ง: เวลา / Mc / Admin + สถานะหลักฐาน + GMV (ใช้ทั้งมุมมองรายวัน / ราย Mc) */
-function SlotCard({ s, on, canEdit, editTrend = false, now, showAdmin, hideMc, busy, onToggle, onRemove, onGmv, onTrend }: {
+function SlotCard({ s, on, canEdit, editTrend = false, now, showAdmin, hideMc, busy, onToggle, onRemove, onGmv, onTrend, tour = false }: {
   s: ProofSlot;
   on: boolean;
+  /** คำแนะนำการใช้เว็บชี้การ์ดนี้ (slot แรกของวัน) */
+  tour?: boolean;
   canEdit: boolean;
   /** แก้ยอดที่มาจากไฟล์เจาะไลฟ์ได้ (Owner ที่จัดการได้ทุก slot) */
   editTrend?: boolean;
@@ -248,7 +250,7 @@ function SlotCard({ s, on, canEdit, editTrend = false, now, showAdmin, hideMc, b
   const canGmv = canEdit && (trend ? editTrend && !!s.gmv : (started || !!s.gmv) && (!s.gmv?.source || editTrend));
   const pickable = !s.salaried && canEdit && started;
   return (
-    <div className={cn("flex items-start gap-3 rounded-xl border bg-card p-3 shadow-card", on && "border-primary ring-1 ring-primary")}>
+    <div data-tour={tour ? "proof-slot" : undefined} className={cn("flex items-start gap-3 rounded-xl border bg-card p-3 shadow-card", on && "border-primary ring-1 ring-primary")}>
       {!pickable ? <span aria-hidden className="mt-0.5 size-5 shrink-0" /> : (
         <Checkbox checked={on} onCheckedChange={onToggle} aria-label={`เลือก ${s.platform} ${s.date} ${s.start}–${s.end}`} className="mt-0.5 size-5" />
       )}
@@ -407,7 +409,7 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
 
       {day?.all ? <DriveBox tick={tick} canRun={day.editable == null && day.canEdit !== false} /> : null}
 
-      <div className="my-2 flex flex-wrap items-center gap-2">
+      <div data-tour="proof-date" className="my-2 flex flex-wrap items-center gap-2">
         <IconButton label="วันก่อนหน้า" onClick={() => goTo(addDays(date, -1))}><ChevronLeftIcon /></IconButton>
         <DatePicker value={date} onChange={(v) => v && goTo(v)} aria-label="เลือกวันที่" className="w-auto rounded-full" />
         <IconButton label="วันถัดไป" onClick={() => goTo(addDays(date, 1))}><ChevronRightIcon /></IconButton>
@@ -415,7 +417,7 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
       </div>
 
       {month?.key === monthOf ? (
-        <div className="my-2 flex flex-wrap items-center gap-1.5 text-xs">
+        <div data-tour={missingDays.length ? "proof-missing" : undefined} className="my-2 flex flex-wrap items-center gap-1.5 text-xs">
           {missingDays.length ? (
             <>
               <span className="font-semibold text-destructive">ยังขาดหลักฐานเดือนนี้:</span>
@@ -435,7 +437,7 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
         </div>
       ) : null}
       {noFileDays.length ? (
-        <div className="my-2 flex flex-wrap items-center gap-1.5 text-xs">
+        <div data-tour="proof-missing" className="my-2 flex flex-wrap items-center gap-1.5 text-xs">
           <span className="font-semibold text-warning-foreground">TikTok รอไฟล์เจาะไลฟ์:</span>
           {noFileDays.map((d) => (
             <Button
@@ -452,7 +454,7 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
         </div>
       ) : null}
       {noGmvDays.length ? (
-        <div className="my-2 flex flex-wrap items-center gap-1.5 text-xs">
+        <div data-tour="proof-missing" className="my-2 flex flex-wrap items-center gap-1.5 text-xs">
           <span className="font-semibold text-warning-foreground">ยังไม่ได้กรอก GMV:</span>
           {noGmvDays.map((d) => (
             <Button
@@ -480,7 +482,7 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
       {/* แท็บกรองพร้อมจำนวน (แบบคลิปตัวอย่าง 2026-11-12 แทนช่องติ๊ก 2 ช่อง) — เลือกได้ทีละแบบ */}
       {day?.slots.length ? (
         <ToggleGroup
-          type="single" spacing={1} aria-label="กรอง slot"
+          type="single" spacing={1} aria-label="กรอง slot" data-tour="proof-filter"
           value={onlyMissing ? "missing" : onlyNoGmv ? "nogmv" : "all"}
           onValueChange={(v) => { if (!v) return; setOnlyMissing(v === "missing"); setOnlyNoGmv(v === "nogmv"); }}
           className="no-scrollbar mt-2 max-w-full overflow-x-auto rounded-full border bg-card p-1"
@@ -515,13 +517,14 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
         />
       ) : (
         <div className="mt-3 space-y-4">
-          {groups.map((g) => (
+          {groups.map((g, gi) => (
             <section key={g.platform}>
               <div className="mb-1.5"><PlatformBadge name={g.platform} index={platforms.indexOf(g.platform)} /></div>
               <div className="space-y-1.5">
-                {g.slots.map((s) => (
+                {g.slots.map((s, si) => (
                   <SlotCard
                     key={s.mcSlotId}
+                    tour={gi === 0 && si === 0}
                     s={s}
                     on={selected.includes(s.mcSlotId)}
                     canEdit={canEditSlot(s)}

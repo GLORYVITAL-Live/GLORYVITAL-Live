@@ -60,7 +60,7 @@ export function EquipmentPage() {
     <>
       <ToggleGroup
         type="single" spacing={1} value={tab} onValueChange={(v) => { if (v) writeLocal(EQUIP_TAB_KEY, v); }}
-        aria-label="หน้าอุปกรณ์" className="mt-1 mb-3 rounded-full border bg-card p-1"
+        aria-label="หน้าอุปกรณ์" data-tour="equip-tabs" className="mt-1 mb-3 rounded-full border bg-card p-1"
       >
         {([["list", "รายการอุปกรณ์"], ["loans", "คำขอยืม"]] as const).map(([id, text]) => (
           <ToggleGroupItem key={id} value={id} className="rounded-full! px-4 text-[13px] font-semibold text-muted-foreground data-[state=on]:bg-tint! data-[state=on]:text-tint-foreground!">
@@ -146,7 +146,7 @@ function EquipmentList() {
       ]} />
       {problems ? <p className="mt-1 text-sm font-semibold text-warning-foreground">ชำรุด / ส่งซ่อม / หาย {problems} รายการ</p> : null}
 
-      <div className="my-3 flex flex-wrap items-center gap-2">
+      <div data-tour="equip-search" className="my-3 flex flex-wrap items-center gap-2">
         <InputGroup className="h-9 min-w-48 flex-1 bg-card">
           <InputGroupAddon><SearchIcon /></InputGroupAddon>
           <InputGroupInput type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหารหัส ชื่อ ยี่ห้อ รุ่น สเปค" aria-label="ค้นหา" />
@@ -155,7 +155,7 @@ function EquipmentList() {
       </div>
 
       {/* ตัวกรอง: กดปุ่มได้เลย ตัวเลข = จำนวนรายการตามตัวกรองอื่นที่เลือกอยู่ */}
-      <div className="space-y-1.5 rounded-xl border bg-card p-2.5">
+      <div data-tour="equip-filter" className="space-y-1.5 rounded-xl border bg-card p-2.5">
         <ChipRow label="หมวด" value={cat} onChange={setCat} options={categories.filter((c) => catCount.has(c) || c === cat).map((c) => [c, catCount.get(c) ?? 0])} total={[...catCount.values()].reduce((a, b) => a + b, 0)} />
         <ChipRow label="สถานะ" value={status} onChange={setStatus} dot={STATUS_DOT}
           options={EQUIPMENT_STATUSES.filter((s) => statusCount.has(s) || s === status).map((s) => [s, statusCount.get(s) ?? 0])}

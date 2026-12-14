@@ -256,7 +256,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
         ref={fileRef} type="file" multiple className="hidden" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         onChange={(e) => upload(e.target.files)}
       />
-      <Button variant="outline" className="rounded-full" disabled={busy} onClick={() => fileRef.current?.click()}>
+      <Button data-tour="trend-upload" variant="outline" className="rounded-full" disabled={busy} onClick={() => fileRef.current?.click()}>
         <UploadIcon />{busy ? "กำลังอัปโหลด…" : "อัปโหลดไฟล์ trend_stats"}
       </Button>
     </>
@@ -277,7 +277,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <FilterLabel>ช่อง</FilterLabel>
-        <div role="group" aria-label="ช่อง" className="flex flex-wrap gap-1.5">
+        <div role="group" aria-label="ช่อง" data-tour="trend-channel" className="flex flex-wrap gap-1.5">
           {channels.map((c) => (
             <Pill key={c.name} on={c.name === channel} onClick={() => pickChannel(c.name)}>
               {c.name}<span className="font-normal text-muted-foreground tabular-nums">{c.n}</span>
@@ -289,7 +289,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
           {!access.remove || !pick ? null : <IconButton label="ลบข้อมูลราย 30 นาทีของไลฟ์นี้" onClick={remove}><Trash2Icon /></IconButton>}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div data-tour="trend-day" className="flex flex-wrap items-center gap-2">
         <DayPick
           counts={dayCounts} value={pickDay}
           onPick={(v) => { const first = days.find((x) => x.day === v)?.list[0]; if (first) writeLocal(PICK_KEY, keyOf(first)); }}
@@ -306,7 +306,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
       </div>
 
       {/* vs: ปุ่มลัดแบบเดียวกับเทียบวันของ Analytics + เลือกเองจากปฏิทิน */}
-      <section className="rounded-2xl border bg-card p-3" aria-label="เทียบกับไลฟ์อื่น">
+      <section className="rounded-2xl border bg-card p-3" aria-label="เทียบกับไลฟ์อื่น" data-tour="trend-compare">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
             <span className="size-2.5 rounded-[3px] bg-viz-prev" aria-hidden />เทียบกับ
@@ -576,7 +576,7 @@ function TrendBody({ d, accountName, mainName, c, cmpLoading }: { d: Detail; acc
       </div>
 
       {/* ตัวกรองช่วงเวลา: ตั้งแต่ – ถึง (ราย 30 นาที) + ปุ่มลัดทั้งไลฟ์ / รายคิว */}
-      <section className="rounded-2xl border bg-card p-3" aria-label="ช่วงเวลาที่ดู">
+      <section className="rounded-2xl border bg-card p-3" aria-label="ช่วงเวลาที่ดู" data-tour="trend-range">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-semibold">ช่วงเวลา</span>
           <Select value={String(ra)} onValueChange={(v) => { const i = Number(v); setRange([i, Math.max(i, rb)]); }}>

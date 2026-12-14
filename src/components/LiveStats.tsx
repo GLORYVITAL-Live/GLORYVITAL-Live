@@ -175,10 +175,10 @@ export function LiveStats({ readOnly = false, analytics = true, cost = false, on
     {/* เจาะไลฟ์ = ไลฟ์ TikTok (Admin ที่ดู Analytics เฉพาะ Shopee ก็เห็นแท็บนี้) ไม่ต้องขึ้นข้อความนี้ */}
     {only && tab !== "trend" ? <p className="mt-3 -mb-1 text-xs text-muted-foreground">บัญชีนี้ดู Data analytics ได้เฉพาะ {only}</p> : null}
     <Tabs value={tab} onValueChange={(v) => writeLocal(TAB_KEY, v)} className="gap-0 pb-10">
-      <TabsList aria-label="เมนู Analytics" className="my-3 h-auto! w-full rounded-full border bg-card p-1">
+      <TabsList aria-label="เมนู Analytics" data-tour="stats-tabs" className="my-3 h-auto! w-full rounded-full border bg-card p-1">
         {tabs.map(([id, label]) => (
           // มือถือ: แท็บทั้งหมดต้องพอดีแถวเดียว (ระยะข้างแคบลง)
-          <TabsTrigger key={id} value={id} className="rounded-full py-1.5 text-[13px] font-semibold data-active:bg-tint! data-active:text-tint-foreground! max-sm:px-1 max-sm:text-[12.5px] sm:text-sm">
+          <TabsTrigger key={id} value={id} data-tour={`stats-tab-${id}`} className="rounded-full py-1.5 text-[13px] font-semibold data-active:bg-tint! data-active:text-tint-foreground! max-sm:px-1 max-sm:text-[12.5px] sm:text-sm">
             {label}
           </TabsTrigger>
         ))}

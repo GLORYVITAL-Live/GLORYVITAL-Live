@@ -57,7 +57,7 @@ export function SideNav({ items, active, onPick, collapsed, onToggle }: {
         </button>
       </div>
 
-      <nav aria-label="เมนูหน้า" className="scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+      <nav aria-label="เมนูหน้า" data-tour="nav-side" className="scroll-thin min-h-0 flex-1 overflow-y-auto px-3 pb-4">
         <div ref={list} className="relative">
           {pill ? (
             <span

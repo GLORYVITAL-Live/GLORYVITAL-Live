@@ -125,7 +125,7 @@ export function TrainingPage() {
     <div className="pb-10">
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <ToggleGroup
-          type="single" variant="outline" spacing={0} value={tab} aria-label="เลือกหมวด" className="w-full bg-card sm:w-auto"
+          type="single" variant="outline" spacing={0} value={tab} aria-label="เลือกหมวด" data-tour="training-tabs" className="w-full bg-card sm:w-auto"
           onValueChange={(v) => {
             if (!v) return;
             if (v === "slides" && tab !== "slides") track("slides");
@@ -133,18 +133,18 @@ export function TrainingPage() {
           }}
         >
           {/* Owner / คนที่จัดการบรีฟได้ มี 3–4 แท็บ: จอมือถือใช้ชื่อสั้น */}
-          <ToggleGroupItem value="video" aria-label="วิดีโอเทรนนิ่ง" className="flex-1 font-semibold sm:flex-none">
+          <ToggleGroupItem value="video" aria-label="วิดีโอเทรนนิ่ง" data-tour="training-tab-video" className="flex-1 font-semibold sm:flex-none">
             <VideoIcon />{canManage || data.frames ? <><span className="sm:hidden">วิดีโอ</span><span className="max-sm:hidden">วิดีโอเทรนนิ่ง</span></> : "วิดีโอเทรนนิ่ง"} ({shown})
           </ToggleGroupItem>
-          <ToggleGroupItem value="slides" aria-label="สไลด์บรีฟโปรดักต์" className="flex-1 font-semibold sm:flex-none">
+          <ToggleGroupItem value="slides" aria-label="สไลด์บรีฟโปรดักต์" data-tour="training-tab-slides" className="flex-1 font-semibold sm:flex-none">
             <PresentationIcon />{canManage || data.frames ? <><span className="sm:hidden">สไลด์</span><span className="max-sm:hidden">สไลด์บรีฟโปรดักต์</span></> : "สไลด์บรีฟโปรดักต์"}
           </ToggleGroupItem>
           {data.frames ? (
-            <ToggleGroupItem value="frames" aria-label="เฟรมไลฟ์ + บรีฟการแต่งตัว" className="flex-1 font-semibold sm:flex-none">
+            <ToggleGroupItem value="frames" aria-label="เฟรมไลฟ์ + บรีฟการแต่งตัว" data-tour="training-tab-frames" className="flex-1 font-semibold sm:flex-none">
               <ShirtIcon /><span className="sm:hidden">เฟรม</span><span className="max-sm:hidden">เฟรมไลฟ์</span>
             </ToggleGroupItem>
           ) : null}
-          {canManage ? <ToggleGroupItem value="views" aria-label="ผู้เข้าชม" className="flex-1 font-semibold sm:flex-none"><UsersIcon /><span className="sm:hidden">คนดู</span><span className="max-sm:hidden">ผู้เข้าชม</span></ToggleGroupItem> : null}
+          {canManage ? <ToggleGroupItem value="views" aria-label="ผู้เข้าชม" data-tour="training-tab-views" className="flex-1 font-semibold sm:flex-none"><UsersIcon /><span className="sm:hidden">คนดู</span><span className="max-sm:hidden">ผู้เข้าชม</span></ToggleGroupItem> : null}
         </ToggleGroup>
         {canManage && tab === "video" ? (
           <Button variant={manage ? "selected" : "outline"} className="rounded-full sm:ml-auto" onClick={() => setManage(!manage)} aria-pressed={manage}>

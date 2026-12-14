@@ -124,7 +124,7 @@ export function HomeView({ go, onTrend }: { go: Go; onTrend?: () => void }) {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <div data-tour="home-kpis" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {stats.filter((s) => s.show).map((s, i) => (
           <Reveal key={s.label} index={i}>
             <button

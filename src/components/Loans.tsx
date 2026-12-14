@@ -85,7 +85,7 @@ export function BorrowPage() {
   return (
     <div className="space-y-4 pb-10">
       <LoanForm data={data} onSent={reload} />
-      <section>
+      <section data-tour="borrow-mine">
         <h2 className="mb-2 text-lg font-bold">คำขอของฉัน {open.length ? <span className="text-sm font-normal text-muted-foreground">(ยังไม่จบ {open.length})</span> : null}</h2>
         {!mine.length ? <StateBox title="ยังไม่มีคำขอยืม">กรอกฟอร์มด้านบนแล้วกดส่งคำขอ ทีมงานจะอนุมัติและแจ้งเตือนกลับ</StateBox> : (
           <div className="space-y-2">{mine.map((l) => <LoanCard key={l.id} loan={l} now={data.now} actions={canAct(l.status, "cancel") ? ["cancel"] : []} onDone={reload} />)}</div>
@@ -226,7 +226,7 @@ function LoanForm({ data, onSent }: { data: LoansData & { now: number }; onSent:
         {data.me ? `ในนาม ${data.me.name}${data.me.team ? ` (${data.me.team})` : ""} · ` : ""}เลือกวันเวลาก่อน ระบบจะบอกว่าแต่ละรายการว่างกี่ชิ้นในช่วงนั้น
       </p>
 
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+      <div data-tour="borrow-when" className="mt-3 grid gap-3 sm:grid-cols-2">
         <WhenField
           label="กำหนดการยืม (รับของ)" value={start} min={todayKey()}
           // เลื่อนวันยืมเลยวันคืน = เลื่อนวันคืนตาม
@@ -236,7 +236,7 @@ function LoanForm({ data, onSent }: { data: LoansData & { now: number }; onSent:
       </div>
       {!validRange ? <p className="mt-1 text-xs text-destructive">วันเวลาคืนต้องหลังวันเวลายืม</p> : null}
 
-      <div className="mt-4">
+      <div data-tour="borrow-items" className="mt-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <Label className="font-semibold">ยืมอะไร {items.length ? <span className="font-normal text-muted-foreground">· เลือกแล้ว {items.length} รายการ</span> : null}</Label>
           <InputGroup className="h-9 w-full bg-background sm:w-60">

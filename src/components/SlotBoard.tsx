@@ -382,6 +382,8 @@ export function SlotBoard({ me, role, board = "tiktok", preview = false }: { me:
       </>
     );
   const resultById = new Map((results ?? []).map((r) => [r.id, r]));
+  // คำแนะนำการใช้เว็บชี้ slot แรกของวันแรกที่ยังไม่ครบโควต้า (วันที่ครบแล้วพับแถวไว้)
+  const tourSlot = groups.find(([k]) => !fullDays.has(k))?.[1][0]?.id;
 
   return (
     <>
@@ -430,7 +432,7 @@ export function SlotBoard({ me, role, board = "tiktok", preview = false }: { me:
       {data?.quota?.length && slots.length ? <QuotaStrip quota={data.quota} picked={sorted} /> : null}
       {/* กฎโควต้าต่อวัน + สถานะอัปเดต รวมเป็นแถวเดียว (เดิม 2 แถว) ให้ slot ขึ้นมาเร็วขึ้นบนมือถือ */}
       {data && (slots.length || updatedAt) ? (
-        <div className="my-1 flex items-center gap-2 text-xs text-muted-foreground">
+        <div data-tour="slot-limits" className="my-1 flex items-center gap-2 text-xs text-muted-foreground">
           <span className="min-w-0 flex-1">
             {slots.length ? (
               <>
@@ -463,7 +465,7 @@ export function SlotBoard({ me, role, board = "tiktok", preview = false }: { me:
       {slots.length ? (
         <div className="sticky top-0 z-20 -mx-4 border-b bg-background/95 px-4 pt-2 pb-2 backdrop-blur">
           {/* แถบเลื่อนวัน (เฉพาะวันที่มี slot) + ปุ่มปฏิทินดูทั้งเดือน (อยู่กับที่ ไม่เลื่อนตามแถบ) */}
-          <div className="flex gap-2">
+          <div data-tour="slot-days" className="flex gap-2">
           <nav
             ref={stripRef}
             aria-label="เลือกวันที่"
@@ -505,7 +507,7 @@ export function SlotBoard({ me, role, board = "tiktok", preview = false }: { me:
             onPick={(k) => { document.getElementById(`day-${k}`)?.scrollIntoView({ behavior: "smooth", block: "start" }); setActiveDate(k); }}
           />
           </div>
-          <div className="mt-2 flex items-center justify-between gap-2">
+          <div data-tour="slot-tools" className="mt-2 flex items-center justify-between gap-2">
             {platforms.length > 1 ? (
               <div role="group" aria-label="กรองตามแพลตฟอร์ม" className="no-scrollbar flex gap-1.5 overflow-x-auto">
                 {[null, ...platforms].map((p) => (
@@ -588,6 +590,8 @@ export function SlotBoard({ me, role, board = "tiktok", preview = false }: { me:
                   <button
                     key={s.id}
                     type="button"
+                    // คำแนะนำการใช้เว็บชี้ slot แรกของหน้า
+                    data-tour={s.id === tourSlot ? "slot-first" : undefined}
                     aria-pressed={isSel}
                     aria-label={`${platformOf(s)} ${s.start} ถึง ${s.end}`}
                     onClick={() => toggle(s)}

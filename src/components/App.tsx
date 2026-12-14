@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ActivityIcon, ArrowUpIcon, BriefcaseIcon, CalendarDaysIcon, CalendarRangeIcon, CameraIcon, ChartColumnIcon, CrownIcon, HeadsetIcon, HouseIcon, LogOutIcon, MicIcon, MoonIcon,
+  ActivityIcon, ArrowUpIcon, BriefcaseIcon, CalendarDaysIcon, CalendarRangeIcon, CameraIcon, ChartColumnIcon, CircleHelpIcon, CrownIcon, HeadsetIcon, HouseIcon, LogOutIcon, MicIcon, MoonIcon,
   CarTaxiFrontIcon, GraduationCapIcon, PackageIcon, PackageOpenIcon, ShoppingBagIcon, SunIcon, type LucideIcon,
 } from "lucide-react";
 import { boardsOf, type Board } from "@/lib/live-team";
@@ -19,6 +19,8 @@ import { WorkLocationButton } from "@/components/WorkLocation";
 import { AppProviders, IconButton, LoadingBlock, Notice, StateBox, api, useToast } from "@/components/shared";
 import { CountBadge, SIDE_W, SideNav } from "@/components/SideNav";
 import { LivePill } from "@/components/LivePill";
+import { PageTour } from "@/components/Tour";
+import { isTourId, type TourId } from "@/lib/tour";
 
 // หน้าอื่นโหลดแยกเมื่อเปิดใช้ (แต่ละคนใช้แค่ 1–2 หน้า ไม่ต้องโหลดทั้งเว็บตอนเปิดครั้งแรก)
 // หน้าจองคิว (SlotBoard) โหลดมาเลย เพราะเป็นหน้าหลักของ Mc / Admin
@@ -451,6 +453,16 @@ function Shell({ me }: { me: Me | null }) {
 
   // หน้าหลักฐานไลฟ์ไม่มีบทบาท (role = null) จึงเปิดตารางของฉันไม่ได้ · หน้าแรกของตัวเอง = บทบาทที่ดูอยู่
   const canOpenMine = registered && !!mineRole;
+  // คำอธิบายใต้ชื่อหน้า (ใช้เป็นกล่องคำแนะนำกลางจอด้วย ถ้าหน้านั้นไม่มีจุดให้ชี้)
+  const hint = noBoard
+    ? "ทีม Shopee — คิว Shopee มีแต่ Mc จึงไม่มี slot ให้รับคิวในหน้านี้"
+    : page === "training" && me?.briefs ? `${MODES.training.hint} · แท็บเฟรมไลฟ์: เฟรมของแต่ละช่อง / ช่วงวัน + บรีฟการแต่งตัวให้ Mc`
+      : mode?.hint ?? "เข้าสู่ระบบด้วยอีเมลที่ลงทะเบียนไว้ ระบบจะพาไปหน้าของ Mc หรือ Admin ให้อัตโนมัติ";
+  // ป๊อปอัปแนะนำการใช้เว็บ (ผู้ใช้ขอ 2026-12-14): หน้าที่เปิด + แท็บเจาะไลฟ์ในหน้า Analytics (มีคำแนะนำของตัวเอง)
+  const statsTab = useLocal(STATS_TAB_KEY);
+  const tourIds: TourId[] = me && registered && page
+    ? [page, ...(page === "stats" && trend.view && statsTab === "trend" ? ["trend"] : [])].filter(isTourId) : [];
+  const [tourReplay, setTourReplay] = useState(0);
   return (
     // --side-w = ความกว้างเมนูด้านซ้าย: เนื้อหาเว้นที่ให้ + แถบล่างที่ fixed (globals.css .app-bar) ไม่ไปทับเมนู
     <div
@@ -481,19 +493,21 @@ function Shell({ me }: { me: Me | null }) {
             </>
           ) : null}
           {registered ? (
-            <NotificationBell onGo={(p) => {
-              if (p === "guide") router.push("/guide"); // วิธีแชร์ปฏิทิน
-              else if (p === "trend") openTrend?.();
-              else if (pages.includes(p as Page)) { writeLocal(ROLE_KEY, p); window.scrollTo({ top: 0 }); }
-            }} />
+            <span data-tour="bell" className="inline-flex rounded-full">
+              <NotificationBell onGo={(p) => {
+                if (p === "guide") router.push("/guide"); // วิธีแชร์ปฏิทิน
+                else if (p === "trend") openTrend?.();
+                else if (pages.includes(p as Page)) { writeLocal(ROLE_KEY, p); window.scrollTo({ top: 0 }); }
+              }} />
+            </span>
           ) : null}
           {/* โลเคชั่นที่ทำงาน: เฉพาะคนที่มีบัญชี (ตั้งลิงก์ไว้แล้วถึงแสดง) */}
           {registered ? <WorkLocationButton /> : null}
-          <IconButton label={dark ? "เปลี่ยนเป็นธีมสว่าง" : "เปลี่ยนเป็นธีมมืด"} onClick={toggleTheme} className="bg-card shadow-card max-sm:size-9">
+          <IconButton data-tour="theme" label={dark ? "เปลี่ยนเป็นธีมสว่าง" : "เปลี่ยนเป็นธีมมืด"} onClick={toggleTheme} className="bg-card shadow-card max-sm:size-9">
             {dark ? <SunIcon /> : <MoonIcon />}
           </IconButton>
           {me ? (
-            <div className="flex shrink-0 items-center gap-1 rounded-full border bg-card p-1 shadow-card">
+            <div data-tour={canOpenMine ? "profile-mine" : "profile"} className="flex shrink-0 items-center gap-1 rounded-full border bg-card p-1 shadow-card">
               <Button
                 variant="ghost"
                 disabled={!canOpenMine}
@@ -522,12 +536,12 @@ function Shell({ me }: { me: Me | null }) {
 
       {showNav ? (
         // จอคอม (ตั้งแต่ 1024px) ใช้เมนูด้านซ้ายแทน
-        <nav aria-label="เมนูหน้า" className={cn("no-scrollbar -mx-1 mt-1 overflow-x-auto px-1 lg:hidden", bottomNav && "max-sm:hidden")}>
+        <nav aria-label="เมนูหน้า" data-tour="nav-top" className={cn("no-scrollbar -mx-1 mt-1 overflow-x-auto px-1 lg:hidden", bottomNav && "max-sm:hidden")}>
           <TopNav page={page} pages={pages} onPick={setRole} label={navLabel} badges={badges} />
         </nav>
       ) : null}
       {bottomNav ? (
-        <nav data-bottom-nav aria-label="เมนูหน้า" className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden">
+        <nav data-bottom-nav data-tour="nav-bottom" aria-label="เมนูหน้า" className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden">
           <div className="relative mx-auto flex max-w-[760px]">
             {/* เส้นชมพูด้านบนเลื่อนตามหน้าที่เลือก */}
             {page && pages.includes(page) ? (
@@ -558,13 +572,18 @@ function Shell({ me }: { me: Me | null }) {
       ) : null}
 
       <section className="pt-4 pb-3">
-        <h1 className="text-2xl font-bold sm:text-[28px]">{page === "me" ? mineTitle : mode?.title ?? "ตารางไลฟ์ GLORY VITAL"}</h1>
+        <div className="flex items-start gap-2">
+          <h1 className="min-w-0 flex-1 text-2xl font-bold sm:text-[28px]">{page === "me" ? mineTitle : mode?.title ?? "ตารางไลฟ์ GLORY VITAL"}</h1>
+          {/* เปิดคำแนะนำของหน้านี้อีกครั้ง (ขึ้นได้แม้เคยกดข้าม) */}
+          {tourIds.length ? (
+            <Button data-tour="help" variant="outline" size="sm" className="mt-0.5 shrink-0 rounded-full bg-card text-muted-foreground sm:mt-1.5" onClick={() => setTourReplay((n) => n + 1)}>
+              <CircleHelpIcon />วิธีใช้
+            </Button>
+          ) : null}
+        </div>
         {/* หน้าจอง (Mc / Admin) บนมือถือ: ซ่อนคำอธิบายวิธีใช้ ให้ slot ขึ้นมาในจอแรก (กฎดูได้ที่ "กฎการทำงาน") */}
         <p className={cn("mt-1 text-sm text-muted-foreground", (role === "mc" || role === "admin") && !noBoard && "max-sm:hidden")}>
-          {noBoard
-            ? "ทีม Shopee — คิว Shopee มีแต่ Mc จึงไม่มี slot ให้รับคิวในหน้านี้"
-            : page === "training" && me?.briefs ? `${MODES.training.hint} · แท็บเฟรมไลฟ์: เฟรมของแต่ละช่อง / ช่วงวัน + บรีฟการแต่งตัวให้ Mc`
-              : mode?.hint ?? "เข้าสู่ระบบด้วยอีเมลที่ลงทะเบียนไว้ ระบบจะพาไปหน้าของ Mc หรือ Admin ให้อัตโนมัติ"}
+          {hint}
         </p>
       </section>
 
@@ -636,6 +655,12 @@ function Shell({ me }: { me: Me | null }) {
         </>
       ) : null}
       <ToTop raised={bottomNav} />
+      {me && tourIds.length ? (
+        <PageTour
+          email={me.email} ids={tourIds} replay={tourReplay}
+          fallback={{ title: page === "me" ? mineTitle : mode?.title ?? "GLORY VITAL Live", body: hint }}
+        />
+      ) : null}
     </div>
     </div>
   );
@@ -722,11 +747,12 @@ function OwnerTabs({ me }: { me: Me }) {
   }
   return (
     <Tabs value={tab} onValueChange={(v) => writeLocal(OWNER_TAB_KEY, v)} className="gap-0">
-      <TabsList aria-label="เมนูเจ้าของ" className="no-scrollbar my-3 h-auto! w-full justify-start overflow-x-auto rounded-full border bg-card p-1 sm:justify-center">
+      <TabsList aria-label="เมนูเจ้าของ" data-tour="owner-tabs" className="no-scrollbar my-3 h-auto! w-full justify-start overflow-x-auto rounded-full border bg-card p-1 sm:justify-center">
         {tabs.map(([id, label, short]) => (
           <TabsTrigger
             key={id}
             value={id}
+            data-tour={`owner-tab-${id}`}
             aria-label={label}
             className="rounded-full py-1.5 text-[13px] font-semibold data-active:bg-tint! data-active:text-tint-foreground! sm:text-sm"
           >
@@ -761,7 +787,7 @@ const BOARD_KEY = "glory_board";
 /** สลับหน้าจองคิว TikTok / Shopee (เฉพาะคนที่ใช้ได้ทั้งสองหน้า) */
 function BoardSwitch({ value, onChange }: { value: Board; onChange: (b: Board) => void }) {
   return (
-    <div role="tablist" aria-label="เลือกหน้าจองคิว" className="mb-2 flex w-full gap-1 rounded-full border bg-card p-1 shadow-card sm:w-max">
+    <div role="tablist" aria-label="เลือกหน้าจองคิว" data-tour="board-switch" className="mb-2 flex w-full gap-1 rounded-full border bg-card p-1 shadow-card sm:w-max">
       {([["tiktok", "คิว TikTok"], ["shopee", "คิว Shopee"]] as const).map(([id, text]) => (
         <button
           key={id} type="button" role="tab" aria-selected={value === id} onClick={() => onChange(id)}
