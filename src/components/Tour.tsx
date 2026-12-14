@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLocal, writeLocal } from "@/lib/hooks";
-import { SHELL_END, SHELL_START, TOURS, addSeen, pendingTours, placeTip, stepsOf, tourOffKey, tourSeenKey, type Box, type TourId, type TourStep } from "@/lib/tour";
+import { READY_AT, SHELL_END, SHELL_START, TOURS, addSeen, pendingTours, placeTip, stepsOf, tourOffKey, tourSeenKey, type Box, type TourId, type TourStep } from "@/lib/tour";
 import { cn } from "@/lib/utils";
 
 /**
@@ -31,8 +31,12 @@ function findTarget(at: TourStep["at"]): HTMLElement | null {
   }
   return null;
 }
-/** หน้าต่างอื่นเปิดอยู่ (กฎการทำงาน / ยืนยัน / ปฏิทิน) = รอก่อน */
-const dialogOpen = () => !!document.querySelector('[role="dialog"]:not([data-tour-tip]), [role="alertdialog"]');
+/**
+ * หน้าต่างอื่นเปิดอยู่ (กฎการทำงาน / ยืนยัน / ปฏิทิน) = รอก่อน
+ *   host = คำแนะนำของหน้าต่างที่เปิดอยู่เอง (ตารางของฉัน) ไม่นับหน้าต่างนั้น 1 บาน
+ */
+const dialogOpen = (host = 0) =>
+  document.querySelectorAll('[role="dialog"]:not([data-tour-tip])').length > host || !!document.querySelector('[role="alertdialog"]');
 /** ขั้นที่มีจุดบนจอ (ขั้นกลางจอขึ้นเสมอ) · รายการย่อยเหลือเฉพาะที่มีบนจอ */
 function visibleSteps(steps: TourStep[]): TourStep[] {
   return steps
@@ -44,29 +48,36 @@ function visibleSteps(steps: TourStep[]): TourStep[] {
  * ขั้นของรอบนี้: [ส่วนกลาง] + หน้าที่เปิด (ไม่มีจุดให้ชี้เลย = กล่องกลางจอบอกว่าหน้านี้ทำอะไร) + [ปิดท้าย]
  *   replay = ส่วนกลางต่อท้ายแบบไม่มีขั้นต้อนรับ / ปิดท้าย
  */
-function buildSteps(ids: TourId[], shell: boolean, fallback: TourStep, replay: boolean): TourStep[] {
+function buildSteps(ids: TourId[], shell: boolean, fallback: TourStep, replay: boolean, inDialog: boolean): TourStep[] {
   const page = visibleSteps(stepsOf(ids, false));
   const body = page.length ? page : [fallback];
+  // ในหน้าต่าง: ส่วนกลาง (เมนู / กระดิ่ง) อยู่หลังหน้าต่าง ชี้ไม่ได้
+  if (inDialog) return body;
   if (replay) return [...body, ...visibleSteps(SHELL_START.filter((s) => s.at))];
   return shell ? [...visibleSteps(SHELL_START), ...body, ...visibleSteps(SHELL_END)] : body;
 }
 /** ทุกหน้าในรอบนี้มีจุดขึ้นบนจอแล้วอย่างน้อย 1 จุด (หน้าโหลดข้อมูลเสร็จ) */
-const pagesReady = (ids: TourId[]) => ids.every((id) => TOURS[id].some((s) => s.at && findTarget(s.at)));
+const pagesReady = (ids: TourId[]) =>
+  ids.every((id) => (READY_AT[id] ? !!findTarget(READY_AT[id]) : TOURS[id].some((s) => s.at && findTarget(s.at))));
 
-export function PageTour({ email, ids, fallback, replay }: {
+export function PageTour({ email, ids, fallback, replay, inDialog = false }: {
   email: string;
   ids: TourId[];
   /** หน้านี้ไม่มีจุดให้ชี้เลย (ไม่มีข้อมูล / ไม่มีสิทธิ์) = กล่องกลางจอบอกว่าหน้านี้ทำอะไร */
   fallback: { title: string; body: string };
   replay: number;
+  /** คำแนะนำของหน้าต่างที่เปิดอยู่ (ตารางของฉัน): ไม่รอหน้าต่างนั้น · ไม่มีส่วนกลาง */
+  inDialog?: boolean;
 }) {
   const offRaw = useLocal(tourOffKey(email));
   const seenRaw = useLocal(tourSeenKey(email));
   const [run, setRun] = useState<Run | null>(null);
   const [index, setIndex] = useState(0);
   const idsKey = ids.join(",");
-  const pending = pendingTours(ids, seenRaw, offRaw === "1");
+  const found = pendingTours(ids, seenRaw, offRaw === "1");
+  const pending = inDialog ? { ...found, shell: false } : found;
   const pendingKey = `${pending.shell ? "shell+" : ""}${pending.ids.join(",")}`;
+  const host = inDialog ? 1 : 0;
 
   // เปลี่ยนหน้าระหว่างแนะนำ = ปิดรอบเดิม (ยังไม่นับว่าดูแล้ว) · หน้าใหม่ที่ยังไม่เคยดูจะขึ้นของตัวเอง
   const [runFor, setRunFor] = useState(idsKey);
@@ -81,15 +92,15 @@ export function PageTour({ email, ids, fallback, replay }: {
     let alive = true, waited = 0, timer = 0;
     const tick = () => {
       if (!alive) return;
-      if (!dialogOpen()) {
+      if (!dialogOpen(host)) {
         const ready = pagesReady(pending.ids);
         if (ready || waited >= 6000) {
           // หน้าเพิ่งโหลดเสร็จ: รออีกนิดให้ส่วนอื่นขึ้นครบก่อนเลือกจุด
           timer = window.setTimeout(() => {
             if (!alive) return;
-            if (dialogOpen()) { timer = window.setTimeout(tick, 400); return; }
+            if (dialogOpen(host)) { timer = window.setTimeout(tick, 400); return; }
             setIndex(0);
-            setRun({ steps: buildSteps(pending.ids, pending.shell, fallback, false), ids: pending.ids, shell: pending.shell, replay: false });
+            setRun({ steps: buildSteps(pending.ids, pending.shell, fallback, false, inDialog), ids: pending.ids, shell: pending.shell, replay: false });
           }, ready ? 500 : 0);
           return;
         }
@@ -109,7 +120,7 @@ export function PageTour({ email, ids, fallback, replay }: {
     setReplayed(replay);
     if (replay && ids.length) {
       setIndex(0);
-      setRun({ steps: buildSteps(ids, false, fallback, true), ids, shell: false, replay: true });
+      setRun({ steps: buildSteps(ids, false, fallback, true, inDialog), ids, shell: false, replay: true });
     }
   }
 
@@ -193,10 +204,25 @@ function TourOverlay({ steps, index, onIndex, replay, onDone, onSkip }: {
 
   const go = (i: number) => onIndex(Math.max(0, Math.min(steps.length - 1, i)));
   const next = () => (last ? onDone() : go(index + 1));
+
+  // Esc / ← → / Enter ฟังทั้งหน้า: คำแนะนำซ้อนบนหน้าต่าง (ตารางของฉัน) หน้าต่างดึงโฟกัสกลับไปไว้ในตัวเอง
+  //   Enter ตอนโฟกัสอยู่นอกกล่อง = ถัดไป (กันไปกดปุ่มในหน้าต่างด้านหลัง)
+  useEffect(() => {
+    const onDoc = (e: KeyboardEvent) => {
+      const inTip = !!tipRef.current?.contains(document.activeElement);
+      if (e.key === "Escape") { e.preventDefault(); onDone(); return; }
+      const move = e.key === "ArrowRight" || (e.key === "Enter" && !inTip) ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (!move) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (move > 0 && index >= steps.length - 1) onDone();
+      else onIndex(Math.max(0, Math.min(steps.length - 1, index + move)));
+    };
+    document.addEventListener("keydown", onDoc, true);
+    return () => document.removeEventListener("keydown", onDoc, true);
+  }, [index, steps.length, onDone, onIndex]);
+
   function onKey(e: ReactKeyboardEvent<HTMLDivElement>) {
-    if (e.key === "Escape") { e.preventDefault(); onDone(); return; }
-    if (e.key === "ArrowRight") { e.preventDefault(); next(); return; }
-    if (e.key === "ArrowLeft") { e.preventDefault(); go(index - 1); return; }
     // วนโฟกัสอยู่ในกล่อง (หน้าเว็บด้านหลังกดไม่ได้ระหว่างแนะนำ)
     if (e.key === "Tab") {
       const items = [...(tipRef.current?.querySelectorAll<HTMLElement>("button:not([disabled])") ?? [])];
@@ -217,7 +243,8 @@ function TourOverlay({ steps, index, onIndex, replay, onDone, onSkip }: {
   })() : null;
   const pos = placeTip(hole, tip, view);
   return (
-    <div className="fixed inset-0 z-[60]" onKeyDown={onKey}>
+    // pointer-events-auto: หน้าต่างที่เปิดอยู่ปิดการกดทั้งหน้า (body) ไว้ · data-tour-root = หน้าต่างไม่ปิดตัวเองเมื่อกดในนี้ (AppDialog)
+    <div data-tour-root className="pointer-events-auto fixed inset-0 z-[60]" onKeyDown={onKey}>
       {/* พื้นมืด: เจาะช่องรอบจุดที่ชี้ (เงาขนาดใหญ่) · ไม่มีจุด = มืดทั้งจอ · กดพื้นไม่มีผล (กันกดพลาด · โฟกัสอยู่ที่ปุ่มเดิม) */}
       <div className="absolute inset-0" aria-hidden onMouseDown={(e) => e.preventDefault()} />
       {hole ? (

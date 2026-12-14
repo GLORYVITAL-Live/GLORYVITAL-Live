@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { SHELL_END, SHELL_START, TOURS, TOUR_IDS, addSeen, parseSeen, pendingTours, placeTip, stepsOf, tourOffKey, tourSeenKey } from "@/lib/tour";
+import { READY_AT, SHELL_END, SHELL_START, TOURS, TOUR_IDS, addSeen, parseSeen, pendingTours, placeTip, stepsOf, tourOffKey, tourSeenKey } from "@/lib/tour";
 
 test("pendingTours: หน้าใหม่ขึ้นเอง · ส่วนกลางนำหน้าเฉพาะครั้งแรก · กดข้ามแล้วไม่ขึ้นอีกทุกหน้า", () => {
   expect(pendingTours(["home"], null, false)).toEqual({ ids: ["home"], shell: true });
@@ -38,6 +38,13 @@ test("ทุกหน้ามีคำแนะนำ และทุกขั�
       expect(!!s.body || !!s.list?.length).toBe(true);
     }
   }
+});
+
+test("ตารางของฉัน: รอจุดที่มีในคำแนะนำ · มีขั้นสถานที่ทำงาน (ผู้ใช้ขอ)", () => {
+  const names = new Set(TOURS.mine.flatMap((s) => (typeof s.at === "string" ? [s.at] : s.at ?? [])));
+  for (const at of READY_AT.mine ?? []) expect(names.has(at)).toBe(true);
+  expect(names.has("mine-location")).toBe(true);
+  expect(SHELL_START.some((s) => s.at === "location")).toBe(true);
 });
 
 const view = { width: 375, height: 700 };

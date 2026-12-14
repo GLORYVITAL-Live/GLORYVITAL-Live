@@ -176,7 +176,7 @@ function focusForEnter(e: Event) {
 }
 
 /** busy = กำลังทำงาน ปิดหน้าต่างไม่ได้ (กด Esc / คลิกนอกกล่อง / ปุ่ม X) · กด Enter = ปุ่มหลักใน DialogActions */
-export function AppDialog({ open, onClose, busy = false, title, description, children, className }: {
+export function AppDialog({ open, onClose, busy = false, title, description, children, className, headerAction }: {
   open: boolean;
   onClose: () => void;
   busy?: boolean;
@@ -184,6 +184,8 @@ export function AppDialog({ open, onClose, busy = false, title, description, chi
   description?: ReactNode;
   children?: ReactNode;
   className?: string;
+  /** ปุ่มเล็กข้างชื่อหน้าต่าง (เช่น "วิธีใช้" ของตารางของฉัน) */
+  headerAction?: ReactNode;
 }) {
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
@@ -193,10 +195,18 @@ export function AppDialog({ open, onClose, busy = false, title, description, chi
         onKeyDown={enterToConfirm}
         onFocus={hintEnter}
         onOpenAutoFocus={focusForEnter}
+        // คำแนะนำการใช้เว็บซ้อนบนหน้าต่าง: กดกล่องคำแนะนำ / Esc ปิดคำแนะนำอย่างเดียว ไม่ปิดหน้าต่าง
+        onInteractOutside={(e) => { if (inTour(e.target) || inTour(e.detail.originalEvent.target)) e.preventDefault(); }}
+        onEscapeKeyDown={(e) => { if (document.querySelector("[data-tour-tip]")) e.preventDefault(); }}
         {...(description ? {} : { "aria-describedby": undefined })}
       >
         <DialogHeader className="pr-8">
-          <DialogTitle className="text-lg leading-snug font-bold">{title}</DialogTitle>
+          {headerAction ? (
+            <div className="flex items-center gap-2">
+              <DialogTitle className="min-w-0 flex-1 text-lg leading-snug font-bold">{title}</DialogTitle>
+              {headerAction}
+            </div>
+          ) : <DialogTitle className="text-lg leading-snug font-bold">{title}</DialogTitle>}
           {description ? <DialogDescription>{description}</DialogDescription> : null}
         </DialogHeader>
         {children}
@@ -204,6 +214,9 @@ export function AppDialog({ open, onClose, busy = false, title, description, chi
     </Dialog>
   );
 }
+
+/** อยู่ในกล่องคำแนะนำการใช้เว็บ (src/components/Tour.tsx) */
+const inTour = (t: EventTarget | null) => t instanceof Element && !!t.closest("[data-tour-root]");
 
 /** ส่วนเนื้อหาที่เลื่อนได้ในหน้าต่าง */
 export function DialogBody({ className, ...props }: ComponentProps<"div">) {
@@ -348,9 +361,10 @@ export function NoticeStrip({ variant = "info", title, action, children }: {
   );
 }
 
-export function MonthNav({ label, onPrev, onNext }: { label: string; onPrev: () => void; onNext: () => void }) {
+/** tour = ชื่อจุดสำหรับคำแนะนำการใช้เว็บ (data-tour · src/lib/tour.ts) */
+export function MonthNav({ label, onPrev, onNext, tour }: { label: string; onPrev: () => void; onNext: () => void; tour?: string }) {
   return (
-    <div className="my-2 flex items-center justify-between gap-3">
+    <div data-tour={tour} className="my-2 flex items-center justify-between gap-3">
       <IconButton label="เดือนก่อนหน้า" onClick={onPrev}><ChevronLeftIcon /></IconButton>
       <strong aria-live="polite">{label}</strong>
       <IconButton label="เดือนถัดไป" onClick={onNext}><ChevronRightIcon /></IconButton>
@@ -358,10 +372,10 @@ export function MonthNav({ label, onPrev, onNext }: { label: string; onPrev: () 
   );
 }
 
-export function Stats({ items }: { items: [string, string][] }) {
+export function Stats({ items, tour }: { items: [string, string][]; tour?: string }) {
   return (
     // กล่องเดียวแบ่งช่องด้วยเส้นบาง: ป้ายเทาด้านบน ตัวเลขสีดำด้านล่าง (สีชมพูเก็บไว้ให้ข้อมูลที่ต้องตัดสินใจ)
-    <div className="my-3 grid grid-cols-3 divide-x rounded-xl border bg-card">
+    <div data-tour={tour} className="my-3 grid grid-cols-3 divide-x rounded-xl border bg-card">
       {items.map(([n, l]) => (
         <div key={l} className="min-w-0 px-3 py-2.5">
           <span className="block truncate text-xs text-muted-foreground">{l}</span>

@@ -650,6 +650,7 @@ function Shell({ me }: { me: Me | null }) {
             onOpenRules={() => setRulesManual(true)}
             onOpenPayDocs={() => { setMyOpen(false); setDocsOpen(true); }}
             canBook={page === "me" ? homeCanBook : !noBoard}
+            tourEmail={me.email}
           />
           <RulesDialog open={rulesOpen} onClose={closeRules} role={mineRole} who={displayName(me, mineRole)} />
         </>

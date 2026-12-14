@@ -38,7 +38,7 @@ export function WorkLocationButton() {
   if (!url) return null;
   return (
     <Button variant="outline" size="icon-lg" asChild className="rounded-full bg-card shadow-card max-sm:size-9">
-      <a href={url} target="_blank" rel="noopener noreferrer" aria-label={LABEL} title={LABEL}><MapPinIcon /></a>
+      <a href={url} target="_blank" rel="noopener noreferrer" aria-label={LABEL} title={LABEL} data-tour="location"><MapPinIcon /></a>
     </Button>
   );
 }
@@ -49,7 +49,7 @@ export function WorkLocationLink() {
   if (!url) return null;
   return (
     <Button variant="link" asChild className="h-auto px-0 font-semibold">
-      <a href={url} target="_blank" rel="noopener noreferrer"><MapPinIcon />สถานที่ทำงาน</a>
+      <a href={url} target="_blank" rel="noopener noreferrer" data-tour="mine-location"><MapPinIcon />สถานที่ทำงาน</a>
     </Button>
   );
 }

@@ -8,7 +8,7 @@ import { payOnText, payRounds, roundText } from "@/lib/pay-rounds";
 import { NIGHT_CANCEL_TEXT, UNDO_MINUTES, cancelContact, inUndoWindow, isNightCancel } from "@/lib/cancel-rule";
 import Link from "next/link";
 import {
-  BookOpenIcon, CalendarIcon, ChartColumnIcon, ChevronRightIcon, ClipboardListIcon, ClockIcon, IdCardIcon, MapPinIcon, PhoneIcon, ReceiptTextIcon, ShirtIcon, SparklesIcon, UserIcon,
+  BookOpenIcon, CalendarIcon, ChartColumnIcon, ChevronRightIcon, CircleHelpIcon, ClipboardListIcon, ClockIcon, IdCardIcon, MapPinIcon, PhoneIcon, ReceiptTextIcon, ShirtIcon, SparklesIcon, UserIcon,
   WalletIcon,
 } from "lucide-react";
 import { FrameMedia } from "@/components/FrameMedia";
@@ -20,6 +20,8 @@ import { MyGmv } from "@/components/MyGmv";
 import { MyRank, RankChip, useMyRank } from "@/components/MyRank";
 import { MyTawi } from "@/components/MyTawi";
 import { MyWorkRules } from "@/components/MyWorkRules";
+import { PageTour } from "@/components/Tour";
+import type { TourId } from "@/lib/tour";
 import { WorkLocationLink, useWorkLocation } from "@/components/WorkLocation";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -28,7 +30,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 /** "ตารางของฉัน" (กดที่โปรไฟล์มุมขวาบน) + รายละเอียด slot + ยกเลิกคิว */
-export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDocs, canBook = true }: {
+export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDocs, canBook = true, tourEmail }: {
   open: boolean;
   onClose: () => void;
   role: "mc" | "admin";
@@ -38,6 +40,8 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
   onOpenPayDocs: () => void;
   /** จองคิวผ่านเว็บได้ (ทีม Shopee = ไม่ได้ ไม่ชวนให้ไปจอง) */
   canBook?: boolean;
+  /** อีเมลที่เข้าสู่ระบบ: คำแนะนำการใช้เว็บของหน้าต่างนี้ (จำว่าดูแล้วต่ออีเมล) · ไม่มี = ไม่มีคำแนะนำ */
+  tourEmail?: string;
 }) {
   const toast = useToast();
   const [month, setMonth] = useState(() => monthKey());
@@ -55,6 +59,8 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
 
   const [tick, setTick] = useState(0);
   const reload = () => setTick((n) => n + 1);
+  // ปุ่ม "วิธีใช้" ที่หัวหน้าต่าง (เปลี่ยนค่า = เปิดคำแนะนำซ้ำ)
+  const [tourReplay, setTourReplay] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -131,10 +137,20 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
     };
   };
 
+  // หน้าต่างหลักเปิดอยู่ (ไม่ได้สลับไปหน้าต่างย่อย: รายละเอียด / ยกเลิก / Look / ยอดขาย)
+  const shown = open && !cancelItem && !detail && !look && !gmv;
+
   return (
     <>
-      <AppDialog open={open && !cancelItem && !detail && !look && !gmv} onClose={onClose} title="ตารางของฉัน">
-        <div className="flex items-center gap-3 rounded-xl border px-3 py-2">
+      <AppDialog
+        open={shown} onClose={onClose} title="ตารางของฉัน"
+        headerAction={tourEmail ? (
+          <Button data-tour="mine-help" variant="outline" size="sm" className="shrink-0 rounded-full text-muted-foreground" onClick={() => setTourReplay((n) => n + 1)}>
+            <CircleHelpIcon />วิธีใช้
+          </Button>
+        ) : null}
+      >
+        <div data-tour="mine-profile" className="flex items-center gap-3 rounded-xl border px-3 py-2">
           <Avatar size="lg" aria-hidden>
             <AvatarFallback className="bg-primary text-base font-bold text-primary-foreground">
               {(who.replace(/^Mc\s*/, "").match(/[ก-ฮA-Za-z0-9]/) ?? ["?"])[0]}
@@ -161,13 +177,13 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
             ) : null}
           </span>
         </div>
-        <MonthNav label={monthLabel(month)} onPrev={() => setMonth(monthKey(-1, month))} onNext={() => setMonth(monthKey(1, month))} />
-        <Stats items={items
+        <MonthNav tour="mine-month" label={monthLabel(month)} onPrev={() => setMonth(monthKey(-1, month))} onNext={() => setMonth(monthKey(1, month))} />
+        <Stats tour="mine-stats" items={items
           ? [[String(active.length), "slot"], [Number.isInteger(hours) ? String(hours) : hours.toFixed(1), "ชั่วโมง"], [String(days), "วันที่มีคิว"]]
           : [["–", "slot"], ["–", "ชั่วโมง"], ["–", "วันที่มีคิว"]]} />
         {items && profile ? (
           rate || hasShopeeRate || subTotal ? (
-            <div className="rounded-xl bg-secondary px-3 py-2.5">
+            <div data-tour="mine-pay" className="rounded-xl bg-secondary px-3 py-2.5">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-sm text-muted-foreground">ยอดรวมทั้งเดือน</span>
                 <span className="text-xl font-bold text-primary tabular-nums">{money(due)} บาท</span>
@@ -237,30 +253,30 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
         ) : null}
         <DialogBody>
           {/* ลิงก์ + ใบ 50 ทวิ อยู่ในส่วนที่เลื่อนได้: กล่อง 50 ทวิสูงขึ้นได้ (ฟอร์มยืนยัน / เดือนอื่น) ถ้าอยู่ส่วนบนจะดันรายการคิวจนเลื่อนดูวันอื่นไม่ได้ */}
-          <div className="flex flex-wrap gap-x-4">
+          <div data-tour="mine-links" className="flex flex-wrap gap-x-4">
             {profile?.ownGmv ? (
-              <Button variant="link" onClick={() => setGmv(true)} className="h-auto px-0 font-semibold">
+              <Button data-tour="mine-link-gmv" variant="link" onClick={() => setGmv(true)} className="h-auto px-0 font-semibold">
                 <ChartColumnIcon />ยอดขายของฉัน (GMV)
               </Button>
             ) : null}
-            <Button variant="link" onClick={onOpenRules} className="h-auto px-0 font-semibold">
+            <Button data-tour="mine-link-rules" variant="link" onClick={onOpenRules} className="h-auto px-0 font-semibold">
               <ClipboardListIcon />กฎการทำงาน
             </Button>
-            <Button variant="link" onClick={onOpenPayDocs} className="h-auto px-0 font-semibold">
+            <Button data-tour="mine-link-docs" variant="link" onClick={onOpenPayDocs} className="h-auto px-0 font-semibold">
               <IdCardIcon />เอกสารทำเบิก
             </Button>
-            <Button variant="link" onClick={() => setLook(true)} className="h-auto px-0 font-semibold">
+            <Button data-tour="mine-link-look" variant="link" onClick={() => setLook(true)} className="h-auto px-0 font-semibold">
               <SparklesIcon />Look แต่งหน้า/แต่งตัว Mc
             </Button>
             {/* หน้าวิธีใช้ (/guide): วิดีโอเพิ่มเว็บไว้หน้าจอโฮม + แชร์ปฏิทิน */}
             <Button variant="link" className="h-auto px-0 font-semibold" asChild>
-              <Link href="/guide"><BookOpenIcon />วิธีใช้ / ลงแอปไว้หน้าจอโฮม</Link>
+              <Link href="/guide" data-tour="mine-link-guide"><BookOpenIcon />วิธีใช้ / ลงแอปไว้หน้าจอโฮม</Link>
             </Button>
             <WorkLocationLink />
           </div>
           {/* เกณฑ์การทำงานของ Mc / Admin ประจำ (เดือนที่เลือก) */}
-          {profile?.workRule ? <MyWorkRules open={open} role={role} month={month} /> : null}
-          <div className="mb-3 empty:hidden"><MyTawi open={open} /></div>
+          {profile?.workRule ? <div data-tour="mine-work"><MyWorkRules open={open} role={role} month={month} /></div> : null}
+          <div data-tour="mine-tawi" className="mb-3 empty:hidden"><MyTawi open={open} /></div>
           {/* สลิปโอนเงินจากฝ่ายบัญชี (ทุกรอบ ไม่ขึ้นกับเดือนที่เลือก) */}
           {data?.slips?.length ? <MySlips slips={data.slips} /> : null}
           {error && !items ? (
@@ -273,7 +289,7 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
           ) : !items ? (
             <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground"><Spinner />กำลังโหลด...</div>
           ) : !items.length ? (
-            <div className="py-6 text-center text-sm text-muted-foreground">
+            <div data-tour="mine-empty" className="py-6 text-center text-sm text-muted-foreground">
               <strong className="block text-foreground">เดือนนี้ยังไม่มีคิว</strong>
               {!canBook ? null : role === "admin" ? "เลือก slot ที่รอ Admin แล้วกดรับคิวได้เลย" : "เลือก slot ที่ว่างแล้วกดจองได้เลย"}
             </div>
@@ -289,6 +305,8 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
                   return (
                     <div
                       key={i.id}
+                      // คำแนะนำการใช้เว็บชี้การ์ดคิวแรกของเดือน
+                      data-tour={i.id === items[0].id ? "mine-slot" : undefined}
                       className={cn("relative mb-1.5 rounded-xl border px-3 py-2", i.cancelled && "opacity-60", i.endMs < now ? "bg-muted" : "bg-card")}
                     >
                       {/* กดตรงไหนของการ์ดก็ได้ = ดูรายละเอียด slot · ลิงก์โทร / ปุ่มยกเลิกอยู่ชั้นบน (z-10) กดแยกได้ */}
@@ -365,9 +383,16 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
           {/* คิวของ Mc ในเครือที่จ่ายผ่านคุณ ใต้คิวของตัวเอง — ดูได้อย่างเดียว */}
           {items ? subs.map((s) => (s.items?.length ? <SubQueues key={s.name} sub={s} now={now} /> : null)) : null}
           {/* แร็งค์อยู่ในส่วนที่เลื่อนได้ (กาง "แร็งค์คิดยังไง?" แล้วยาว) · ป้ายข้างชื่อกดแล้วเลื่อนมาที่นี่ */}
-          {rank ? <div className="mt-3"><MyRank data={rank} /></div> : null}
+          {rank ? <div data-tour="mine-rank" className="mt-3"><MyRank data={rank} /></div> : null}
         </DialogBody>
       </AppDialog>
+      {/* คำแนะนำการใช้เว็บของหน้าต่างนี้: ขึ้นเองครั้งแรก (ข้ามคำแนะนำแล้วไม่ขึ้น) · ปุ่ม "วิธีใช้" เปิดดูซ้ำ */}
+      {tourEmail && shown ? (
+        <PageTour
+          email={tourEmail} ids={MINE_TOUR} replay={tourReplay} inDialog
+          fallback={{ title: "ตารางของฉัน", body: "คิวทั้งเดือน ยอดเงิน สลิป และใบ 50 ทวิของคุณ" }}
+        />
+      ) : null}
 
       <LookDialog open={open && look} onClose={() => setLook(false)} />
       {profile?.ownGmv ? <MyGmv open={open && gmv} onClose={() => setGmv(false)} /> : null}
@@ -400,6 +425,7 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
   );
 }
 
+const MINE_TOUR: TourId[] = ["mine"];
 const telOf = (phone: string) => phone.replace(/[^0-9+]/g, "");
 const hmFmt = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Bangkok" });
 /** เวลา (ms) -> "01:38" เวลาไทย */
@@ -460,7 +486,7 @@ function MySlips({ slips }: { slips: MySlip[] }) {
   const [all, setAll] = useState(false);
   const list = all ? slips : slips.slice(0, 3);
   return (
-    <div className="mb-3 rounded-xl border px-3 py-2">
+    <div data-tour="mine-slips" className="mb-3 rounded-xl border px-3 py-2">
       <span className="flex items-center gap-1.5 text-sm font-semibold">
         <ReceiptTextIcon aria-hidden className="size-4 text-muted-foreground" />สลิปโอนเงิน
       </span>
