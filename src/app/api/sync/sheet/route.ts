@@ -1,5 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { notifyNewSlots, notifySlotChanges } from "@/lib/notifications";
+import { queueRoomSheet } from "@/lib/room-sheet-soon";
 import { TABLE_OF, TABS, type TabKey } from "@/lib/sheet";
 import { applySheetEdits, removeSlotsDeletedInSheet } from "@/lib/sheet-sync";
 import { processSyncJobs } from "@/lib/sync";
@@ -19,6 +20,7 @@ export async function POST(request: Request) {
   if (tab && body?.removedRows === true) {
     try {
       const res = await removeSlotsDeletedInSheet(tab);
+      if (tab === "admin" && res.removed) queueRoomSheet();
       after(() => processSyncJobs().then(() => undefined));
       return NextResponse.json({ ok: true, ...res });
     } catch (err) {
@@ -35,6 +37,8 @@ export async function POST(request: Request) {
 
   try {
     const { changes, newOpen, ...res } = await applySheetEdits(tab, rows, cols);
+    // ใส่ / แก้ชื่อแอดมิน → ตารางห้องไลฟ์ + จำนวนสล็อตในสรุปขึ้นเองภายในไม่กี่นาที (รวบหลายแถวเขียนทีเดียว)
+    if (tab === "admin" && (res.updated || res.created || res.removed)) queueRoomSheet();
     after(async () => {
       await processSyncJobs();
       // แก้คน / แคนคิวในชีต → แจ้งเตือนคนที่ได้ / เสียคิว · แถวใหม่ที่ยังว่าง → คนที่จองได้

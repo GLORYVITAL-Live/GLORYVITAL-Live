@@ -11,7 +11,7 @@ type Res = { url: string; title: string; placed: number; written: boolean; summa
 
 /**
  * ปุ่ม "ลงตารางห้องไลฟ์" (หน้า Plan Slot Live): เขียนแท็บ "Live <เดือน> <ปี> (เว็บ)" ในชีตตารางไลฟ์ของแอดมินประจำทันที
- *   แล้วเปิดแท็บนั้นในแท็บใหม่ · ปกติเว็บอัปเดตให้เองทุกชั่วโมง (src/lib/room-sheet-sync.ts)
+ *   แล้วเปิดแท็บนั้นในแท็บใหม่ · ปกติเว็บอัปเดตให้เองทุกชั่วโมง + ไม่กี่นาทีหลังใส่ชื่อแอดมินในชีต (src/lib/room-sheet-sync.ts)
  */
 export function RoomSheetButton({ month, className }: { month: string; className?: string }) {
   const toast = useToast();
@@ -41,7 +41,7 @@ export function RoomSheetButton({ month, className }: { month: string; className
   return (
     <Button
       variant="outline" size="lg" disabled={busy} onClick={run} className={cn("bg-card", className)}
-      title="เขียนตารางห้อง 1–3 (Mc + เวลา + แอดมิน) ลงชีตตารางไลฟ์ของแอดมินประจำ — เว็บอัปเดตให้เองทุกชั่วโมงอยู่แล้ว"
+      title="เขียนตารางห้อง 1–3 (Mc + เวลา + แอดมิน) ลงชีตตารางไลฟ์ของแอดมินประจำ — เว็บอัปเดตให้เองทุกชั่วโมง และไม่กี่นาทีหลังใส่ชื่อแอดมินในชีตอยู่แล้ว"
     >
       <TableIcon />{busy ? "กำลังลงตาราง…" : "ลงตารางห้องไลฟ์"}
     </Button>

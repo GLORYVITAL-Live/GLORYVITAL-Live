@@ -19,6 +19,7 @@ import { createAdminClient } from "@/lib/supabase/server";
 // เขียนตารางห้องไลฟ์ลงชีตตารางไลฟ์ของแอดมินประจำ (หน้าตา + กติกาอยู่ที่ src/lib/room-sheet.ts)
 //   ลิงก์ชีตอยู่ที่ settings.room_sheet_id (ตั้งด้วย SQL ไม่อยู่ในโค้ด เพราะ repo เป็นสาธารณะ · SQL 20261201000000_room_sheet)
 //   ทุกชั่วโมง (cron notify รอบต้นชั่วโมง) เดือนนี้ + เดือนหน้า · ปุ่ม "ลงตารางห้องไลฟ์" ในหน้า Plan Slot Live = เดือนที่เปิดอยู่
+//     + ไม่กี่นาทีหลังแก้แท็บ Admin เสริมในชีต (src/lib/room-sheet-soon.ts)
 //   เขียนเฉพาะเมื่อข้อความ / ช่องที่รวมไว้ต่างจากในแท็บ (ไม่มีอะไรเปลี่ยน = ไม่แตะชีต) · แท็บเดิมที่ทีมทำมือไม่ถูกแตะ
 //   ชื่อแอดมินที่ทีมพิมพ์ในตารางก่อนลงแท็บ Admin เสริม = เก็บไว้ (src/lib/room-sheet.ts keepTeamAdmins)
 //   ช่องที่ทีมใส่เองนอกช่องคิว (กิจกรรม ข้อความ สี ช่องรวม) = เก็บไว้ (keepTeamCells · ตำแหน่งช่องคิวจดไว้ที่ CELLS_KEY)
@@ -36,7 +37,7 @@ export type RoomSyncResult = {
   summary: number;
 };
 
-const NOTE = "ตาราง (แถว 1 ถึงวันสุดท้าย) เว็บสร้างให้อัตโนมัติจากคิว Mc + Admin ในเว็บ (อัปเดตทุกชั่วโมง หรือกดปุ่ม \"ลงตารางห้องไลฟ์\" ในหน้า Plan Slot Live)"
+const NOTE = "ตาราง (แถว 1 ถึงวันสุดท้าย) เว็บสร้างให้อัตโนมัติจากคิว Mc + Admin ในเว็บ (อัปเดตทุกชั่วโมง + ไม่กี่นาทีหลังใส่ชื่อในแท็บ Admin เสริม หรือกดปุ่ม \"ลงตารางห้องไลฟ์\" ในหน้า Plan Slot Live)"
   + " — แก้ในตารางจะถูกเขียนทับ ให้แก้คิวที่เว็บแทน ยกเว้นชื่อแอดมิน (แถวสีฟ้า) ที่พิมพ์ไว้ในคิวที่เว็บยังไม่มีชื่อแอดมิน = เว็บเก็บไว้ (ลงแท็บ Admin เสริมแล้ว ชื่อจากเว็บจะแทน · คิวย้ายเวลา = ชื่อไม่ตามไป)"
   + " · ช่องว่างนอกคิวที่ทีมใส่เอง (กิจกรรม ข้อความ สี ช่องรวม) เว็บเก็บไว้ ยกเว้นคิวจริงย้ายมาลงตรงนั้น"
   + " · สรุปวันทำงานใต้ตาราง เว็บสร้างให้ (จำนวนคิว ชั่วโมง คิวดึก) — พิมพ์ off / AL / Holiday / Sick leave / Business leave ในช่องวัน"
@@ -408,6 +409,10 @@ async function syncSummary(api: Api, spreadsheetId: string, tab: TabInfo, month:
   const sheetId = tab.props.sheetId!;
   const grid = tab.props.gridProperties?.rowCount ?? tableRows;
   const readTo = Math.min(grid, tableRows + (tab.sumRows ?? 400));
+  // โหลดคิว + กฎสีก่อน แล้วอ่านช่องในชีตเป็นอย่างสุดท้ายก่อนเขียน: ทีมอาจกำลังพิมพ์ off / ลาอยู่ ช่วงอ่าน → เขียนต้องสั้นที่สุด
+  const data = await loadSummaryData(month);
+  // อ่านหลังเขียนตารางแล้ว: ตารางเพิ่มแถวในรอบนี้ กฎสีก็ขยายตามไปแล้ว
+  const cf = await api.spreadsheets.get({ spreadsheetId, fields: "sheets(properties(sheetId),conditionalFormats(ranges,booleanRule(condition)))" });
   let cells: SummaryCell[][] = [];
   if (readTo > tableRows) {
     const res = await api.spreadsheets.get({
@@ -418,15 +423,12 @@ async function syncSummary(api: Api, spreadsheetId: string, tab: TabInfo, month:
   }
   const prev = parseSummary(cells, month);
   const extent = tab.sumRows ?? prev.extent;
-  const data = await loadSummaryData(month);
   if (!data.people.length && !extent) return 0;
   const built = buildSummary(month, data.people, data.slots, prev, tableRows);
   const size = built.rows.length;
   const have = summarySig(Array.from({ length: extent }, (_, r) => (cells[r] ?? []).slice(SUMMARY_COL).map((c) => (c ? c.input + (c.web ? "*" : "") : ""))));
   const want = summarySig(built.rows.map((row) => row.map(summaryInput)));
   const start = tableRows, end = tableRows + extent;
-  // อ่านหลังเขียนตารางแล้ว: ตารางเพิ่มแถวในรอบนี้ กฎสีก็ขยายตามไปแล้ว
-  const cf = await api.spreadsheets.get({ spreadsheetId, fields: "sheets(properties(sheetId),conditionalFormats(ranges,booleanRule(condition)))" });
   const rules = offRules(cf.data.sheets?.find((s) => s.properties?.sheetId === sheetId)?.conditionalFormats ?? [], start, start + Math.max(extent, 1));
   // กฎสีหยุด / ลา: ลบกฎเดิม (จากลำดับท้ายก่อน ลำดับของกฎที่เหลือไม่เลื่อน) แล้วตั้งใหม่เฉพาะช่องของคนในสรุป
   const people = { sheetId, startRowIndex: start, endRowIndex: start + size, startColumnIndex: SUMMARY_COL + 2, endColumnIndex: SUMMARY_COL + built.width };
