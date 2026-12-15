@@ -669,6 +669,8 @@ function Shell({ me }: { me: Me | null }) {
       {me && tourIds.length ? (
         <PageTour
           email={me.email} ids={tourIds} replay={tourReplay} mine={canOpenMine}
+          // หน้าแรก / งานของฉัน (บัญชีที่ไม่มีสองหน้านี้ = หน้าแรกในเมนู)
+          first={page === "home" || page === "me" || (page === pages[0] && !pages.includes("me"))}
           // แชร์ปฏิทินให้ระบบ: Mc / Admin เสริม (Admin ประจำไม่ต้อง)
           calendar={me.mc ? "mc" : me.admin?.isExtra ? "admin" : null}
           fallback={{ title: page === "me" ? mineTitle : mode?.title ?? "GLORY VITAL Live", body: hint }}

@@ -432,7 +432,7 @@ export function SlotBoard({ me, role, board = "tiktok", preview = false }: { me:
       {data?.quota?.length && slots.length ? <QuotaStrip quota={data.quota} picked={sorted} /> : null}
       {/* กฎโควต้าต่อวัน + สถานะอัปเดต รวมเป็นแถวเดียว (เดิม 2 แถว) ให้ slot ขึ้นมาเร็วขึ้นบนมือถือ */}
       {data && (slots.length || updatedAt) ? (
-        <div data-tour="slot-limits" className="my-1 flex items-center gap-2 text-xs text-muted-foreground">
+        <div data-tour={slots.length ? "slot-limits" : undefined} className="my-1 flex items-center gap-2 text-xs text-muted-foreground">
           <span className="min-w-0 flex-1">
             {slots.length ? (
               <>
@@ -460,7 +460,7 @@ export function SlotBoard({ me, role, board = "tiktok", preview = false }: { me:
 
       {!data && !loadError ? <SlotSkeleton /> : null}
       {loadError && !data ? <LoadError title="โหลดข้อมูลไม่สำเร็จ" message={loadError} onRetry={reload} /> : null}
-      {data && !slots.length ? <StateBox title={t.empty[0]}>{t.empty[1]}</StateBox> : null}
+      {data && !slots.length ? <div data-tour="slot-empty" className="my-6"><StateBox title={t.empty[0]} className="my-0">{t.empty[1]}</StateBox></div> : null}
 
       {slots.length ? (
         <div className="sticky top-0 z-20 -mx-4 border-b bg-background/95 px-4 pt-2 pb-2 backdrop-blur">

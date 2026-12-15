@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { enablePush, installApp, readPush, readSetup, useCanInstall, useInstalled, usePush } from "@/lib/device-setup";
 import { readLocal, useLocal, writeLocal } from "@/lib/hooks";
 import {
-  READY_AT, SHELL, SHELL_END, addSeen, pageSteps, pendingTours, placeTip, setupLeft, setupStep, setupSteps, setupTasks, tourOffKey, tourSeenKey,
+  READY_AT, SHELL, SHELL_END, addSeen, clipBox, coverTitle, pageSteps, pendingTours, placeTip, scrollDelta, setupLeft, setupStep, setupSteps, setupTasks, stepFor, tourOffKey, tourSeenKey,
   type Box, type SetupCtx, type SetupTask, type TourId, type TourStep,
 } from "@/lib/tour";
 import { cn } from "@/lib/utils";
@@ -39,7 +39,7 @@ const calKey = (email: string) => `glory_tour_calendar:${email.toLowerCase()}`;
 const calOf = (access: string): SetupCtx["calendar"] => (access === "ok" ? "ok" : access === "none" || access === "readonly" ? "needed" : "none");
 
 /** จุดที่ชี้: data-tour="ชื่อ" หรือ #id · เอาอันแรกที่เห็นบนจอ (ซ่อนด้วย display:none = ขนาด 0) */
-function findTarget(at: TourStep["at"]): HTMLElement | null {
+function findHit(at: TourStep["at"]): { el: HTMLElement; name: string } | null {
   for (const a of typeof at === "string" ? [at] : at ?? []) {
     const list = a.startsWith("#")
       ? [document.getElementById(a.slice(1))]
@@ -47,10 +47,28 @@ function findTarget(at: TourStep["at"]): HTMLElement | null {
     for (const el of list) {
       if (!el) continue;
       const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden") return el;
+      if (r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden") return { el, name: a };
     }
   }
   return null;
+}
+const findTarget = (at: TourStep["at"]) => findHit(at)?.el ?? null;
+/**
+ * จุดอยู่ในหน้าต่าง: ส่วนที่เลื่อนได้ในหน้าต่างนั้น (null = จุดอยู่ในส่วนที่อยู่กับที่) · undefined = ไม่ได้อยู่ในหน้าต่าง (เลื่อนทั้งหน้า)
+ *   หน้าต่าง "ตารางของฉัน" บนมือถือ หัว + ยอดเงินอยู่กับที่ รายการข้างล่างเลื่อนได้ในพื้นที่เล็กๆ ดูแค่ขอบจอไม่พอ
+ */
+function dialogScroller(el: HTMLElement): HTMLElement | null | undefined {
+  const dialog = el.closest<HTMLElement>('[role="dialog"]');
+  if (!dialog) return undefined;
+  for (let p = el.parentElement; p; p = p === dialog ? null : p.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight + 1) return p;
+  }
+  return null;
+}
+/** ส่วนของรายการที่เห็นบนจอ */
+function seenArea(sc: HTMLElement): Box {
+  const r = sc.getBoundingClientRect(), top = Math.max(0, r.top);
+  return { top, left: r.left, width: r.width, height: Math.max(0, Math.min(innerHeight, r.bottom) - top) };
 }
 /**
  * หน้าต่างอื่นเปิดอยู่ (กฎการทำงาน / ยืนยัน / ปฏิทิน) = รอก่อน
@@ -61,7 +79,7 @@ const dialogOpen = (host = 0) =>
 /** ขั้นที่มีจุดบนจอ (ขั้นกลางจอขึ้นเสมอ) · รายการย่อยเหลือเฉพาะที่มีบนจอ */
 function visibleSteps(steps: TourStep[]): TourStep[] {
   return steps
-    .filter((s) => !s.at || findTarget(s.at))
+    .flatMap((s) => { const hit = s.at ? findHit(s.at) : null; return !s.at ? [s] : hit ? [stepFor(s, hit.name)] : []; })
     .map((s) => (s.list ? { ...s, list: s.list.filter((i) => !i.at || findTarget(i.at)) } : s))
     .filter((s) => !s.list || s.list.length || s.body);
 }
@@ -77,13 +95,13 @@ function autoSteps(ids: TourId[], ctx: SetupCtx | null, isNew: boolean): TourSte
   ];
 }
 /**
- * กด "วิธีใช้": ทุกขั้นของหน้านี้ (ไม่มีจุดให้ชี้เลย = กล่องกลางจอบอกว่าหน้านี้ทำอะไร) + ส่วนกลาง + สิ่งที่เครื่องนี้ยังไม่ได้ทำ
- *   ในหน้าต่าง (ตารางของฉัน): เฉพาะของหน้าต่าง ส่วนกลางอยู่ข้างหลัง ชี้ไม่ได้
+ * กด "วิธีใช้": ทุกขั้นของหน้านี้ (ไม่มีจุดให้ชี้เลย = กล่องกลางจอบอกว่าหน้านี้ทำอะไร)
+ *   หน้าแรก (first): ต่อด้วยส่วนกลาง + สิ่งที่เครื่องนี้ยังไม่ได้ทำ · หน้าอื่น / หน้าต่าง (ตารางของฉัน) = เฉพาะของหน้านั้น ไม่ซ้ำกันทุกหน้า
  */
-function replaySteps(ids: TourId[], ctx: SetupCtx | null, fallback: TourStep, inDialog: boolean): TourStep[] {
+function replaySteps(ids: TourId[], ctx: SetupCtx | null, fallback: TourStep, first: boolean): TourStep[] {
   const page = visibleSteps(pageSteps(ids, true));
   const body = page.length ? page : [fallback];
-  if (inDialog) return body;
+  if (!first) return body;
   const left = ctx ? setupTasks(ctx).filter((t) => !t.done && t.id !== "mine") : [];
   // กระดิ่ง: ยังไม่เปิดแจ้งเตือน = ใช้ขั้น "เปิดแจ้งเตือน" แทน ไม่ชี้ซ้ำ 2 รอบ
   const shell = SHELL.filter((s) => !(s.at === "bell" && left.some((t) => t.id === "push")));
@@ -102,7 +120,7 @@ function pageLoad(ids: TourId[]): { state: "all" | "some" | "none"; count: numbe
 /** รอหน้าโหลด: จุดขึ้นไม่ครบแต่ไม่มีเพิ่มแล้ว STEADY มิลลิวินาที = เริ่ม · ยังไม่มีอะไรให้ชี้เลยเกิน GIVE_UP = รอบหน้าค่อยขึ้น (กันโผล่มาตอนกำลังทำงาน) */
 const STEADY = 2400, GIVE_UP = 20_000;
 
-export function PageTour({ email, ids, fallback, replay, inDialog = false, calendar = null, mine = false }: {
+export function PageTour({ email, ids, fallback, replay, inDialog = false, first = false, calendar = null, mine = false }: {
   email: string;
   ids: TourId[];
   /** หน้านี้ไม่มีจุดให้ชี้เลย (ไม่มีข้อมูล / ไม่มีสิทธิ์) = กล่องกลางจอบอกว่าหน้านี้ทำอะไร */
@@ -110,6 +128,8 @@ export function PageTour({ email, ids, fallback, replay, inDialog = false, calen
   replay: number;
   /** คำแนะนำของหน้าต่างที่เปิดอยู่ (ตารางของฉัน): ไม่รอหน้าต่างนั้น · ไม่มีส่วนกลาง */
   inDialog?: boolean;
+  /** หน้าแรกของบัญชีนี้: ปุ่ม "วิธีใช้" บอกส่วนกลาง (เมนู / กระดิ่ง / ...) + ตั้งค่าเครื่องด้วย */
+  first?: boolean;
   /** บทบาทที่ต้องแชร์ปฏิทินให้ระบบ (Mc / Admin เสริม) · null = ไม่ต้อง */
   calendar?: "mc" | "admin" | null;
   /** มี "ตารางของฉัน" */
@@ -191,14 +211,14 @@ export function PageTour({ email, ids, fallback, replay, inDialog = false, calen
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run, pendingKey, cal]);
 
-  // เปิดดูเอง (ปุ่ม "วิธีใช้"): ทุกขั้นของหน้านี้ + ส่วนกลาง + สิ่งที่เครื่องนี้ยังไม่ได้ทำ
+  // เปิดดูเอง (ปุ่ม "วิธีใช้"): ทุกขั้นของหน้านี้ (หน้าแรก + ส่วนกลาง + สิ่งที่เครื่องนี้ยังไม่ได้ทำ)
   const [replayed, setReplayed] = useState(replay);
   if (replayed !== replay) {
     setReplayed(replay);
     if (replay && ids.length) {
       const ctx = inDialog ? null : readSetup(calNow(), mine);
       setGo({ i: 0, dir: 1 });
-      setRun({ steps: replaySteps(ids, ctx, fallback, inDialog), ids, setup: false, replay: true, ctx });
+      setRun({ steps: replaySteps(ids, ctx, fallback, first && !inDialog), ids, setup: false, replay: true, ctx });
     }
   }
 
@@ -259,7 +279,7 @@ function TourOverlay({ steps, index, dir, onIndex, replay, ctx: start, onCalenda
   const ctx = start ? { ...start, push: push.state === "checking" ? start.push : push.state, installed: start.installed || installed } : null;
   const tasks = ctx ? setupTasks(ctx) : [];
   const task = step.task ? tasks.find((t) => t.id === step.task) ?? null : null;
-  const view1 = task && ctx ? setupStep(task.id, ctx) : step;
+  const view1 = task && ctx ? setupStep(task.id, ctx) : step.checklist ? { ...step, title: coverTitle(tasks) } : step;
   const action = task && ctx ? taskAction(task, ctx, push.busy, canInstall, onCalendar) : null;
   const titleId = useId(), bodyId = useId();
   const tipRef = useRef<HTMLDivElement>(null);
@@ -283,14 +303,19 @@ function TourOverlay({ steps, index, dir, onIndex, replay, ctx: start, onCalenda
   // เลื่อนจุดเข้ามาในจอ แล้ววัดตำแหน่งทุกเฟรม (เลื่อนหน้า / ขนาดจอเปลี่ยน / หน้าเลื่อนแบบนุ่ม กล่องตามไปด้วย)
   useLayoutEffect(() => {
     const el = step.at ? findTarget(step.at) : null;
+    const scroller = el ? dialogScroller(el) : undefined;
     if (el) {
       const r = el.getBoundingClientRect();
       const fixed = getComputedStyle(el).position === "fixed" || !!el.closest("[data-bottom-nav], aside");
       // จอเล็ก: วางกล่องเหนือ / ใต้จุดไม่พอ = เลื่อนจุดขึ้นไปใกล้ขอบบน ให้กล่องอยู่ข้างใต้ ไม่ทับกัน
       const room = (top: number) => Math.max(top, innerHeight - top - r.height) >= TIP_SPACE;
       const tight = innerWidth < 900 && !room(r.top), center = (innerHeight - r.height) / 2;
-      if (!fixed && (r.top < 64 || r.bottom > innerHeight - 64 || tight)) {
-        const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (scroller) {
+        // ในหน้าต่าง: เลื่อนเฉพาะรายการ ให้จุดพ้นส่วนที่อยู่กับที่ (หัวหน้าต่าง / ยอดเงิน)
+        const by = scrollDelta(r, seenArea(scroller), tight);
+        if (Math.abs(by) >= 1) scroller.scrollBy({ top: by, behavior: reduce ? "auto" : "smooth" });
+      } else if (scroller === undefined && !fixed && (r.top < 64 || r.bottom > innerHeight - 64 || tight)) {
         const margin = el.style.scrollMarginTop;
         el.style.scrollMarginTop = "72px";
         el.scrollIntoView({ block: r.height > innerHeight * 0.6 || (innerWidth < 900 && !room(center)) ? "start" : "center", behavior: reduce ? "auto" : "smooth" });
@@ -300,7 +325,8 @@ function TourOverlay({ steps, index, dir, onIndex, replay, ctx: start, onCalenda
     let frame = 0;
     const measure = () => {
       const target = el?.isConnected ? el : step.at ? findTarget(step.at) : null;
-      const r = target?.getBoundingClientRect();
+      const full = target?.getBoundingClientRect();
+      const r = full && scroller?.isConnected ? clipBox({ top: full.top, left: full.left, width: full.width, height: full.height }, seenArea(scroller)) : full;
       setRect((prev) => {
         if (!r) return prev === null ? prev : null;
         if (prev && Math.abs(prev.top - r.top) < 0.5 && Math.abs(prev.left - r.left) < 0.5 && Math.abs(prev.width - r.width) < 0.5 && Math.abs(prev.height - r.height) < 0.5) return prev;

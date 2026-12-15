@@ -228,13 +228,13 @@ function useRemoveProof(onDone: () => void) {
 }
 
 /** การ์ด slot หนึ่ง: เวลา / Mc / Admin + สถานะหลักฐาน + GMV (ใช้ทั้งมุมมองรายวัน / ราย Mc) */
-function SlotCard({ s, on, canEdit, editTrend = false, now, showAdmin, hideMc, busy, onToggle, onRemove, onGmv, onTrend, merge, tour = false }: {
+function SlotCard({ s, on, canEdit, editTrend = false, now, showAdmin, hideMc, busy, onToggle, onRemove, onGmv, onTrend, merge, tour }: {
   s: ProofSlot;
   on: boolean;
   /** slot ข้างเคียงมีหลักฐานแล้ว = ปุ่มรวบเข้ารูปเดียวกัน (label = เวลาของ slot นั้น) */
   merge?: { label: string; onClick: () => void };
-  /** คำแนะนำการใช้เว็บชี้การ์ดนี้ (slot แรกของวัน) */
-  tour?: boolean;
+  /** คำแนะนำการใช้เว็บชี้การ์ดนี้ (การ์ดเดียวของวัน): proof-slot = แนบได้ · proof-slot-view = ดูได้อย่างเดียว */
+  tour?: string;
   canEdit: boolean;
   /** แก้ยอดที่มาจากไฟล์เจาะไลฟ์ได้ (Owner ที่จัดการได้ทุก slot) */
   editTrend?: boolean;
@@ -253,7 +253,7 @@ function SlotCard({ s, on, canEdit, editTrend = false, now, showAdmin, hideMc, b
   const canGmv = canEdit && (trend ? editTrend && !!s.gmv : (started || !!s.gmv) && (!s.gmv?.source || editTrend));
   const pickable = !s.salaried && canEdit && started;
   return (
-    <div data-tour={tour ? "proof-slot" : undefined} className={cn("flex items-start gap-3 rounded-xl border bg-card p-3 shadow-card", on && "border-primary ring-1 ring-primary")}>
+    <div data-tour={tour} className={cn("flex items-start gap-3 rounded-xl border bg-card p-3 shadow-card", on && "border-primary ring-1 ring-primary")}>
       {!pickable ? <span aria-hidden className="mt-0.5 size-5 shrink-0" /> : (
         <Checkbox checked={on} onCheckedChange={onToggle} aria-label={`เลือก ${s.platform} ${s.date} ${s.start}–${s.end}`} className="mt-0.5 size-5" />
       )}
@@ -372,7 +372,9 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
   const error = failed?.date === date ? failed.message : "";
   // แก้ slot นี้ได้หรือไม่ (เซิร์ฟเวอร์รุ่นเก่าไม่ส่ง editable = แก้ได้ทุก slot ที่เห็น)
   const canEditSlot = (s: ProofSlot) => day?.canEdit !== false && (day?.editable == null || day.editable.includes(s.mcSlotId));
-  const viewOnly = !!day && (day.canEdit === false || (day.editable != null && !day.editable.length));
+  const viewOnly = day?.canEdit === false;
+  // แนบได้ แต่วันที่เลือกไม่มี slot ของตัวเอง (เดิมขึ้นว่า "ดูได้อย่างเดียว" เข้าใจผิดว่าไม่มีสิทธิ์)
+  const noneMine = !!day && !viewOnly && day.editable != null && !day.editable.length;
   const missingDays = month?.key === monthOf ? month.days.filter((d) => d.done < d.total) : [];
   const noGmvDays = month?.key === monthOf ? month.days.filter((d) => (d.gmvMissing ?? 0) > 0) : [];
   const noFileDays = month?.key === monthOf ? month.days.filter((d) => (d.trendMissing ?? 0) > 0) : [];
@@ -405,6 +407,10 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
   const groups = platforms
     .map((p) => ({ platform: p, slots: shown.filter((s) => s.platform === p) }))
     .filter((g) => g.slots.length);
+  // คำแนะนำการใช้เว็บชี้ slot ที่ติ๊กแนบได้ก่อน · แนบไม่ได้เลย (ดูอย่างเดียว) = slot ที่มีรูปให้ดู
+  const canAttach = (s: ProofSlot) => canEditSlot(s) && !s.salaried;
+  const cards = groups.flatMap((g) => g.slots);
+  const tourSlot = cards.find((s) => canAttach(s) && started(s)) ?? cards.find(canAttach) ?? cards.find((s) => s.proof) ?? cards[0];
 
   function goTo(next: string) {
     onDate(next);
@@ -427,9 +433,10 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
     <>
       <Notice>
         {viewOnly ? "หลักฐานไลฟ์ของแต่ละ slot — บัญชีนี้ดูได้อย่างเดียว (เปิดดูรูป / ยอด GMV ได้ แต่แนบ / ลบ / กรอก GMV ไม่ได้)"
+          : noneMine ? `${date === todayKey() ? "วันนี้" : "วันที่เลือก"}ไม่มี slot ของคุณ · แนบหลักฐานได้ในวันที่คุณเป็น Admin (เลือกวันด้านล่าง)`
           : "แนบรูปแดชบอร์ด TikTok LIVE / Shopee Live (หน้าที่มีวันที่และเวลาเริ่ม–จบไลฟ์) เป็นหลักฐานทำเบิก · ไลฟ์ครั้งเดียวคลุมหลาย slot ให้ติ๊กทุก slot แล้วแนบรูปเดียว · GMV ของ TikTok ไม่ต้องกรอก ระบบดึงจากไฟล์เจาะไลฟ์ (Shopee / Facebook Live ยังต้องกรอก)"}
-        {day && !day.all ? " · เห็นเฉพาะ slot ที่คุณเป็น Admin" : ""}
-        {day?.all && !viewOnly && day.editable ? " · แก้ได้เฉพาะ slot ที่คุณเป็น Admin" : ""}
+        {day && !day.all && !noneMine ? " · เห็นเฉพาะ slot ที่คุณเป็น Admin" : ""}
+        {day?.all && !viewOnly && !noneMine && day.editable ? " · แก้ได้เฉพาะ slot ที่คุณเป็น Admin" : ""}
       </Notice>
 
       {day?.all ? <DriveBox tick={tick} canRun={day.editable == null && day.canEdit !== false} /> : null}
@@ -542,14 +549,14 @@ function DayView({ date, onDate, onTrend }: { date: string; onDate: (d: string) 
         />
       ) : (
         <div className="mt-3 space-y-4">
-          {groups.map((g, gi) => (
+          {groups.map((g) => (
             <section key={g.platform}>
               <div className="mb-1.5"><PlatformBadge name={g.platform} index={platforms.indexOf(g.platform)} /></div>
               <div className="space-y-1.5">
-                {g.slots.map((s, si) => (
+                {g.slots.map((s) => (
                   <SlotCard
                     key={s.mcSlotId}
-                    tour={gi === 0 && si === 0}
+                    tour={s === tourSlot ? (canAttach(s) ? "proof-slot" : "proof-slot-view") : undefined}
                     s={s}
                     on={selected.includes(s.mcSlotId)}
                     canEdit={canEditSlot(s)}

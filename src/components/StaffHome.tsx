@@ -134,7 +134,7 @@ export function StaffHome({ role, roles, onRole, onOpenMine, onOpenRules, onGo, 
       {cur.profile.workRule ? <MyWorkRules open role={role} month={thisMonth} className="mb-0" /> : null}
 
       {/* งานที่ต้องทำ / ทางลัด */}
-      <section data-tour="me-actions" className="divide-y rounded-xl border bg-card">
+      <section data-tour={isAdmin && proofCount > 0 ? "me-actions" : "me-links"} className="divide-y rounded-xl border bg-card">
         {isAdmin && proofCount > 0 ? (
           <Row icon={<CameraIcon />} warn title={`แนบหลักฐานไลฟ์ค้าง ${proofCount} slot`} sub="แนบรูปแดชบอร์ด + เวลาเริ่ม–จบจริง (ใช้ทำเบิก)" onClick={() => onGo("proof")} />
         ) : null}

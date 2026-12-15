@@ -38,7 +38,11 @@ export type TourStep = {
   task?: SetupId;
   /** หน้าปก "ทำ N อย่างนี้ก่อน" */
   checklist?: true;
+  /** at มีหลายชื่อ: เจอจุดชื่อนี้ = ใช้ข้อความนี้แทน (หน้าเดียวกันแต่คนละสิทธิ์ / คนละสถานะ) */
+  or?: Record<string, { title: string; body?: string; scene?: SceneId }>;
 };
+/** ข้อความของขั้นตามจุดที่เจอบนจอ (ไม่มีแบบเฉพาะ = ข้อความเดิม) */
+export const stepFor = (step: TourStep, hit: string): TourStep => (step.or?.[hit] ? { ...step, ...step.or[hit] } : step);
 
 /** mine = หน้าต่าง "ตารางของฉัน" (ไม่ใช่หน้า · ขึ้นตอนเปิดหน้าต่างครั้งแรก) */
 export const TOUR_IDS = ["home", "me", "mc", "admin", "owner", "proof", "stats", "trend", "claim", "plan", "ceo", "equipment", "training", "frames", "borrow", "mine"] as const;
@@ -101,19 +105,24 @@ export function setupStep(id: SetupId, c: SetupCtx): TourStep {
   if (id === "calendar") return { task: id, scene: "calendar", title: SETUP_NAME.calendar, body: "ทำครั้งเดียว คิวขึ้น Google Calendar เอง" };
   return { task: id, at: "profile-mine", scene: "my-queue", title: SETUP_NAME.mine, body: "กดชื่อคุณ = คิวทั้งเดือน + ยอดเงิน" };
 }
+/** ชื่อหน้าปก: ทำไปบ้างแล้ว = บอกเฉพาะที่เหลือ */
+export function coverTitle(tasks: SetupTask[]): string {
+  const left = tasks.filter((t) => !t.done).length;
+  return left === tasks.length ? `เริ่มใช้งาน ทำ ${left} อย่างนี้ก่อน` : left ? `เหลืออีก ${left} อย่าง` : "ทำครบแล้ว";
+}
 /** หน้าปก + ขั้นที่ยังไม่ได้ทำ (ทำแล้ว = ติ๊กไว้ในหน้าปก ไม่ต้องดูซ้ำ) */
 export function setupSteps(c: SetupCtx): TourStep[] {
   const tasks = setupTasks(c);
   if (!tasks.length) return [];
   return [
-    ...(tasks.length > 1 ? [{ checklist: true, title: `เริ่มใช้งาน ทำ ${tasks.length} อย่างนี้ก่อน` } satisfies TourStep] : []),
+    ...(tasks.length > 1 ? [{ checklist: true, title: coverTitle(tasks) } satisfies TourStep] : []),
     ...tasks.filter((t) => !t.done).map((t) => setupStep(t.id, c)),
   ];
 }
 
 // ---------- ส่วนกลางของเว็บ ----------
 
-/** ส่วนกลาง: ครั้งแรกเห็นเฉพาะ key · ที่เหลือต่อท้ายตอนกด "วิธีใช้" */
+/** ส่วนกลาง: ครั้งแรกเห็นเฉพาะ key · ที่เหลือต่อท้ายตอนกด "วิธีใช้" ในหน้าแรกเท่านั้น (ทุกหน้าซ้ำกัน = ยาวเกิน) */
 export const SHELL: TourStep[] = [
   { key: true, at: "location", scene: "pin", title: "สถานที่ทำงาน", body: "กดหมุด เปิด Google Maps นำทางเลย" },
   { at: ["nav-side", "nav-top", "nav-bottom"], scene: "menu", title: "เมนู", body: "เลขสีชมพู = งานที่ยังค้าง" },
@@ -130,6 +139,7 @@ export const SHELL_END: TourStep[] = [
 
 const SLOT_STEPS = (verb: "จอง" | "รับคิว"): TourStep[] => [
   { at: "board-switch", scene: "swap", labels: ["TikTok", "Shopee"], title: "สลับคิว TikTok / Shopee", body: `คุณ${verb}ได้ทั้งสองทีม` },
+  { at: "slot-empty", scene: "days", title: "ยังไม่มี slot ว่าง", body: "ทีมงานเปิดเพิ่มเมื่อไร จะขึ้นที่หน้านี้" },
   { at: "slot-limits", scene: "quota", title: "โควต้าต่อวัน", body: "ครบแล้ว เลือกวันนั้นเพิ่มไม่ได้" },
   { key: true, at: "slot-days", scene: "days", title: "เลือกวัน", body: "ปุ่มปฏิทินด้านขวา = ดูทั้งเดือน" },
   { at: "slot-tools", scene: "filter", title: "กรองช่อง", body: "ดูเฉพาะช่องที่ต้องการ" },
@@ -146,10 +156,13 @@ export const TOURS: Record<TourId, TourStep[]> = {
     { at: "#home-issues", scene: "fix", title: "ข้อมูลที่ควรแก้", body: "แต่ละเรื่องบอกวิธีแก้ไว้" },
   ],
   me: [
-    { at: "me-roles", scene: "swap", labels: ["Mc", "Admin"], title: "สลับบทบาท", body: "คุณเป็นทั้ง Mc และ Admin" },
+    { at: "me-roles", scene: "swap", labels: ["Mc", "Admin"], title: "สลับบทบาท", body: "กดเพื่อดูคิวและงานของอีกบทบาท" },
     { key: true, at: "me-queue", scene: "live", title: "คิวของฉัน", body: "คิววันนี้ + พรุ่งนี้ อยู่บนสุด" },
     { at: "me-month", scene: "kpi", title: "เดือนนี้", body: "ไลฟ์ไปแล้วกี่ slot กี่ชั่วโมง" },
-    { key: true, at: "me-actions", scene: "fix", title: "งานที่ต้องทำ", body: "แถวสีส้ม = ยังค้าง กดเพื่อทำได้เลย" },
+    {
+      key: true, at: ["me-actions", "me-links"], scene: "fix", title: "งานที่ต้องทำ", body: "แถวสีส้ม = ยังค้าง กดเพื่อทำได้เลย",
+      or: { "me-links": { scene: "menu", title: "ทางลัด", body: "กดไปหน้าที่ใช้บ่อยได้เลย" } },
+    },
   ],
   mc: SLOT_STEPS("จอง"),
   admin: SLOT_STEPS("รับคิว"),
@@ -169,9 +182,13 @@ export const TOURS: Record<TourId, TourStep[]> = {
   proof: [
     { at: "proof-view", scene: "swap", labels: ["รายวัน", "ราย Mc"], title: "สลับมุมมอง", body: "ราย Mc = ไล่แนบของ Shopee ทีละคน" },
     { at: "proof-date", scene: "days", title: "เลือกวัน", body: "กดลูกศร หรือกดวันที่" },
-    { key: true, at: "proof-missing", scene: "fix", title: "วันที่ยังขาด", body: "กดวันที่ ไปแนบได้เลย" },
+    { key: true, at: "proof-missing", scene: "fix", title: "วันที่ยังขาด", body: "กดวันที่ ไปดู slot ที่ยังขาด" },
     { at: "proof-filter", scene: "filter", title: "กรอง slot", body: "ดูเฉพาะที่ยังไม่ครบ" },
-    { key: true, at: "proof-slot", scene: "photo", title: "แนบหลักฐาน", body: "ติ๊ก slot แล้วแนบรูปแดชบอร์ด" },
+    {
+      key: true, at: ["proof-slot", "proof-slot-view"], scene: "photo", title: "แนบหลักฐาน", body: "ติ๊ก slot แล้วแนบรูปแดชบอร์ด",
+      // ดูได้อย่างเดียว / วันนั้นไม่มี slot ที่แก้ได้
+      or: { "proof-slot-view": { scene: "search", title: "ดูหลักฐาน", body: "กด \"ดูรูป\" ใน slot ที่แนบแล้ว" } },
+    },
     { at: "proof-slot", scene: "merge", title: "ไลฟ์ต่อกันหลาย slot", body: "ติ๊กทุก slot · ลืมติ๊ก = \"รวบเข้าหลักฐาน\"" },
     { at: "proof-slot", scene: "gmv", title: "GMV", body: "TikTok ขึ้นเอง · Shopee / Facebook กรอกเอง" },
   ],
@@ -304,6 +321,22 @@ export const pageSteps = (ids: TourId[], all: boolean): TourStep[] => ids.flatMa
 // ---------- ตำแหน่งกล่องคำแนะนำ ----------
 
 export type Box = { top: number; left: number; width: number; height: number };
+/**
+ * จุดอยู่ในส่วนที่เลื่อนได้ของหน้าต่าง (เช่น รายการใน "ตารางของฉัน"): ต้องเลื่อนส่วนนั้นเท่าไรจุดถึงจะเห็นครบ (0 = เห็นครบแล้ว)
+ *   area = ส่วนที่เห็นของรายการ · เลื่อนน้อยที่สุด · จุดสูงกว่าที่เห็น หรือ toTop (ไม่มีที่วางกล่อง) = ชิดขอบบน
+ */
+export function scrollDelta(target: Box, area: Box, toTop = false, gap = 8): number {
+  const up = target.top - area.top - gap;
+  const down = target.top + target.height - (area.top + area.height) + gap;
+  if (toTop || target.height + gap * 2 > area.height) return up;
+  return up < 0 ? up : down > 0 ? down : 0;
+}
+/** ตัดกรอบให้เหลือเฉพาะส่วนที่เห็นในรายการ (ไม่ล้นไปทับหัวหน้าต่างที่อยู่กับที่) */
+export function clipBox(b: Box, area: Box): Box {
+  const top = Math.min(Math.max(b.top, area.top), area.top + area.height);
+  return { ...b, top, height: Math.max(0, Math.min(b.top + b.height, area.top + area.height) - top) };
+}
+
 /**
  * วางกล่องคำแนะนำ (ขนาด tip) ใกล้จุดที่ชี้ (target · พิกัดบนจอ) ไม่ให้ล้นจอ (view)
  *   ใต้จุดก่อน → เหนือจุด → ขวา → ซ้าย (จุดสูงเกือบเต็มจอ เช่น เมนูด้านซ้าย) → ไม่พอเลย = ชิดล่างของจอ ทับจุดได้
