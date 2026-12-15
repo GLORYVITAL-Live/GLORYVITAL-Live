@@ -668,7 +668,9 @@ function Shell({ me }: { me: Me | null }) {
       <ToTop raised={bottomNav} />
       {me && tourIds.length ? (
         <PageTour
-          email={me.email} ids={tourIds} replay={tourReplay}
+          email={me.email} ids={tourIds} replay={tourReplay} mine={canOpenMine}
+          // แชร์ปฏิทินให้ระบบ: Mc / Admin เสริม (Admin ประจำไม่ต้อง)
+          calendar={me.mc ? "mc" : me.admin?.isExtra ? "admin" : null}
           fallback={{ title: page === "me" ? mineTitle : mode?.title ?? "GLORY VITAL Live", body: hint }}
         />
       ) : null}

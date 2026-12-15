@@ -8,6 +8,7 @@ import {
 import { api, useToast } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { isIOS, isStandalone, publishPush, type PushInfo } from "@/lib/device-setup";
 import { cn } from "@/lib/utils";
 
 // กระดิ่งแจ้งเตือนบนหัวเว็บ + เปิด / ปิดแจ้งเตือนเด้งเข้ามือถือ (Web Push) ของเครื่องนี้
@@ -19,6 +20,11 @@ type Item = { id: number; kind: string; title: string; body: string; page: strin
  *   dev = localhost สมัครไม่ได้ · dev-stale = เครื่องนี้เคยสมัครจาก localhost ค้างไว้ (กดปิดเพื่อล้างออก)
  */
 type PushState = "checking" | "unsupported" | "ios-install" | "denied" | "off" | "on" | "asking" | "enabling" | "disabling" | "dev" | "dev-stale";
+/** สถานะแบบย่อให้คำแนะนำ "ทำก่อน 1/2/3/4" (device-setup.ts) */
+const SETUP_PUSH: Record<PushState, PushInfo["state"]> = {
+  checking: "checking", unsupported: "none", dev: "none", "dev-stale": "none", "ios-install": "needs-app", denied: "blocked",
+  off: "off", asking: "off", enabling: "off", on: "on", disabling: "on",
+};
 
 /** localhost ใช้ฐานข้อมูลเดียวกับเว็บจริงแต่กุญแจแจ้งเตือนคนละชุด: เครื่องที่สมัครจากที่นี่เว็บจริงส่งหาไม่ได้ (/api/push ไม่รับด้วย) */
 const LOCAL_DEV = process.env.NODE_ENV !== "production";
@@ -87,9 +93,6 @@ async function dropStale(sub: PushSubscription) {
   await api("/api/push", { endpoint: sub.endpoint }, "DELETE").catch(() => undefined);
   await sub.unsubscribe().catch(() => false);
 }
-
-const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const isStandalone = () => matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 
 /** สถานะแจ้งเตือนเด้งของเครื่องนี้ + ลงทะเบียน service worker (เปิดไว้แล้ว = ส่งข้อมูลเครื่องให้เซิร์ฟเวอร์อีกรอบ กันข้อมูลหาย) */
 function usePush() {
@@ -214,6 +217,9 @@ export function NotificationBell({ onGo }: { onGo: (page: string) => void }) {
       toast((err as Error).message || "เปิดแจ้งเตือนไม่สำเร็จ", "error");
     }
   }
+
+  // บอกสถานะ + ปุ่มเปิดให้คำแนะนำการใช้เว็บ (ขั้น "เปิดแจ้งเตือน") ใช้ปุ่มเดียวกับในกระดิ่ง
+  useEffect(() => { publishPush({ state: SETUP_PUSH[push], busy: push === "asking" || push === "enabling" }, enable); });
 
   async function disable() {
     setPush("disabling");

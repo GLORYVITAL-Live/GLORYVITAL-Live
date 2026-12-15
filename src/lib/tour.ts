@@ -1,19 +1,43 @@
 /**
- * คำแนะนำการใช้เว็บแบบป๊อปอัปชี้ทีละจุด (ผู้ใช้ขอ 2026-12-14)
- *   เปิดหน้าไหนครั้งแรก = ขึ้นคำแนะนำของหน้านั้น (ครั้งแรกของบัญชีนี้ในเครื่องนี้ มีคำแนะนำส่วนกลางของเว็บนำหน้า)
- *   กด "ข้ามคำแนะนำ" ครั้งเดียว = ไม่ขึ้นเองอีกเลยทุกหน้า · ดูจนจบ = หน้านั้นไม่ขึ้นอีก · เปิดดูเองได้ที่ปุ่ม "วิธีใช้" ข้างชื่อหน้า
+ * คำแนะนำการใช้เว็บแบบป๊อปอัปชี้ทีละจุด (ผู้ใช้ขอ 2026-12-14 · ทำใหม่เป็นภาพเคลื่อนไหว + คำน้อยลง 2026-12-15)
+ *   1 ขั้น = ภาพเคลื่อนไหว (scene · src/components/TourScenes.tsx) + หัวข้อ + ข้อความบรรทัดเดียว
+ *   ครั้งแรก = "ทำ 4 อย่างนี้ก่อน" (ลงหน้าจอโฮม → เปิดแจ้งเตือน → แชร์ปฏิทิน → ดูคิวของฉัน · ทำแล้วติ๊กให้ ไม่ต้องทำซ้ำ)
+ *     แล้วต่อด้วยขั้นสำคัญของหน้าที่เปิด (key = true ไม่เกิน 3 ขั้น) · ขั้นที่เหลือดูได้จากปุ่ม "วิธีใช้" ข้างชื่อหน้า
+ *   กด "ข้าม" ครั้งเดียว = ไม่ขึ้นเองอีกเลยทุกหน้า · ดูจนจบ = หน้านั้นไม่ขึ้นอีก
  *   จุดที่ชี้ = data-tour="<ชื่อ>" ในหน้า (ขึ้นต้นด้วย # = id) · จุดที่ไม่มีบนจอ (ไม่มีสิทธิ์ / ไม่มีข้อมูล) ข้ามไปเอง
  *   จำไว้ในเครื่อง (localStorage) แยกตามอีเมล
  */
 
-export type TourItem = { at?: string; text: string };
+/** ภาพเคลื่อนไหวที่มี (วาดใน TourScenes.tsx ครบทุกชื่อ — TypeScript ตรวจให้) */
+export type SceneId =
+  | "install-ios" | "install-android" | "push" | "calendar" | "my-queue" | "pin" | "menu" | "theme" | "replay"
+  | "kpi" | "person" | "live" | "fix" | "bars" | "compare" | "tap" | "days" | "filter" | "swap" | "quota"
+  | "photo" | "merge" | "gmv" | "upload" | "range" | "grid-fill" | "save" | "search" | "play" | "money" | "doc" | "rank" | "bill";
+
+/** ไอคอนของรายการย่อย (แท็บ / ลิงก์ลัด) */
+export type TourIcon =
+  | "summary" | "bill" | "trophy" | "table" | "people" | "rules" | "chart" | "activity" | "wallet" | "flag" | "crown" | "upload"
+  | "video" | "slides" | "eye" | "shirt" | "sparkles" | "id" | "phone";
+
+/** รายการย่อย: ไอคอน + ชื่อ + คำสั้นๆ · ใส่ at = แสดงเฉพาะที่มีบนจอ */
+export type TourItem = { at?: string; icon: TourIcon; name: string; text: string };
 export type TourStep = {
   /** จุดที่ชี้: ชื่อใน data-tour หรือ #id · หลายค่า = ใช้อันแรกที่เห็นบนจอ · ไม่ใส่ = กล่องกลางจอ */
   at?: string | string[];
   title: string;
   body?: string;
-  /** รายการย่อย (เช่น แท็บ) · ใส่ at = แสดงเฉพาะที่มีบนจอ */
+  /** ภาพเคลื่อนไหวด้านบนของกล่อง */
+  scene?: SceneId;
+  /** คำในภาพ (ปุ่มสลับ 2 ปุ่ม / ชื่อปุ่มที่กด) */
+  labels?: string[];
+  /** รายการไอคอน (เช่น แท็บของหน้า) ใช้แทนภาพ */
   list?: TourItem[];
+  /** ขั้นสำคัญ: ขึ้นเองครั้งแรก · ไม่ใส่ = เห็นเฉพาะตอนกด "วิธีใช้" */
+  key?: true;
+  /** ขั้นของ "ทำก่อน 1/2/3/4" (มีเลขลำดับ ปุ่มลงมือทำ และเครื่องหมายว่าทำแล้ว) */
+  task?: SetupId;
+  /** หน้าปก "ทำ N อย่างนี้ก่อน" */
+  checklist?: true;
 };
 
 /** mine = หน้าต่าง "ตารางของฉัน" (ไม่ใช่หน้า · ขึ้นตอนเปิดหน้าต่างครั้งแรก) */
@@ -21,243 +45,261 @@ export const TOUR_IDS = ["home", "me", "mc", "admin", "owner", "proof", "stats",
 export type TourId = (typeof TOUR_IDS)[number];
 export const isTourId = (v: string): v is TourId => (TOUR_IDS as readonly string[]).includes(v);
 
-/** ส่วนกลางของเว็บ: ขึ้นครั้งเดียว ก่อนคำแนะนำของหน้าแรกที่เปิด */
-export const SHELL_START: TourStep[] = [
-  {
-    title: "ยินดีต้อนรับสู่ GLORY VITAL Live",
-    body: "คำแนะนำนี้จะพาดูจุดสำคัญของเว็บทีละจุด กด \"ถัดไป\" เพื่อดูต่อ\nไม่อยากดู กด \"ข้ามคำแนะนำ\" ได้เลย ข้ามแล้วจะไม่ขึ้นมาอีก",
-  },
-  {
-    at: ["nav-side", "nav-top", "nav-bottom"], title: "เมนูหน้า",
-    body: "สลับไปหน้าอื่นที่บัญชีของคุณใช้ได้ · ตัวเลขสีชมพูบนเมนู = งานที่ยังค้าง",
-  },
-  {
-    at: "bell", title: "แจ้งเตือน",
-    body: "เรื่องที่ต้องทำและการเปลี่ยนแปลงของคิวขึ้นที่กระดิ่งนี้ · กดเปิด \"แจ้งเตือนเด้ง\" ในนี้ ให้เด้งเข้ามือถือ / คอมแม้ไม่ได้เปิดเว็บ",
-  },
-  {
-    at: "location", title: "สถานที่ทำงาน",
-    body: "กดหมุดนี้เพื่อเปิด Google Maps นำทางไปที่ทำงาน (สตูดิโอไลฟ์)",
-  },
-  {
-    at: "profile-mine", title: "ตารางของฉัน",
-    body: "กดที่ชื่อของคุณเพื่อดูคิวทั้งเดือนและรายละเอียด (ยอดเงิน สลิป ใบ 50 ทวิ) · ปุ่มข้างๆ คือออกจากระบบ",
-  },
-  {
-    at: "profile", title: "บัญชีของคุณ",
-    body: "ชื่อและอีเมลที่เข้าสู่ระบบอยู่ · ปุ่มข้างๆ คือออกจากระบบ (ออกเฉพาะเครื่องนี้)",
-  },
-  { at: "theme", title: "ธีมสว่าง / มืด", body: "สลับสีหน้าเว็บ เว็บจำไว้ในเครื่องนี้" },
+// ---------- ทำก่อน 1 / 2 / 3 / 4 ----------
+
+/**
+ * ลำดับตั้งใจไว้: iPhone รับแจ้งเตือนเด้งได้ก็ต่อเมื่อเปิดเว็บจากไอคอนบนหน้าจอโฮม จึงต้องลงหน้าจอโฮมก่อนเปิดแจ้งเตือน
+ *   (ธ.ค. 2026 เครื่องที่เปิดแจ้งเตือนไว้เกือบทั้งหมดเป็น iPhone)
+ */
+export const SETUP_IDS = ["install", "push", "calendar", "mine"] as const;
+export type SetupId = (typeof SETUP_IDS)[number];
+
+export type SetupCtx = {
+  device: "ios" | "android" | "computer";
+  /** เปิดจากไอคอนบนหน้าจอโฮมอยู่ / เพิ่งติดตั้ง */
+  installed: boolean;
+  /** on = เปิดแล้ว · off = กดเปิดได้เลย · needs-app = iPhone ต้องเปิดจากไอคอนก่อน · blocked = เครื่องบล็อกไว้ · none = เครื่องนี้ใช้ไม่ได้ */
+  push: "on" | "off" | "needs-app" | "blocked" | "none";
+  /** none = ไม่ต้องแชร์ (อีเมลในองค์กร / ไม่ใช่ Mc, Admin เสริม) หรือยังตรวจไม่ได้ */
+  calendar: "ok" | "needed" | "none";
+  /** มี "ตารางของฉัน" */
+  mine: boolean;
+};
+export type SetupTask = { id: SetupId; no: number; done: boolean };
+
+/** สิ่งที่เครื่อง / บัญชีนี้ต้องทำ เรียงตามลำดับ (ไม่เกี่ยว = ไม่มีในรายการ เลขลำดับจึงไม่ข้าม) */
+export function setupTasks(c: SetupCtx): SetupTask[] {
+  const list: [SetupId, boolean, boolean][] = [
+    ["install", c.device !== "computer", c.installed],
+    ["push", c.push !== "none", c.push === "on"],
+    ["calendar", c.calendar !== "none", c.calendar === "ok"],
+    ["mine", c.mine, false],
+  ];
+  return list.filter(([, show]) => show).map(([id, , done], i) => ({ id, no: i + 1, done }));
+}
+/** ยังมีอะไรให้ลงมือทำไหม ("ดูคิวของฉัน" เป็นการแนะนำ ไม่นับ) */
+export const setupLeft = (tasks: SetupTask[]) => tasks.some((t) => !t.done && t.id !== "mine");
+
+/** ชื่อสั้นในหน้าปก */
+export const SETUP_NAME: Record<SetupId, string> = {
+  install: "ลงไว้หน้าจอโฮม", push: "เปิดแจ้งเตือน", calendar: "แชร์ปฏิทิน", mine: "ดูคิวของฉัน",
+};
+export function setupStep(id: SetupId, c: SetupCtx): TourStep {
+  if (id === "install") {
+    return c.device === "android"
+      ? { task: id, scene: "install-android", title: SETUP_NAME.install, body: "กด ⋮ แล้วเลือก \"เพิ่มลงในหน้าจอหลัก\"" }
+      : { task: id, scene: "install-ios", title: SETUP_NAME.install, body: "กด แชร์ แล้วเลือก \"เพิ่มไปยังหน้าจอโฮม\"\nไม่เห็นปุ่มแชร์? กด ⋯ ก่อน" };
+  }
+  if (id === "push") {
+    return {
+      task: id, at: "bell", scene: "push", title: SETUP_NAME.push,
+      body: c.push === "needs-app" ? "เปิดเว็บจากไอคอนที่หน้าจอโฮมก่อน แล้วกดกระดิ่งนี้"
+        : c.push === "blocked" ? "เครื่องนี้บล็อกไว้ เปิดที่ ตั้งค่าเครื่อง > การแจ้งเตือน"
+          : "คิวเปลี่ยน / ใกล้ไลฟ์ มือถือเด้งบอกทันที",
+    };
+  }
+  if (id === "calendar") return { task: id, scene: "calendar", title: SETUP_NAME.calendar, body: "ทำครั้งเดียว คิวขึ้น Google Calendar เอง" };
+  return { task: id, at: "profile-mine", scene: "my-queue", title: SETUP_NAME.mine, body: "กดชื่อคุณ = คิวทั้งเดือน + ยอดเงิน" };
+}
+/** หน้าปก + ขั้นที่ยังไม่ได้ทำ (ทำแล้ว = ติ๊กไว้ในหน้าปก ไม่ต้องดูซ้ำ) */
+export function setupSteps(c: SetupCtx): TourStep[] {
+  const tasks = setupTasks(c);
+  if (!tasks.length) return [];
+  return [
+    ...(tasks.length > 1 ? [{ checklist: true, title: `เริ่มใช้งาน ทำ ${tasks.length} อย่างนี้ก่อน` } satisfies TourStep] : []),
+    ...tasks.filter((t) => !t.done).map((t) => setupStep(t.id, c)),
+  ];
+}
+
+// ---------- ส่วนกลางของเว็บ ----------
+
+/** ส่วนกลาง: ครั้งแรกเห็นเฉพาะ key · ที่เหลือต่อท้ายตอนกด "วิธีใช้" */
+export const SHELL: TourStep[] = [
+  { key: true, at: "location", scene: "pin", title: "สถานที่ทำงาน", body: "กดหมุด เปิด Google Maps นำทางเลย" },
+  { at: ["nav-side", "nav-top", "nav-bottom"], scene: "menu", title: "เมนู", body: "เลขสีชมพู = งานที่ยังค้าง" },
+  { at: "bell", scene: "push", title: "กระดิ่ง", body: "งานที่ต้องทำ + คิวที่เปลี่ยน อยู่ในนี้" },
+  { at: "profile-mine", scene: "my-queue", title: "ตารางของฉัน", body: "กดชื่อคุณ = คิวทั้งเดือน + ยอดเงิน" },
+  { at: "theme", scene: "theme", title: "สว่าง / มืด", body: "กดสลับสีหน้าเว็บ" },
 ];
 /** ปิดท้ายรอบแรก: บอกที่เปิดดูคำแนะนำอีกครั้ง */
 export const SHELL_END: TourStep[] = [
-  { at: "help", title: "ดูคำแนะนำอีกครั้ง", body: "กด \"วิธีใช้\" ข้างชื่อหน้า เพื่อเปิดคำแนะนำของหน้านั้นได้ทุกเมื่อ" },
+  { at: "help", scene: "replay", title: "อยากดูอีก กดตรงนี้", body: "ทุกหน้ามีปุ่ม \"วิธีใช้\"" },
 ];
 
+// ---------- แต่ละหน้า ----------
+
 const SLOT_STEPS = (verb: "จอง" | "รับคิว"): TourStep[] => [
-  { at: "board-switch", title: "คิว TikTok / Shopee", body: `บัญชีนี้${verb}ได้ทั้งสองทีม กดสลับหน้าตรงนี้` },
-  { at: "slot-limits", title: "โควต้าต่อวัน", body: `${verb}ได้ไม่เกินจำนวน slot / ชั่วโมงต่อวันตามบรรทัดนี้ (นับรวมคิวที่มีอยู่แล้ว) · ข้อมูลอัปเดตเองอัตโนมัติ` },
-  {
-    at: "slot-days", title: "เลือกวัน",
-    body: `แถบนี้มีเฉพาะวันที่มี slot · ปุ่มปฏิทินด้านขวาดูทั้งเดือน · "ครบแล้ว" = วันนั้นคุณ${verb}ครบโควต้าแล้ว`,
-  },
-  { at: "slot-tools", title: "กรองและมุมมอง", body: "เลือกดูเฉพาะช่อง และสลับแบบการ์ด / ตาราง" },
-  verb === "จอง"
-    ? {
-      at: "slot-first", title: "เลือก slot",
-      body: "แตะ slot ที่ต้องการ (เลือกได้หลาย slot) แล้วกด \"จอง\" ที่แถบด้านล่าง ระบบลงปฏิทิน Google ให้เอง\nslot สีจาง = จองไม่ได้ เหตุผลเขียนไว้ใต้เวลา",
-    }
-    : {
-      at: "slot-first", title: "เลือก slot",
-      body: "แตะ slot ที่จะรับ (เลือกได้หลาย slot) แล้วกด \"รับคิว\" ที่แถบด้านล่าง ระบบใส่ชื่อและเบอร์ของคุณในปฏิทินของ Mc ให้เอง\nslot สีจาง = รับไม่ได้ เหตุผลเขียนไว้ใต้เวลา",
-    },
+  { at: "board-switch", scene: "swap", labels: ["TikTok", "Shopee"], title: "สลับคิว TikTok / Shopee", body: `คุณ${verb}ได้ทั้งสองทีม` },
+  { at: "slot-limits", scene: "quota", title: "โควต้าต่อวัน", body: "ครบแล้ว เลือกวันนั้นเพิ่มไม่ได้" },
+  { key: true, at: "slot-days", scene: "days", title: "เลือกวัน", body: "ปุ่มปฏิทินด้านขวา = ดูทั้งเดือน" },
+  { at: "slot-tools", scene: "filter", title: "กรองช่อง", body: "ดูเฉพาะช่องที่ต้องการ" },
+  { key: true, at: "slot-first", scene: "tap", labels: [verb], title: `แตะ slot แล้วกด${verb}`, body: "เลือกได้หลาย slot · สีจาง = เลือกไม่ได้" },
 ];
 
 export const TOURS: Record<TourId, TourStep[]> = {
   home: [
-    { at: "home-kpis", title: "สรุปงานค้าง", body: "ตัวเลขของแต่ละเรื่อง กดช่องไหนจะเลื่อนลงไปที่หัวข้อนั้น · สีส้ม = ต้องจัดการ · สีเขียว = ครบแล้ว" },
-    { at: "#home-month", title: "ภาพรวมเดือน", body: "ตัวเลขเดือนนี้ถึงวันนี้ เทียบเดือนก่อนช่วงเดียวกัน · ชั่วโมงไลฟ์รายวัน · Mc ที่ไลฟ์มากที่สุด · TikTok กับ Shopee" },
-    { at: "#home-live", title: "ไลฟ์วันนี้", body: "คิวของวันนี้ ใครไลฟ์ และแนบหลักฐาน / มี GMV แล้วหรือยัง" },
-    { at: ["#home-nomc", "#home-noadmin"], title: "ต้องหา Mc / Admin", body: "slot 7 วันข้างหน้าที่ยังไม่มีคน · กด \"จัดการ slot\" เพื่อใส่คน" },
-    { at: "#home-pending", title: "งานค้าง 7 วันล่าสุด", body: "slot ที่ยังไม่แนบหลักฐานไลฟ์ หรือยังไม่มี GMV · กดไปหน้าหลักฐานไลฟ์ได้จากหัวข้อ" },
-    { at: "#home-issues", title: "ข้อมูลที่ควรแก้", body: "ข้อมูลในชีต / หน้าพนักงานที่ผิดหรือขาด แต่ละเรื่องบอกวิธีแก้ไว้" },
+    { key: true, at: "home-kpis", scene: "kpi", title: "งานค้างทั้งหมด", body: "กดช่องไหน เลื่อนไปเรื่องนั้น" },
+    { at: "#home-month", scene: "bars", title: "ภาพรวมเดือน", body: "เดือนนี้ เทียบเดือนก่อนช่วงเดียวกัน" },
+    { key: true, at: "#home-live", scene: "live", title: "ไลฟ์วันนี้", body: "ใครไลฟ์ แนบหลักฐานแล้วหรือยัง" },
+    { key: true, at: ["#home-nomc", "#home-noadmin"], scene: "person", title: "ต้องหา Mc / Admin", body: "กด \"จัดการ slot\" เพื่อใส่คน" },
+    { at: "#home-pending", scene: "photo", title: "งานค้าง 7 วัน", body: "slot ที่ยังขาดหลักฐาน หรือ GMV" },
+    { at: "#home-issues", scene: "fix", title: "ข้อมูลที่ควรแก้", body: "แต่ละเรื่องบอกวิธีแก้ไว้" },
   ],
   me: [
-    { at: "me-roles", title: "สลับบทบาท", body: "บัญชีนี้เป็นทั้ง Mc และ Admin · กดเพื่อดูหน้าแรกของแต่ละบทบาท" },
-    { at: "me-queue", title: "คิวของฉัน", body: "คิววันนี้และพรุ่งนี้ (ไม่มี = แสดงคิวถัดไป) พร้อมเวลาและช่อง" },
-    { at: "me-month", title: "เดือนนี้", body: "จำนวน slot ชั่วโมง และวันที่มีคิวของเดือนนี้ · ไลฟ์ไปแล้วกี่ slot" },
-    { at: "me-actions", title: "ทางลัด", body: "งานที่ต้องทำและเมนูที่ใช้บ่อย เช่น จอง / รับคิว · แนบหลักฐาน · ส่งบิลค่ารถ · ตารางของฉัน · กฎการทำงาน" },
+    { at: "me-roles", scene: "swap", labels: ["Mc", "Admin"], title: "สลับบทบาท", body: "คุณเป็นทั้ง Mc และ Admin" },
+    { key: true, at: "me-queue", scene: "live", title: "คิวของฉัน", body: "คิววันนี้ + พรุ่งนี้ อยู่บนสุด" },
+    { at: "me-month", scene: "kpi", title: "เดือนนี้", body: "ไลฟ์ไปแล้วกี่ slot กี่ชั่วโมง" },
+    { key: true, at: "me-actions", scene: "fix", title: "งานที่ต้องทำ", body: "แถวสีส้ม = ยังค้าง กดเพื่อทำได้เลย" },
   ],
   mc: SLOT_STEPS("จอง"),
   admin: SLOT_STEPS("รับคิว"),
   owner: [
     {
-      at: "owner-tabs", title: "เมนูของหน้าเจ้าของ",
+      key: true, at: "owner-tabs", title: "แต่ละแท็บทำอะไร",
       list: [
-        { at: "owner-tab-summary", text: "สรุปรายเดือน: ชั่วโมงและค่าจ้างของ Mc / Admin แต่ละเดือน ใช้ทำเบิก" },
-        { at: "owner-tab-claims", text: "ใบเบิก: บิลค่ารถ / ของที่ซื้อ ที่ทีมส่งเข้ามา + ดาวน์โหลดไฟล์ Word" },
-        { at: "owner-tab-performance", text: "ผลงาน Mc: อันดับ แคมเปญ ยอดขายราย Mc" },
-        { at: "owner-tab-slots", text: "ตาราง slot: ใส่คน / สถานะรายวัน · แพลนทั้งเดือน · ดูหน้าจองแบบที่ Mc / Admin เห็น" },
-        { at: "owner-tab-staff", text: "พนักงาน: รายชื่อ อีเมล เบอร์ ค่าจ้าง และสิทธิ์ของแต่ละคน" },
-        { at: "owner-tab-rules", text: "กฎการทำงาน: ข้อความกฎที่ Mc / Admin เห็น" },
+        { at: "owner-tab-summary", icon: "summary", name: "สรุปรายเดือน", text: "ชั่วโมง + ค่าจ้าง" },
+        { at: "owner-tab-claims", icon: "bill", name: "ใบเบิก", text: "บิล + ไฟล์ Word" },
+        { at: "owner-tab-performance", icon: "trophy", name: "ผลงาน Mc", text: "อันดับ + ยอดขาย" },
+        { at: "owner-tab-slots", icon: "table", name: "ตาราง slot", text: "ใส่คน + แพลน" },
+        { at: "owner-tab-staff", icon: "people", name: "พนักงาน", text: "ข้อมูล + สิทธิ์" },
+        { at: "owner-tab-rules", icon: "rules", name: "กฎการทำงาน", text: "ที่ทีมเห็น" },
       ],
     },
   ],
   proof: [
-    { at: "proof-view", title: "มุมมอง", body: "\"รายวัน\" = ทุก slot ของวันที่เลือก · \"ราย Mc · Shopee\" = ไล่แนบหลักฐาน / กรอก GMV ของ Mc Shopee ทีละคน" },
-    { at: "proof-date", title: "เลือกวัน", body: "ลูกศรเลื่อนทีละวัน หรือกดวันที่เพื่อเลือกจากปฏิทิน · \"วันนี้\" = กลับมาวันนี้" },
-    { at: "proof-missing", title: "วันที่ยังขาด", body: "วันในเดือนนี้ที่ยังขาดหลักฐาน / รอไฟล์เจาะไลฟ์ / ยังไม่กรอก GMV · กดวันที่เพื่อไปที่วันนั้น" },
-    { at: "proof-filter", title: "กรอง slot", body: "ดูทั้งหมด หรือเฉพาะ slot ที่ยังไม่มีหลักฐาน / ยังไม่มี GMV" },
-    {
-      at: "proof-slot", title: "แนบหลักฐาน",
-      body: "ติ๊ก slot ที่ไลฟ์ (ไลฟ์ต่อกันหลาย slot ติ๊กทุก slot) แล้วกด \"แนบหลักฐาน\" ที่แถบด้านล่าง ใส่รูปแดชบอร์ดที่มีเวลาเริ่ม–จบไลฟ์\nลืมติ๊กรวม: กด \"รวบเข้าหลักฐาน\" บนการ์ดที่ยังไม่มีหลักฐาน ใช้รูปเดิมได้ ไม่ต้องอัปใหม่\nGMV ของ TikTok ขึ้นเองจากไฟล์เจาะไลฟ์ · Shopee / Facebook Live กด \"กรอก GMV\"",
-    },
+    { at: "proof-view", scene: "swap", labels: ["รายวัน", "ราย Mc"], title: "สลับมุมมอง", body: "ราย Mc = ไล่แนบของ Shopee ทีละคน" },
+    { at: "proof-date", scene: "days", title: "เลือกวัน", body: "กดลูกศร หรือกดวันที่" },
+    { key: true, at: "proof-missing", scene: "fix", title: "วันที่ยังขาด", body: "กดวันที่ ไปแนบได้เลย" },
+    { at: "proof-filter", scene: "filter", title: "กรอง slot", body: "ดูเฉพาะที่ยังไม่ครบ" },
+    { key: true, at: "proof-slot", scene: "photo", title: "แนบหลักฐาน", body: "ติ๊ก slot แล้วแนบรูปแดชบอร์ด" },
+    { at: "proof-slot", scene: "merge", title: "ไลฟ์ต่อกันหลาย slot", body: "ติ๊กทุก slot · ลืมติ๊ก = \"รวบเข้าหลักฐาน\"" },
+    { at: "proof-slot", scene: "gmv", title: "GMV", body: "TikTok ขึ้นเอง · Shopee / Facebook กรอกเอง" },
   ],
   stats: [
     {
-      at: "stats-tabs", title: "แท็บของหน้า Analytics",
+      key: true, at: "stats-tabs", title: "แต่ละแท็บดูอะไร",
       list: [
-        { at: "stats-tab-overview", text: "ภาพรวม / เทียบ: ยอดไลฟ์ TikTok / Shopee รายเดือน รายปี เทียบเป้าและช่วงก่อน" },
-        { at: "stats-tab-trend", text: "เจาะไลฟ์: ข้อมูลราย 30 นาทีของไลฟ์ TikTok และ GMV ของ Mc แต่ละคิว" },
-        { at: "stats-tab-cost", text: "Cost / ROI: ค่าใช้จ่ายทีมไลฟ์เทียบยอดขาย" },
-        { at: "stats-tab-campaign", text: "แคมเปญ: ยอดของวันแคมเปญแต่ละรอบ" },
-        { at: "stats-tab-ceo", text: "CEO Live: ยอดวันที่ CEO ไลฟ์ เทียบวันก่อน" },
-        { at: "stats-tab-upload", text: "อัปโหลด: อัปไฟล์ Export จาก TikTok / Shopee ให้ตัวเลขอัปเดต" },
+        { at: "stats-tab-overview", icon: "chart", name: "ภาพรวม", text: "ยอด เทียบเป้า" },
+        { at: "stats-tab-trend", icon: "activity", name: "เจาะไลฟ์", text: "ราย 30 นาที" },
+        { at: "stats-tab-cost", icon: "wallet", name: "Cost / ROI", text: "ค่าใช้จ่าย" },
+        { at: "stats-tab-campaign", icon: "flag", name: "แคมเปญ", text: "ยอดวันแคมเปญ" },
+        { at: "stats-tab-ceo", icon: "crown", name: "CEO Live", text: "เทียบวันก่อน" },
+        { at: "stats-tab-upload", icon: "upload", name: "อัปโหลด", text: "ไฟล์ Export" },
       ],
     },
   ],
   trend: [
-    { at: "trend-channel", title: "เลือกช่อง", body: "GLORY VITAL / GLORY LOVE / Cherry Glory · ตัวเลข = จำนวนไลฟ์ที่มีไฟล์แล้ว" },
-    {
-      at: "trend-upload", title: "อัปโหลดไฟล์",
-      body: "ดาวน์โหลดไฟล์ที่ชื่อลงท้าย _trend_stats.xlsx จาก TikTok แล้วอัปที่นี่ (เลือกได้หลายไฟล์ อย่าเปลี่ยนชื่อไฟล์) · GMV ของ Mc ในหน้าหลักฐานไลฟ์ขึ้นเอง",
-    },
-    { at: "trend-day", title: "วันและช่วงเวลา", body: "ปฏิทินกดได้เฉพาะวันที่มีไฟล์ของช่องนี้ · ปุ่มเวลา = ไลฟ์แต่ละรอบในวันนั้น พร้อม GMV" },
-    { at: "trend-compare", title: "เทียบกับ", body: "เทียบกับวันก่อน / สัปดาห์ก่อน / เดือนก่อน หรือเลือกเอง · นับเฉพาะช่วงเวลาเดียวกันของวัน" },
-    { at: "trend-range", title: "ดูบางช่วง", body: "เลือกช่วงเวลาในไลฟ์ (ทีละ 30 นาที) หรือกดปุ่มคิวของ Mc · กราฟ ตาราง และไฟล์ส่งออกใช้ช่วงนี้ทั้งหมด" },
+    { at: "trend-channel", scene: "filter", title: "เลือกช่อง", body: "ตัวเลข = จำนวนไลฟ์ที่มีไฟล์แล้ว" },
+    { key: true, at: "trend-upload", scene: "upload", title: "อัปไฟล์จาก TikTok", body: "ไฟล์ _trend_stats.xlsx · อย่าเปลี่ยนชื่อไฟล์" },
+    { key: true, at: "trend-day", scene: "days", title: "เลือกวัน / รอบไลฟ์", body: "กดได้เฉพาะวันที่มีไฟล์" },
+    { at: "trend-compare", scene: "compare", title: "เทียบไลฟ์อื่น", body: "เทียบเฉพาะเวลาเดียวกันของวัน" },
+    { at: "trend-range", scene: "range", title: "ดูบางช่วง", body: "เลือกช่วงเวลา หรือกดคิวของ Mc" },
   ],
   claim: [
-    { at: "claim-month", title: "เลือกเดือน", body: "ดูบิลที่ส่งไปแล้วของแต่ละเดือน" },
-    {
-      at: "claim-rides", title: "ส่งบิลค่ารถ",
-      body: "กด \"ส่งบิล\" แนบแคปหน้าจอ Grab / Bolt ใส่วันที่กับยอดเงินตามบิล · ค่ารถช่วงเช้าของคิว 07:30 เว็บคิดให้เอง ไม่ต้องส่ง",
-    },
-    { at: "claim-buy", title: "บิลของที่ซื้อ", body: "ชุด / พร็อพ / ของที่ซื้อมาใช้ไลฟ์ กด \"ส่งบิล\" แล้วแนบรูปบิล" },
+    { at: "claim-month", scene: "days", title: "เลือกเดือน", body: "ดูบิลที่ส่งไปแล้ว" },
+    { key: true, at: "claim-rides", scene: "bill", title: "ส่งบิลค่ารถ", body: "แนบรูป Grab / Bolt + วันที่ + ยอดเงิน\nคิวเช้า 07:30 เว็บคิดให้ ไม่ต้องส่ง" },
+    { key: true, at: "claim-buy", scene: "photo", title: "บิลของที่ซื้อ", body: "ชุด / พร็อพ แนบรูปบิลได้เลย" },
   ],
   plan: [
-    { at: "plan-bar", title: "เดือนและมุมมอง", body: "เลือก TikTok / Shopee และเดือนที่จะแพลน · สลับ \"ติ๊กเลือก slot\" / \"แบบชีต\" · ส่งออกไฟล์ได้" },
-    { at: "plan-pattern", title: "เติมทั้งเดือน", body: "เลือกช่อง วัน และเวลา แล้วเติม slot ทั้งเดือนทีเดียว หรือคัดลอกรูปแบบจากเดือนก่อน" },
-    {
-      at: "plan-summary", title: "ร่างแล้วค่อยบันทึก",
-      body: "ติ๊กช่องในตารางด้านล่างเพื่อเพิ่ม / ลบ slot เป็นร่าง แล้วกดบันทึกที่แถบด้านล่าง ระบบจะเขียนลงชีตให้ · บรรทัดนี้สรุปจำนวน slot และชั่วโมงของเดือน",
-    },
+    { at: "plan-bar", scene: "swap", labels: ["TikTok", "Shopee"], title: "เลือกทีมและเดือน", body: "ส่งออกไฟล์ก็อยู่แถวนี้" },
+    { key: true, at: "plan-pattern", scene: "grid-fill", title: "เติมทั้งเดือน", body: "เลือกช่อง วัน เวลา แล้วเติมทีเดียว" },
+    { key: true, at: "plan-summary", scene: "save", title: "ร่างก่อน แล้วค่อยบันทึก", body: "กดบันทึกแล้ว ลงชีตให้เอง" },
   ],
   ceo: [
-    { at: "ceo-range", title: "เลือกวัน CEO Live", body: "ตั้งช่วงวันที่ แล้วกดวันเพื่อเอาออก / ใส่กลับ · เลือกว่ายอดทั้งวันนับช่องไหน · ส่งออกไฟล์ / สไลด์ได้" },
-    { at: "ceo-chart", title: "GMV ทั้งวัน", body: "วัน CEO Live เทียบวันก่อน กดวันในกราฟ / ตารางเพื่อดูรายละเอียด" },
-    { at: "#ceo-detail", title: "รายละเอียดทีละวัน", body: "ตัวเลขรอบที่ CEO ไลฟ์ และทั้งวันเทียบวันก่อน · เลือกวันได้จากปุ่มด้านบน" },
+    { key: true, at: "ceo-range", scene: "days", title: "เลือกวัน CEO Live", body: "กดวันเพื่อเอาออก / ใส่กลับ" },
+    { key: true, at: "ceo-chart", scene: "bars", title: "GMV ทั้งวัน", body: "กดวันในกราฟ = ดูรายละเอียด" },
+    { at: "#ceo-detail", scene: "compare", title: "รายละเอียดทีละวัน", body: "เทียบกับวันก่อนหน้า" },
   ],
   equipment: [
-    { at: "equip-tabs", title: "อุปกรณ์ / คำขอยืม", body: "\"รายการอุปกรณ์\" = ทะเบียนของทั้งหมด · \"คำขอยืม\" = คำขอจากทีมอื่นที่รออนุมัติ" },
-    { at: "equip-search", title: "ค้นหาและเพิ่ม", body: "พิมพ์รหัส ชื่อ ยี่ห้อ รุ่น หรือสเปคเพื่อค้นหา · \"เพิ่มอุปกรณ์\" ลงทะเบียนของใหม่" },
-    { at: "equip-filter", title: "ตัวกรอง", body: "กรองตามหมวด สถานะ และที่เก็บ ตัวเลข = จำนวนรายการ" },
+    { key: true, at: "equip-tabs", scene: "swap", labels: ["อุปกรณ์", "คำขอยืม"], title: "อุปกรณ์ / คำขอยืม", body: "คำขอที่รออนุมัติ อยู่แท็บขวา" },
+    { key: true, at: "equip-search", scene: "search", title: "ค้นหา / เพิ่มของ", body: "พิมพ์รหัส ชื่อ หรือรุ่น" },
+    { at: "equip-filter", scene: "filter", title: "ตัวกรอง", body: "หมวด · สถานะ · ที่เก็บ" },
   ],
   training: [
     {
-      at: "training-tabs", title: "หมวดของหน้าเทรนนิ่ง",
+      key: true, at: "training-tabs", title: "มีอะไรในหน้านี้",
       list: [
-        { at: "training-tab-video", text: "วิดีโอเทรนนิ่ง: กดเล่นในหน้านี้ · คลิปที่มีป้าย \"บังคับ\" Mc ใหม่ต้องดูจบก่อนจองคิว" },
-        { at: "training-tab-slides", text: "สไลด์บรีฟโปรดักต์: เปิดอ่านทีละหน้า" },
-        { at: "training-tab-views", text: "ผู้เข้าชม: ใครดูคลิปไหนแล้วบ้าง" },
+        { at: "training-tab-video", icon: "video", name: "วิดีโอ", text: "ป้าย \"บังคับ\" ดูให้จบ" },
+        { at: "training-tab-slides", icon: "slides", name: "สไลด์บรีฟ", text: "เปิดอ่านทีละหน้า" },
+        { at: "training-tab-views", icon: "eye", name: "ผู้เข้าชม", text: "ใครดูแล้วบ้าง" },
       ],
     },
   ],
   // หน้าเฟรมไลฟ์ (ผู้ใช้ขอ 2026-12-14 ย้ายออกจากเทรนนิ่ง)
   frames: [
     {
-      at: "frames-tabs", title: "เฟรมไลฟ์ & การแต่งตัว",
+      at: "frames-tabs", title: "มี 2 แท็บ",
       list: [
-        { at: "frames-tab-frames", text: "เฟรม + บรีฟ: เฟรมของแต่ละช่องในช่วงนี้ และชุดที่ต้องใส่" },
-        { at: "frames-tab-look", text: "Look: แต่งหน้า / แต่งตัว ผู้หญิง / ผู้ชาย ใช้ทุกไลฟ์ (รูป Ref)" },
+        { at: "frames-tab-frames", icon: "shirt", name: "เฟรม + บรีฟ", text: "ชุดที่ต้องใส่" },
+        { at: "frames-tab-look", icon: "sparkles", name: "Look", text: "ตัวอย่างแต่งหน้า" },
       ],
     },
-    { at: "frames-filter", title: "เลือกช่อง", body: "ดูเฉพาะช่องที่คุณไลฟ์ · \"ดูช่วงที่ผ่านมา\" = เฟรมของช่วงก่อนหน้า" },
-    {
-      at: "frames-list", title: "ดูก่อนไปไลฟ์",
-      body: "ช่วงที่มีป้าย \"ตอนนี้\" คือเฟรมที่ใช้อยู่ กดที่เฟรมเพื่อเล่นวิดีโอ · บรีฟการแต่งตัวอยู่ด้านบนของแต่ละช่วง\nรายละเอียดคิวในตารางของฉันก็มีเฟรมของคิวนั้นด้วย",
-    },
+    { at: "frames-filter", scene: "filter", title: "เลือกช่อง", body: "ดูเฉพาะช่องที่คุณไลฟ์" },
+    { key: true, at: "frames-list", scene: "play", title: "ดูก่อนไปไลฟ์ทุกครั้ง", body: "ป้าย \"ตอนนี้\" = เฟรมที่ใช้อยู่ กดเล่นได้" },
   ],
   borrow: [
-    { at: "borrow-when", title: "วันเวลายืม / คืน", body: "เลือกวันเวลาก่อน ระบบจะบอกว่าแต่ละรายการว่างกี่ชิ้นในช่วงนั้น" },
-    { at: "borrow-items", title: "เลือกของ", body: "ค้นหาแล้วใส่จำนวนที่จะยืม ใส่สถานที่ใช้งาน แล้วกด \"ส่งคำขอยืม\" ทีมงานจะอนุมัติและแจ้งเตือนกลับ" },
-    { at: "borrow-mine", title: "คำขอของฉัน", body: "สถานะคำขอที่ส่งไปแล้ว ยกเลิกได้ถ้ายังไม่อนุมัติ" },
+    { key: true, at: "borrow-when", scene: "days", title: "เลือกวันยืม / คืน", body: "ระบบบอกว่าว่างกี่ชิ้น" },
+    { key: true, at: "borrow-items", scene: "tap", labels: ["ส่งคำขอยืม"], title: "เลือกของ แล้วส่งคำขอ", body: "ทีมงานอนุมัติแล้ว แจ้งเตือนกลับ" },
+    { at: "borrow-mine", scene: "fix", title: "คำขอของฉัน", body: "ยังไม่อนุมัติ ยกเลิกได้" },
   ],
   // หน้าต่าง "ตารางของฉัน" (ผู้ใช้ขอ 2026-12-14 + แนะนำสถานที่ทำงาน)
   mine: [
-    { at: "mine-profile", title: "ข้อมูลของคุณ", body: "ชื่อ อีเมล เบอร์โทร และค่าจ้างต่อชั่วโมง · Mc มีป้ายแร็งค์ข้างชื่อ กดแล้วเลื่อนไปดูแร็งค์" },
-    { at: "mine-month", title: "เลือกเดือน", body: "กดลูกศรเพื่อดูเดือนก่อน / เดือนหน้า ตัวเลขและคิวด้านล่างเปลี่ยนตามเดือนที่เลือก" },
-    { at: "mine-stats", title: "สรุปเดือน", body: "จำนวน slot ชั่วโมง และวันที่มีคิวของเดือนนี้ (ไม่นับคิวที่ยกเลิก)" },
-    {
-      at: "mine-pay", title: "ยอดเงิน",
-      body: "ยอดรวมทั้งเดือน แยกไลฟ์แล้ว / รอไลฟ์ · หักมาสาย ไลฟ์ชดเชย ค่ารถ และยอดที่โอนแล้ว / ค้างจ่าย บอกไว้ในกล่องนี้",
-    },
+    { at: "mine-profile", scene: "my-queue", title: "ข้อมูลของคุณ", body: "เบอร์ อีเมล และค่าจ้างต่อชั่วโมง" },
+    { at: "mine-month", scene: "days", title: "เลือกเดือน", body: "กดลูกศร ดูเดือนก่อน / เดือนหน้า" },
+    { at: "mine-stats", scene: "kpi", title: "สรุปเดือน", body: "ไม่นับคิวที่ยกเลิก" },
+    { key: true, at: "mine-pay", scene: "money", title: "ยอดเงิน", body: "ไลฟ์แล้ว · รอไลฟ์ · โอนแล้ว" },
     {
       at: "mine-links", title: "ลิงก์ลัด",
       list: [
-        { at: "mine-link-gmv", text: "ยอดขายของฉัน (GMV): ยอดขายจากคิวของคุณ" },
-        { at: "mine-link-rules", text: "กฎการทำงาน: มาสาย ยกเลิกคิว ไลฟ์ชดเชย" },
-        { at: "mine-link-docs", text: "เอกสารทำเบิก: ส่งบัตรประชาชนและสมุดบัญชีสำหรับรับเงิน" },
-        { at: "mine-link-look", text: "Look แต่งหน้า/แต่งตัว Mc: รูปตัวอย่าง" },
-        { at: "mine-link-guide", text: "วิธีใช้ / ลงแอปไว้หน้าจอโฮม: วิดีโอเพิ่มเว็บไว้หน้าจอมือถือ + แชร์ปฏิทิน" },
+        { at: "mine-link-gmv", icon: "chart", name: "ยอดขายของฉัน", text: "GMV จากคิวคุณ" },
+        { at: "mine-link-rules", icon: "rules", name: "กฎการทำงาน", text: "สาย / ยกเลิก" },
+        { at: "mine-link-docs", icon: "id", name: "เอกสารทำเบิก", text: "บัตร + สมุดบัญชี" },
+        { at: "mine-link-look", icon: "sparkles", name: "Look", text: "แต่งหน้า / ชุด" },
+        { at: "mine-link-guide", icon: "phone", name: "วิธีใช้", text: "ลงหน้าจอโฮม" },
       ],
     },
-    {
-      at: "mine-location", title: "สถานที่ทำงาน",
-      body: "กดเพื่อเปิด Google Maps นำทางไปที่ทำงาน (สตูดิโอไลฟ์) · ที่หัวเว็บมีปุ่มหมุดแผนที่ ใช้ได้เหมือนกัน",
-    },
-    { at: "mine-work", title: "เกณฑ์การทำงานของฉัน", body: "พนักงานประจำ: ทำงานไปเท่าไรแล้ว เทียบกับเกณฑ์ของเดือนที่เลือก" },
-    { at: "mine-tawi", title: "ใบ 50 ทวิ", body: "ครั้งแรกกรอกชื่อ-นามสกุลจริงเพื่อยืนยันตัวตน หลังจากนั้นดาวน์โหลดได้เลย" },
-    { at: "mine-slips", title: "สลิปโอนเงิน", body: "สลิปที่ฝ่ายบัญชีโอนให้ กดเพื่อดาวน์โหลด" },
-    {
-      at: ["mine-slot", "mine-empty"], title: "คิวของคุณ",
-      body: "คิวเรียงตามวัน กดที่การ์ดเพื่อดูรายละเอียดของคิวนั้น · ปุ่ม \"ยกเลิกคิว\" ขึ้นเฉพาะคิวที่ยังยกเลิกผ่านเว็บได้",
-    },
-    { at: "mine-rank", title: "แร็งค์ของคุณ", body: "แร็งค์ Mc ของคุณ กด \"แร็งค์คิดยังไง?\" เพื่อดูวิธีคิด" },
-    { at: "mine-help", title: "ดูคำแนะนำอีกครั้ง", body: "กด \"วิธีใช้\" ที่หัวหน้าต่างนี้ได้ทุกเมื่อ" },
+    { key: true, at: "mine-location", scene: "pin", title: "สถานที่ทำงาน", body: "กดเพื่อเปิดแผนที่นำทาง" },
+    { at: "mine-work", scene: "quota", title: "เกณฑ์การทำงาน", body: "เดือนนี้ทำไปเท่าไรแล้ว" },
+    { at: "mine-tawi", scene: "doc", title: "ใบ 50 ทวิ", body: "ครั้งแรกกรอกชื่อจริง แล้วโหลดได้เลย" },
+    { at: "mine-slips", scene: "doc", title: "สลิปโอนเงิน", body: "กดเพื่อดาวน์โหลด" },
+    { key: true, at: ["mine-slot", "mine-empty"], scene: "live", title: "คิวของคุณ", body: "กดการ์ดดูรายละเอียด · ยกเลิกคิวได้ที่การ์ด" },
+    { at: "mine-rank", scene: "rank", title: "แร็งค์ของคุณ", body: "กด \"แร็งค์คิดยังไง?\" ดูวิธีคิด" },
+    { at: "mine-help", scene: "replay", title: "อยากดูอีก กดตรงนี้", body: "ปุ่ม \"วิธีใช้\" ที่หัวหน้าต่าง" },
   ],
 };
 
-/** หน้าที่ข้อมูลโหลดทีหลัง: รอจุดนี้ขึ้นก่อนเริ่มแนะนำ (ไม่มี = จุดไหนก็ได้ของหน้านั้น) */
+/** หน้าที่ข้อมูลโหลดทีหลัง: รอจุดนี้ขึ้นก่อนเริ่มแนะนำ (ไม่มี = ดูจากขั้นสำคัญของหน้านั้น) */
 export const READY_AT: Partial<Record<TourId, string[]>> = {
   mine: ["mine-slot", "mine-empty"],
   frames: ["frames-list"],
+  equipment: ["equip-search"],
 };
 
 // ---------- ที่จำไว้ในเครื่อง ----------
 
 export const tourOffKey = (email: string) => `glory_tour_off:${email.toLowerCase()}`;
 export const tourSeenKey = (email: string) => `glory_tour_seen:${email.toLowerCase()}`;
-/** "shell,home,proof" -> รายการ (ตัดค่าที่ไม่รู้จักออก) */
+/** shell = ส่วนกลางแบบเดิม (ก่อน 2026-12-15) · setup = "ทำก่อน 1/2/3/4" */
+const EXTRA_SEEN = ["shell", "setup"];
+/** "setup,home,proof" -> รายการ (ตัดค่าที่ไม่รู้จักออก) */
 export function parseSeen(raw: string | null): string[] {
-  return [...new Set((raw ?? "").split(",").map((s) => s.trim()).filter((s) => s === "shell" || isTourId(s)))];
+  return [...new Set((raw ?? "").split(",").map((s) => s.trim()).filter((s) => EXTRA_SEEN.includes(s) || isTourId(s)))];
 }
 export const addSeen = (raw: string | null, ids: string[]) => [...new Set([...parseSeen(raw), ...ids])].join(",");
 
 /**
- * รอบที่ต้องขึ้นเอง: ปิดคำแนะนำแล้ว / ไม่มีหน้า = ไม่ขึ้น · ยังไม่เคยเห็นส่วนกลาง = ส่วนกลางนำหน้า + ปิดท้าย
- *   ids = หน้าที่เปิดอยู่ (+ แท็บย่อยที่มีคำแนะนำของตัวเอง เช่น เจาะไลฟ์ในหน้า Analytics)
+ * รอบที่ต้องขึ้นเอง: กดข้ามแล้ว / ไม่มีหน้า = ไม่ขึ้น
+ *   setup = ยังไม่เคยเห็น "ทำก่อน 1/2/3/4" (นำหน้ารอบนั้น แม้หน้าที่เปิดจะเคยดูแล้ว) · isNew = ไม่เคยเห็นส่วนกลางแบบเดิมด้วย
+ *   ids = หน้าที่เปิดอยู่ที่ยังไม่เคยดู (+ แท็บย่อยที่มีคำแนะนำของตัวเอง เช่น เจาะไลฟ์ในหน้า Analytics)
  */
-export function pendingTours(ids: TourId[], seenRaw: string | null, off: boolean): { ids: TourId[]; shell: boolean } {
-  if (off || !ids.length) return { ids: [], shell: false };
+export function pendingTours(ids: TourId[], seenRaw: string | null, off: boolean): { ids: TourId[]; setup: boolean; isNew: boolean } {
+  if (off || !ids.length) return { ids: [], setup: false, isNew: false };
   const seen = new Set(parseSeen(seenRaw));
-  const pages = ids.filter((id) => !seen.has(id));
-  return { ids: pages, shell: !!pages.length && !seen.has("shell") };
+  return { ids: ids.filter((id) => !seen.has(id)), setup: !seen.has("setup"), isNew: !seen.has("setup") && !seen.has("shell") };
 }
 
-/** ขั้นทั้งหมดของรอบนี้ (ส่วนกลางนำหน้า → หน้าที่เปิด → ปิดท้าย) */
-export function stepsOf(ids: TourId[], shell: boolean): TourStep[] {
-  return [...(shell ? SHELL_START : []), ...ids.flatMap((id) => TOURS[id]), ...(shell ? SHELL_END : [])];
-}
+/** ขั้นของหน้าที่เปิด: ขึ้นเอง = เฉพาะขั้นสำคัญ · กด "วิธีใช้" (all) = ทุกขั้น */
+export const pageSteps = (ids: TourId[], all: boolean): TourStep[] => ids.flatMap((id) => TOURS[id].filter((s) => all || s.key));
 
 // ---------- ตำแหน่งกล่องคำแนะนำ ----------
 
@@ -275,7 +317,8 @@ export function placeTip(target: Box | null, tip: { width: number; height: numbe
   const below = target.top + target.height + gap;
   if (below + tip.height <= view.height - margin) return { top: Math.max(margin, below), left };
   const above = target.top - gap - tip.height;
-  if (above >= margin) return { top: above, left };
+  // จุดยังเลื่อนเข้ามาไม่ถึงจอ (หน้ากำลังเลื่อน): กล่องรออยู่ขอบล่าง ไม่หลุดจอตามไป
+  if (above >= margin) return { top: clampY(above), left };
   // ด้านข้าง: กึ่งกลางของส่วนที่เห็นบนจอ
   const midY = clampY((Math.max(0, target.top) + Math.min(view.height, target.top + target.height)) / 2 - tip.height / 2);
   const right = target.left + target.width + gap;

@@ -1,6 +1,15 @@
 import { fail, ok, requireMe } from "@/lib/api";
 import { CALENDAR_SHARE_TO, calendarAccess, enqueueMissingCalendar, processCalendarJobs } from "@/lib/calendar";
 
+// คำแนะนำ "ทำก่อน 1/2/3/4": แชร์ปฏิทินแล้วหรือยัง (ดูอย่างเดียว ไม่ลงคิวให้)
+//   Admin ประจำไม่ต้องแชร์ = skip (กติกาเดียวกับ missingCalendarCounts)
+export async function GET() {
+  const r = await requireMe();
+  if ("res" in r) return r.res;
+  if (!r.me.mc && !r.me.admin?.isExtra) return ok({ access: "skip" });
+  return ok({ access: await calendarAccess(r.me.email) });
+}
+
 // ปุ่ม "แชร์แล้ว เช็กเลย" (Mc / Admin เสริม) — POST { role }
 //   ถาม Google ว่าบัญชีระบบเขียนปฏิทินของคนนี้ได้แล้วหรือยัง ได้แล้ว = ลงคิวที่ยังไม่มีนัดให้ทันที
 export async function POST(request: Request) {

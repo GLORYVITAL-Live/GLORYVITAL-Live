@@ -1,21 +1,42 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { createPortal } from "react-dom";
-import { XIcon } from "lucide-react";
+import { ArrowLeftIcon, BellRingIcon, CheckIcon, DownloadIcon, ImagesIcon, XIcon } from "lucide-react";
+import { api, useToast } from "@/components/shared";
 import { Button } from "@/components/ui/button";
-import { useLocal, writeLocal } from "@/lib/hooks";
-import { READY_AT, SHELL_END, SHELL_START, TOURS, addSeen, pendingTours, placeTip, stepsOf, tourOffKey, tourSeenKey, type Box, type TourId, type TourStep } from "@/lib/tour";
+import { enablePush, installApp, readPush, readSetup, useCanInstall, useInstalled, usePush } from "@/lib/device-setup";
+import { readLocal, useLocal, writeLocal } from "@/lib/hooks";
+import {
+  READY_AT, SHELL, SHELL_END, addSeen, pageSteps, pendingTours, placeTip, setupLeft, setupStep, setupSteps, setupTasks, tourOffKey, tourSeenKey,
+  type Box, type SetupCtx, type SetupTask, type TourId, type TourStep,
+} from "@/lib/tour";
 import { cn } from "@/lib/utils";
+
+// ภาพเคลื่อนไหวโหลดแยกตอนคำแนะนำขึ้นเท่านั้น (คนที่กดข้ามแล้วไม่ต้องโหลด) · โหลดไม่ได้ (เว็บเพิ่งอัปเดต) = เหลือแต่ข้อความ ไม่ให้หน้าเว็บล่ม
+const Nothing = () => null;
+const Blank = () => <div aria-hidden className="aspect-[5/2]" />;
+const Scene = dynamic(() => import("@/components/TourScenes").then((m) => m.Scene).catch(() => Nothing), { ssr: false, loading: Blank });
+const Tiles = dynamic(() => import("@/components/TourScenes").then((m) => m.Tiles).catch(() => Nothing), { ssr: false, loading: Blank });
+const Checklist = dynamic(() => import("@/components/TourScenes").then((m) => m.Checklist).catch(() => Nothing), { ssr: false, loading: Blank });
+const CalendarGuideDialog = dynamic(() => import("@/components/CalendarGuide").then((m) => m.CalendarGuideDialog).catch(() => Nothing), { ssr: false, loading: Nothing });
 
 /**
  * ป๊อปอัปแนะนำการใช้เว็บ (src/lib/tour.ts มีข้อความ + กติกา)
- *   ขึ้นเองเมื่อเปิดหน้าที่ยังไม่เคยดู (รอให้หน้าโหลด + ไม่มีหน้าต่างอื่นเปิดอยู่ เช่น กฎการทำงาน)
- *   replay เปลี่ยนค่า = เปิดดูเองจากปุ่ม "วิธีใช้" (ขึ้นได้แม้เคยกดข้าม)
+ *   ขึ้นเองเมื่อเปิดหน้าที่ยังไม่เคยดู (รอให้หน้าโหลด + ไม่มีหน้าต่างอื่นเปิดอยู่ เช่น กฎการทำงาน) เฉพาะขั้นสำคัญ
+ *   ครั้งแรกนำหน้าด้วย "ทำก่อน 1/2/3/4" · ขั้นพวกนี้มีปุ่มลงมือทำในกล่องเลย (เปิดแจ้งเตือน / ติดตั้ง / ดูวิธีแชร์ปฏิทิน)
+ *   replay เปลี่ยนค่า = เปิดดูเองจากปุ่ม "วิธีใช้" (ขึ้นได้แม้เคยกดข้าม) เห็นทุกขั้น
  *   ระหว่างแนะนำ: หน้าเว็บกดไม่ได้ (กันกดพลาด) · เลื่อนหน้าได้ · Esc = ปิด · ← → = ย้อน / ถัดไป
  */
 
-type Run = { steps: TourStep[]; ids: TourId[]; shell: boolean; replay: boolean };
+type Run = { steps: TourStep[]; ids: TourId[]; setup: boolean; replay: boolean; ctx: SetupCtx | null };
+
+/** ความสูงโดยประมาณของกล่อง (ภาพ + ข้อความ 2 บรรทัด + ปุ่ม) ใช้ตัดสินว่าต้องเลื่อนจุดที่ชี้ขึ้นไปบนจอไหม */
+const TIP_SPACE = 310;
+/** ผลเช็กปฏิทินล่าสุดของเครื่องนี้ ("needed" / "ok") ให้ปุ่ม "วิธีใช้" รู้โดยไม่ต้องถาม Google ใหม่ */
+const calKey = (email: string) => `glory_tour_calendar:${email.toLowerCase()}`;
+const calOf = (access: string): SetupCtx["calendar"] => (access === "ok" ? "ok" : access === "none" || access === "readonly" ? "needed" : "none");
 
 /** จุดที่ชี้: data-tour="ชื่อ" หรือ #id · เอาอันแรกที่เห็นบนจอ (ซ่อนด้วย display:none = ขนาด 0) */
 function findTarget(at: TourStep["at"]): HTMLElement | null {
@@ -45,22 +66,43 @@ function visibleSteps(steps: TourStep[]): TourStep[] {
     .filter((s) => !s.list || s.list.length || s.body);
 }
 /**
- * ขั้นของรอบนี้: [ส่วนกลาง] + หน้าที่เปิด (ไม่มีจุดให้ชี้เลย = กล่องกลางจอบอกว่าหน้านี้ทำอะไร) + [ปิดท้าย]
- *   replay = ส่วนกลางต่อท้ายแบบไม่มีขั้นต้อนรับ / ปิดท้าย
+ * ขึ้นเอง: [ทำก่อน 1/2/3/4] + [สถานที่ทำงาน (คนใหม่)] + ขั้นสำคัญของหน้าที่เปิด + [ปิดท้าย]
+ *   คนที่เคยดูส่วนกลางแบบเดิมแล้ว และเครื่องนี้ทำครบแล้ว = ไม่มีส่วน "ทำก่อน" · ว่าง = ไม่มีอะไรต้องขึ้น
  */
-function buildSteps(ids: TourId[], shell: boolean, fallback: TourStep, replay: boolean, inDialog: boolean): TourStep[] {
-  const page = visibleSteps(stepsOf(ids, false));
-  const body = page.length ? page : [fallback];
-  // ในหน้าต่าง: ส่วนกลาง (เมนู / กระดิ่ง) อยู่หลังหน้าต่าง ชี้ไม่ได้
-  if (inDialog) return body;
-  if (replay) return [...body, ...visibleSteps(SHELL_START.filter((s) => s.at))];
-  return shell ? [...visibleSteps(SHELL_START), ...body, ...visibleSteps(SHELL_END)] : body;
+function autoSteps(ids: TourId[], ctx: SetupCtx | null, isNew: boolean): TourStep[] {
+  const setup = ctx && (isNew || setupLeft(setupTasks(ctx))) ? visibleSteps(setupSteps(ctx)) : [];
+  return [
+    ...setup, ...(isNew ? visibleSteps(SHELL.filter((s) => s.key)) : []),
+    ...visibleSteps(pageSteps(ids, false)), ...(setup.length ? visibleSteps(SHELL_END) : []),
+  ];
 }
-/** ทุกหน้าในรอบนี้มีจุดขึ้นบนจอแล้วอย่างน้อย 1 จุด (หน้าโหลดข้อมูลเสร็จ) */
-const pagesReady = (ids: TourId[]) =>
-  ids.every((id) => (READY_AT[id] ? !!findTarget(READY_AT[id]) : TOURS[id].some((s) => s.at && findTarget(s.at))));
+/**
+ * กด "วิธีใช้": ทุกขั้นของหน้านี้ (ไม่มีจุดให้ชี้เลย = กล่องกลางจอบอกว่าหน้านี้ทำอะไร) + ส่วนกลาง + สิ่งที่เครื่องนี้ยังไม่ได้ทำ
+ *   ในหน้าต่าง (ตารางของฉัน): เฉพาะของหน้าต่าง ส่วนกลางอยู่ข้างหลัง ชี้ไม่ได้
+ */
+function replaySteps(ids: TourId[], ctx: SetupCtx | null, fallback: TourStep, inDialog: boolean): TourStep[] {
+  const page = visibleSteps(pageSteps(ids, true));
+  const body = page.length ? page : [fallback];
+  if (inDialog) return body;
+  const left = ctx ? setupTasks(ctx).filter((t) => !t.done && t.id !== "mine") : [];
+  // กระดิ่ง: ยังไม่เปิดแจ้งเตือน = ใช้ขั้น "เปิดแจ้งเตือน" แทน ไม่ชี้ซ้ำ 2 รอบ
+  const shell = SHELL.filter((s) => !(s.at === "bell" && left.some((t) => t.id === "push")));
+  return [...body, ...visibleSteps(shell), ...visibleSteps(left.map((t) => setupStep(t.id, ctx!)))];
+}
+/**
+ * หน้าโหลดข้อมูลถึงไหนแล้ว (ดูจากขั้นสำคัญที่จะขึ้นเอง): all = จุดขึ้นครบ เริ่มได้เลย · some = ขึ้นบางจุด (รอให้นิ่งก่อน) · none = ยังไม่มีเลย
+ *   บางจุดไม่มีจริงๆ (ไม่มีสิทธิ์ / ไม่มีข้อมูล) จึงไม่บังคับให้ครบ
+ */
+function pageLoad(ids: TourId[]): { state: "all" | "some" | "none"; count: number } {
+  const keys = pageSteps(ids, false);
+  const count = keys.filter((s) => findTarget(s.at)).length;
+  const gate = ids.every((id) => !READY_AT[id] || !!findTarget(READY_AT[id]));
+  return { count, state: !gate || (!count && keys.length) ? "none" : count === keys.length ? "all" : "some" };
+}
+/** รอหน้าโหลด: จุดขึ้นไม่ครบแต่ไม่มีเพิ่มแล้ว STEADY มิลลิวินาที = เริ่ม · ยังไม่มีอะไรให้ชี้เลยเกิน GIVE_UP = รอบหน้าค่อยขึ้น (กันโผล่มาตอนกำลังทำงาน) */
+const STEADY = 2400, GIVE_UP = 20_000;
 
-export function PageTour({ email, ids, fallback, replay, inDialog = false }: {
+export function PageTour({ email, ids, fallback, replay, inDialog = false, calendar = null, mine = false }: {
   email: string;
   ids: TourId[];
   /** หน้านี้ไม่มีจุดให้ชี้เลย (ไม่มีข้อมูล / ไม่มีสิทธิ์) = กล่องกลางจอบอกว่าหน้านี้ทำอะไร */
@@ -68,16 +110,41 @@ export function PageTour({ email, ids, fallback, replay, inDialog = false }: {
   replay: number;
   /** คำแนะนำของหน้าต่างที่เปิดอยู่ (ตารางของฉัน): ไม่รอหน้าต่างนั้น · ไม่มีส่วนกลาง */
   inDialog?: boolean;
+  /** บทบาทที่ต้องแชร์ปฏิทินให้ระบบ (Mc / Admin เสริม) · null = ไม่ต้อง */
+  calendar?: "mc" | "admin" | null;
+  /** มี "ตารางของฉัน" */
+  mine?: boolean;
 }) {
+  const toast = useToast();
   const offRaw = useLocal(tourOffKey(email));
   const seenRaw = useLocal(tourSeenKey(email));
   const [run, setRun] = useState<Run | null>(null);
-  const [index, setIndex] = useState(0);
+  // dir = ทิศที่ขั้นใหม่เลื่อนเข้ามา (1 = ถัดไป · -1 = ย้อนกลับ)
+  const [go, setGo] = useState({ i: 0, dir: 1 });
   const idsKey = ids.join(",");
   const found = pendingTours(ids, seenRaw, offRaw === "1");
-  const pending = inDialog ? { ...found, shell: false } : found;
-  const pendingKey = `${pending.shell ? "shell+" : ""}${pending.ids.join(",")}`;
+  const pending = inDialog ? { ...found, setup: false, isNew: false } : found;
+  const pendingKey = `${pending.setup ? "setup+" : ""}${pending.isNew ? "new+" : ""}${pending.ids.join(",")}`;
   const host = inDialog ? 1 : 0;
+
+  // แชร์ปฏิทินแล้วหรือยัง: ถามครั้งเดียว เฉพาะคนที่กำลังจะเห็น "ทำก่อน 1/2/3/4" · ถามไม่ได้ = ไม่มีขั้นนี้ (ไม่เตือนผิดคน)
+  const askCal = pending.setup && !!calendar;
+  const [cal, setCal] = useState<SetupCtx["calendar"] | null>(null);
+  useEffect(() => {
+    if (!askCal || cal !== null) return;
+    let alive = true;
+    api<{ access: string }>("/api/my/calendar")
+      .then((r) => { if (!alive) return; const c = r.ok ? calOf(r.access) : "none"; setCal(c); if (c !== "none") writeLocal(calKey(email), c); })
+      .catch(() => { if (alive) setCal("none"); });
+    return () => { alive = false; };
+  }, [askCal, cal, email]);
+  const [calOpen, setCalOpen] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const calNow = (): SetupCtx["calendar"] => {
+    if (!calendar) return "none";
+    const saved = cal ?? readLocal(calKey(email));
+    return saved === "ok" || saved === "needed" ? saved : "none";
+  };
 
   // เปลี่ยนหน้าระหว่างแนะนำ = ปิดรอบเดิม (ยังไม่นับว่าดูแล้ว) · หน้าใหม่ที่ยังไม่เคยดูจะขึ้นของตัวเอง
   const [runFor, setRunFor] = useState(idsKey);
@@ -86,21 +153,31 @@ export function PageTour({ email, ids, fallback, replay, inDialog = false }: {
     if (run) setRun(null);
   }
 
-  // ขึ้นเอง: รอให้หน้าโหลด (ทุกหน้าในรอบมีจุดขึ้นแล้ว หรือรอครบ 6 วินาที) และไม่มีหน้าต่างอื่นเปิดอยู่
+  // ขึ้นเอง: รอให้หน้าโหลด (pageLoad) และไม่มีหน้าต่างอื่นเปิดอยู่ · "ทำก่อน 1/2/3/4" รอหน้าไม่เกิน 6 วินาที
   useEffect(() => {
-    if (run || !pending.ids.length) return;
-    let alive = true, waited = 0, timer = 0;
+    if (run || (!pending.ids.length && !pending.setup)) return;
+    let alive = true, waited = 0, timer = 0, count = -1, steady = 0;
     const tick = () => {
       if (!alive) return;
       if (!dialogOpen(host)) {
-        const ready = pagesReady(pending.ids);
-        if (ready || waited >= 6000) {
+        // กระดิ่งตรวจเครื่องเสร็จ + รู้ผลปฏิทินแล้ว ถึงรู้ว่าต้องแนะนำอะไรบ้าง
+        const known = !pending.setup || (readPush().state !== "checking" && (!askCal || cal !== null));
+        const load = pageLoad(pending.ids);
+        steady = load.count === count ? steady + 300 : 0;
+        count = load.count;
+        const ready = known && (load.state === "all" || (load.state === "some" && steady >= STEADY));
+        if (ready || (pending.setup && waited >= 6000) || waited >= GIVE_UP) {
           // หน้าเพิ่งโหลดเสร็จ: รออีกนิดให้ส่วนอื่นขึ้นครบก่อนเลือกจุด
           timer = window.setTimeout(() => {
             if (!alive) return;
             if (dialogOpen(host)) { timer = window.setTimeout(tick, 400); return; }
-            setIndex(0);
-            setRun({ steps: buildSteps(pending.ids, pending.shell, fallback, false, inDialog), ids: pending.ids, shell: pending.shell, replay: false });
+            const ctx = pending.setup ? readSetup(calNow(), mine) : null;
+            const steps = autoSteps(pending.ids, ctx, pending.isNew);
+            // ไม่มีอะไรต้องแนะนำ: เครื่องนี้ทำครบแล้ว = จำไว้ ไม่ต้องเช็กอีก · หน้ายังไม่มีจุดให้ชี้ (ไม่มีข้อมูล) = ยังไม่นับว่าดูแล้ว รอบหน้าค่อยขึ้น
+            if (!steps.length) { if (pending.setup) writeLocal(tourSeenKey(email), addSeen(seenRaw, ["setup", "shell"])); return; }
+            const shown = pending.ids.filter((id) => visibleSteps(pageSteps([id], false)).length);
+            setGo({ i: 0, dir: 1 });
+            setRun({ steps, ids: shown, setup: pending.setup, replay: false, ctx });
           }, ready ? 500 : 0);
           return;
         }
@@ -110,49 +187,92 @@ export function PageTour({ email, ids, fallback, replay, inDialog = false }: {
     };
     timer = window.setTimeout(tick, 300);
     return () => { alive = false; clearTimeout(timer); };
-    // pendingKey รวม ids + shell แล้ว · fallback เปลี่ยนตามหน้า (เปลี่ยนหน้า = pendingKey เปลี่ยน)
+    // pendingKey รวม ids + setup แล้ว · cal = ผลเช็กปฏิทินมาถึง
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [run, pendingKey]);
+  }, [run, pendingKey, cal]);
 
-  // เปิดดูเอง (ปุ่ม "วิธีใช้"): หน้านี้ + ส่วนกลาง (ไม่มีขั้นต้อนรับ / ปิดท้าย)
+  // เปิดดูเอง (ปุ่ม "วิธีใช้"): ทุกขั้นของหน้านี้ + ส่วนกลาง + สิ่งที่เครื่องนี้ยังไม่ได้ทำ
   const [replayed, setReplayed] = useState(replay);
   if (replayed !== replay) {
     setReplayed(replay);
     if (replay && ids.length) {
-      setIndex(0);
-      setRun({ steps: buildSteps(ids, false, fallback, true, inDialog), ids, shell: false, replay: true });
+      const ctx = inDialog ? null : readSetup(calNow(), mine);
+      setGo({ i: 0, dir: 1 });
+      setRun({ steps: replaySteps(ids, ctx, fallback, inDialog), ids, setup: false, replay: true, ctx });
     }
   }
 
   if (!run) return null;
   const close = (how: "done" | "skip") => {
     if (!run.replay) {
-      writeLocal(tourSeenKey(email), addSeen(seenRaw, [...run.ids, ...(run.shell ? ["shell"] : [])]));
+      writeLocal(tourSeenKey(email), addSeen(seenRaw, [...run.ids, ...(run.setup ? ["setup", "shell"] : [])]));
       if (how === "skip") writeLocal(tourOffKey(email), "1");
     }
     setRun(null);
   };
+  // ดูวิธีแชร์ปฏิทิน (มีรูปทีละขั้น): พักคำแนะนำไว้ ปิดหน้าต่างแล้วกลับมาที่ขั้นเดิม
+  const checkCalendar = async () => {
+    setChecking(true);
+    try {
+      const r = await api<{ access: string }>("/api/my/calendar", { role: calendar });
+      if (!r.ok) throw new Error(r.message);
+      const fine = r.access === "ok" || r.access === "skip";
+      toast(r.message ?? "", fine ? undefined : "error");
+      if (fine) { setCal("ok"); writeLocal(calKey(email), "ok"); setCalOpen(false); }
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setChecking(false);
+    }
+  };
+  if (calOpen) return <CalendarGuideDialog open onClose={() => setCalOpen(false)} onCheck={checkCalendar} checking={checking} />;
   return createPortal(
     <TourOverlay
       key={`${run.replay ? "r" : "a"}${replay}-${run.ids.join(",")}`}
-      steps={run.steps} index={Math.min(index, run.steps.length - 1)} onIndex={setIndex} replay={run.replay}
+      steps={run.steps} index={Math.min(go.i, run.steps.length - 1)} dir={go.dir} replay={run.replay}
+      onIndex={(i) => setGo((prev) => ({ i, dir: i < prev.i ? -1 : 1 }))}
+      ctx={run.ctx ? { ...run.ctx, calendar: cal === "ok" ? "ok" : run.ctx.calendar } : null} onCalendar={() => setCalOpen(true)}
       onDone={() => close("done")} onSkip={() => close(run.replay ? "done" : "skip")}
     />,
     document.body,
   );
 }
 
-function TourOverlay({ steps, index, onIndex, replay, onDone, onSkip }: {
-  steps: TourStep[]; index: number; onIndex: (i: number) => void; replay: boolean; onDone: () => void; onSkip: () => void;
+/** ปุ่มลงมือทำของขั้น "ทำก่อน 1/2/3/4" (null = ขั้นนี้ไม่มีปุ่ม ทำตามภาพเอง) */
+function taskAction(task: SetupTask, ctx: SetupCtx, busy: boolean, canInstall: boolean, onCalendar: () => void): { label: ReactNode; run: () => void; busy?: boolean } | null {
+  if (task.done) return null;
+  if (task.id === "push" && ctx.push === "off") {
+    return { label: busy ? "กด \"อนุญาต\" ที่ป๊อปอัป" : <><BellRingIcon />เปิดแจ้งเตือน</>, run: enablePush, busy };
+  }
+  if (task.id === "install" && canInstall) return { label: <><DownloadIcon />ติดตั้งเลย</>, run: () => void installApp() };
+  if (task.id === "calendar") return { label: <><ImagesIcon />ดูวิธีแชร์ (มีรูป)</>, run: onCalendar };
+  return null;
+}
+
+function TourOverlay({ steps, index, dir, onIndex, replay, ctx: start, onCalendar, onDone, onSkip }: {
+  steps: TourStep[]; index: number; dir: number; onIndex: (i: number) => void; replay: boolean; ctx: SetupCtx | null; onCalendar: () => void; onDone: () => void; onSkip: () => void;
 }) {
   const step = steps[index];
   const last = index === steps.length - 1;
+  // สถานะเครื่องตอนนี้ (กดเปิดแจ้งเตือน / ติดตั้งในขั้นนี้แล้ว = ขึ้นว่าทำแล้วทันที)
+  const push = usePush(), canInstall = useCanInstall(), installed = useInstalled();
+  const ctx = start ? { ...start, push: push.state === "checking" ? start.push : push.state, installed: start.installed || installed } : null;
+  const tasks = ctx ? setupTasks(ctx) : [];
+  const task = step.task ? tasks.find((t) => t.id === step.task) ?? null : null;
+  const view1 = task && ctx ? setupStep(task.id, ctx) : step;
+  const action = task && ctx ? taskAction(task, ctx, push.busy, canInstall, onCalendar) : null;
   const titleId = useId(), bodyId = useId();
   const tipRef = useRef<HTMLDivElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
   const [rect, setRect] = useState<Box | null>(null);
   const [tip, setTip] = useState({ width: 320, height: 180 });
-  const [view, setView] = useState({ width: 1024, height: 768 });
+  const [view, setView] = useState(() => ({ width: document.documentElement.clientWidth || innerWidth, height: innerHeight }));
+  // ขั้นแรก: วัดขนาดจริงแล้ววางตรงที่เลย (ไม่เลื่อนมาจากที่อื่น) · ขั้นต่อไปค่อยเลื่อนตามกัน
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(true), 150);
+    return () => clearTimeout(timer);
+  }, []);
 
   // กลับไปที่ปุ่มเดิมหลังปิด
   useEffect(() => {
@@ -166,9 +286,15 @@ function TourOverlay({ steps, index, onIndex, replay, onDone, onSkip }: {
     if (el) {
       const r = el.getBoundingClientRect();
       const fixed = getComputedStyle(el).position === "fixed" || !!el.closest("[data-bottom-nav], aside");
-      if (!fixed && (r.top < 64 || r.bottom > innerHeight - 64)) {
+      // จอเล็ก: วางกล่องเหนือ / ใต้จุดไม่พอ = เลื่อนจุดขึ้นไปใกล้ขอบบน ให้กล่องอยู่ข้างใต้ ไม่ทับกัน
+      const room = (top: number) => Math.max(top, innerHeight - top - r.height) >= TIP_SPACE;
+      const tight = innerWidth < 900 && !room(r.top), center = (innerHeight - r.height) / 2;
+      if (!fixed && (r.top < 64 || r.bottom > innerHeight - 64 || tight)) {
         const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-        el.scrollIntoView({ block: r.height > innerHeight * 0.6 ? "start" : "center", behavior: reduce ? "auto" : "smooth" });
+        const margin = el.style.scrollMarginTop;
+        el.style.scrollMarginTop = "72px";
+        el.scrollIntoView({ block: r.height > innerHeight * 0.6 || (innerWidth < 900 && !room(center)) ? "start" : "center", behavior: reduce ? "auto" : "smooth" });
+        el.style.scrollMarginTop = margin;
       }
     }
     let frame = 0;
@@ -194,16 +320,16 @@ function TourOverlay({ steps, index, onIndex, replay, onDone, onSkip }: {
   useLayoutEffect(() => {
     const el = tipRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect();
-      setTip((prev) => (prev.width === r.width && prev.height === r.height ? prev : { width: r.width, height: r.height }));
-    });
+    // offsetWidth / Height: ไม่รวมแอนิเมชันย่อขยายตอนกล่องขึ้น
+    const size = () => setTip((prev) => (prev.width === el.offsetWidth && prev.height === el.offsetHeight ? prev : { width: el.offsetWidth, height: el.offsetHeight }));
+    size();
+    const ro = new ResizeObserver(size);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
-  const go = (i: number) => onIndex(Math.max(0, Math.min(steps.length - 1, i)));
-  const next = () => (last ? onDone() : go(index + 1));
+  const move = (i: number) => onIndex(Math.max(0, Math.min(steps.length - 1, i)));
+  const next = () => (last ? onDone() : move(index + 1));
 
   // Esc / ← → / Enter ฟังทั้งหน้า: คำแนะนำซ้อนบนหน้าต่าง (ตารางของฉัน) หน้าต่างดึงโฟกัสกลับไปไว้ในตัวเอง
   //   Enter ตอนโฟกัสอยู่นอกกล่อง = ถัดไป (กันไปกดปุ่มในหน้าต่างด้านหลัง)
@@ -211,12 +337,12 @@ function TourOverlay({ steps, index, onIndex, replay, onDone, onSkip }: {
     const onDoc = (e: KeyboardEvent) => {
       const inTip = !!tipRef.current?.contains(document.activeElement);
       if (e.key === "Escape") { e.preventDefault(); onDone(); return; }
-      const move = e.key === "ArrowRight" || (e.key === "Enter" && !inTip) ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-      if (!move) return;
+      const by = e.key === "ArrowRight" || (e.key === "Enter" && !inTip) ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (!by) return;
       e.preventDefault();
       e.stopPropagation();
-      if (move > 0 && index >= steps.length - 1) onDone();
-      else onIndex(Math.max(0, Math.min(steps.length - 1, index + move)));
+      if (by > 0 && index >= steps.length - 1) onDone();
+      else if (index + by >= 0) onIndex(index + by);
     };
     document.addEventListener("keydown", onDoc, true);
     return () => document.removeEventListener("keydown", onDoc, true);
@@ -249,51 +375,70 @@ function TourOverlay({ steps, index, onIndex, replay, onDone, onSkip }: {
       <div className="absolute inset-0" aria-hidden onMouseDown={(e) => e.preventDefault()} />
       {hole ? (
         <div
-          aria-hidden
-          className="pointer-events-none fixed rounded-xl ring-2 ring-primary transition-[top,left,width,height] duration-300 ease-out motion-reduce:transition-none"
+          // key คนละตัวกับพื้นมืด: ไม่ใช้กล่องเดียวกันต่อ (กรอบจะเลื่อนมาจากมุมจอ)
+          key="hole" aria-hidden
+          className={cn("pointer-events-none fixed rounded-xl ring-2 ring-primary", settled && "transition-[top,left,width,height] duration-300 ease-out motion-reduce:transition-none")}
           // วงเรืองชมพูรอบกรอบ + พื้นมืดรอบนอก (ธีมมืดพื้นเดิมก็มืดอยู่แล้ว วงเรืองช่วยให้เห็นจุดชัด)
           style={{ ...hole, boxShadow: "0 0 0 5px color-mix(in oklab, var(--primary) 35%, transparent), 0 0 0 9999px rgb(0 0 0 / 0.62)" }}
-        />
-      ) : <div aria-hidden className="absolute inset-0 bg-black/60" />}
+        >
+          {/* วงกระเพื่อมเรียกสายตาไปที่จุดจริงในหน้า */}
+          <span key={index} className="tour-pulse absolute inset-0 rounded-xl" />
+        </div>
+      ) : <div key="dim" aria-hidden className="absolute inset-0 bg-black/60" />}
 
       <div
         ref={tipRef} data-tour-tip role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={bodyId}
-        className="fixed w-[min(340px,calc(100vw-24px))] rounded-2xl border bg-card p-4 text-card-foreground shadow-xl transition-[top,left] duration-300 ease-out motion-reduce:transition-none"
+        className={cn(
+          "fixed w-[min(340px,calc(100vw-24px))] animate-in overflow-hidden rounded-2xl border bg-card p-3 text-card-foreground shadow-xl duration-300 fade-in-0 zoom-in-95 motion-reduce:animate-none",
+          settled && "transition-[top,left] ease-out motion-reduce:transition-none",
+        )}
         style={{ top: pos.top, left: pos.left }}
       >
-        <div key={index} className="animate-in fade-in-0 duration-200 motion-reduce:animate-none">
-          <div className="flex items-start gap-2">
-            <h2 id={titleId} className="min-w-0 flex-1 text-base font-bold">{step.title}</h2>
-            <span className="shrink-0 pt-0.5 text-xs text-muted-foreground tabular-nums">{index + 1}/{steps.length}</span>
-            <button
-              type="button" onClick={onDone} aria-label="ปิดคำแนะนำ" title="ปิด"
-              className="-mt-1 -mr-1 grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-4"
-            >
-              <XIcon />
-            </button>
+        {/* แถบบอกขั้นด้านบน (แบบสตอรี่) + ปุ่มปิด */}
+        <div className="mb-2 flex items-center gap-2">
+          <div aria-hidden className="flex min-w-0 flex-1 gap-[3px]">
+            {steps.map((s, i) => (
+              <span key={i} className="h-1 flex-1 overflow-hidden rounded-full bg-muted-foreground/25">
+                <span className={cn("block h-full origin-left bg-primary transition-transform duration-300 motion-reduce:transition-none", i <= index ? "scale-x-100" : "scale-x-0")} />
+              </span>
+            ))}
           </div>
-          <div id={bodyId} className="mt-1.5 text-sm leading-relaxed">
-            {step.body ? <p className="whitespace-pre-line">{step.body}</p> : null}
-            {step.list?.length ? (
-              <ul className="mt-1 space-y-1">
-                {step.list.map((i) => <li key={i.text} className="flex gap-2"><span aria-hidden className="mt-2 size-1.5 shrink-0 rounded-full bg-primary" />{i.text}</li>)}
-              </ul>
-            ) : null}
-          </div>
+          <span className="sr-only">ขั้นที่ {index + 1} จาก {steps.length}</span>
+          <button
+            type="button" onClick={onDone} aria-label="ปิดคำแนะนำ" title="ปิด"
+            className="-my-1 -mr-1 grid size-7 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-4"
+          >
+            <XIcon />
+          </button>
         </div>
-        {/* จุดบอกขั้น (ยาวเกิน 12 ขั้นใช้ตัวเลขมุมขวาบนอย่างเดียว) */}
-        {steps.length > 1 && steps.length <= 12 ? (
-          <div aria-hidden className="mt-3 flex gap-1">
-            {steps.map((s, i) => <span key={i} className={cn("h-1.5 rounded-full transition-all duration-300 motion-reduce:transition-none", i === index ? "w-4 bg-primary" : "w-1.5 bg-muted-foreground/30")} />)}
+        <div key={index} className="tour-step" style={{ "--x": `${dir * 24}px` } as CSSProperties}>
+          {/* ภาพเคลื่อนไหว / ไอคอนของแต่ละแท็บ / รายการทำก่อน 1–4 */}
+          {step.checklist || step.scene || step.list?.length ? (
+            <div className="overflow-hidden rounded-xl bg-secondary">
+              {step.checklist ? <Checklist tasks={tasks} /> : step.scene ? <Scene id={view1.scene ?? step.scene} labels={step.labels} /> : <Tiles items={step.list ?? []} />}
+            </div>
+          ) : null}
+          <div className="mt-2.5 flex items-center gap-2 px-1">
+            {task ? (
+              <span aria-hidden className={cn("grid size-6 shrink-0 place-items-center rounded-full text-xs font-bold [&_svg]:size-3.5", task.done ? "bg-success text-card" : "bg-primary text-primary-foreground")}>
+                {task.done ? <CheckIcon strokeWidth={3} /> : task.no}
+              </span>
+            ) : null}
+            <h2 id={titleId} className="min-w-0 flex-1 text-[17px] leading-snug font-bold">{view1.title}</h2>
+            {task?.done ? <span className="shrink-0 text-xs font-semibold text-success">ทำแล้ว</span> : null}
           </div>
-        ) : null}
-        <div className="mt-3 flex items-center gap-2">
-          <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={onSkip}>
-            {replay ? "ปิด" : "ข้ามคำแนะนำ"}
-          </Button>
+          <div id={bodyId} className="mt-0.5 px-1 text-sm leading-snug whitespace-pre-line text-muted-foreground">{view1.body}</div>
+          {action ? (
+            <Button size="lg" className="mt-2.5 w-full rounded-full" disabled={action.busy} onClick={action.run}>{action.label}</Button>
+          ) : null}
+        </div>
+        <div className="mt-2.5 flex items-center gap-2">
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={onSkip}>{replay ? "ปิด" : "ข้าม"}</Button>
           <div className="ml-auto flex gap-2">
-            {index > 0 ? <Button variant="outline" size="sm" onClick={() => go(index - 1)}>ย้อนกลับ</Button> : null}
-            <Button ref={nextRef} size="sm" onClick={next}>{last ? "เข้าใจแล้ว" : "ถัดไป"}</Button>
+            {index > 0 ? <Button variant="outline" size="icon-sm" className="rounded-full" aria-label="ย้อนกลับ" title="ย้อนกลับ" onClick={() => move(index - 1)}><ArrowLeftIcon /></Button> : null}
+            <Button ref={nextRef} size="sm" variant={action ? "outline" : "default"} className="rounded-full px-4" onClick={next}>
+              {last ? "เข้าใจแล้ว" : action ? "ไว้ก่อน" : step.checklist ? "เริ่มเลย" : "ถัดไป"}
+            </Button>
           </div>
         </div>
       </div>

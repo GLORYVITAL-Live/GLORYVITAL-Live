@@ -257,6 +257,43 @@
 @keyframes gauge-turn { from { transform: rotate(0deg); } }
 .live-dot { animation: live-dot 1.6s ease-out infinite; }
 @keyframes live-dot { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--destructive) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
+/*
+ * ภาพเคลื่อนไหวในคำแนะนำการใช้เว็บ (ผู้ใช้ขอ 2026-12-15 · TourScenes.tsx)
+ *   ทุกตัวเขียนเฉพาะจุดเริ่ม แล้วจบที่ภาพจริง: ปิดการเคลื่อนไหว = เห็นภาพสุดท้ายครบ · --x / --y = มาจากไหน
+ *   tour-pulse = วงกระเพื่อมรอบจุดที่ชี้ในหน้าจริง
+ */
+[class^="ts-"], [class*=" ts-"] { transform-box: fill-box; transform-origin: center; animation: 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ts-in { animation-name: page-in; }
+.ts-pop { animation-name: ts-pop; animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes ts-pop { from { opacity: 0; transform: scale(0.3); } }
+.ts-rise { animation-name: rise; }
+.ts-up { animation-name: ts-up; }
+@keyframes ts-up { from { transform: translateY(44px); } }
+.ts-drop { animation-name: ts-drop; animation-timing-function: cubic-bezier(0.34, 1.4, 0.64, 1); }
+@keyframes ts-drop { from { opacity: 0; transform: translateY(-22px); } }
+.ts-move { animation-name: ts-move; animation-duration: 0.6s; }
+@keyframes ts-move { from { transform: translate(var(--x, 0), var(--y, 0)); } }
+.ts-fly { animation-name: ts-fly; animation-duration: 0.75s; }
+@keyframes ts-fly { from { opacity: 0; transform: translate(var(--x, 0), var(--y, 0)) scale(0.8); } 30% { opacity: 1; } }
+.ts-grow { transform-origin: bottom; animation-name: bar-grow; }
+.ts-wide { transform-origin: left; animation-name: bar-fill; }
+.ts-draw { stroke-dasharray: 1; animation-name: line-draw; animation-duration: 0.8s; }
+.ts-ring { transform-origin: top; animation-name: ts-ring; animation-duration: 1.1s; animation-timing-function: ease-in-out; }
+@keyframes ts-ring { 15% { transform: rotate(16deg); } 35% { transform: rotate(-14deg); } 55% { transform: rotate(9deg); } 75% { transform: rotate(-5deg); } }
+.ts-finger { transform-origin: 30% 8%; animation-name: ts-finger; animation-duration: 0.75s; animation-timing-function: ease-out; }
+@keyframes ts-finger { from { opacity: 0; transform: translate(var(--x, 24px), var(--y, 24px)); } 50% { opacity: 1; transform: none; } 70% { transform: scale(0.8); } }
+.ts-ripple { opacity: 0; animation-name: ts-ripple; animation-duration: 0.7s; animation-timing-function: ease-out; }
+@keyframes ts-ripple { from { opacity: 0.45; transform: scale(0.2); } }
+.ts-beat { opacity: 0; animation: ts-ripple 1.5s ease-out infinite; }
+.ts-gone { opacity: 0; animation-name: ts-gone; animation-duration: 0.2s; }
+@keyframes ts-gone { from { opacity: 1; } }
+.ts-fade { opacity: 0.22; animation-name: ts-gone; }
+.tour-pulse { animation: tour-pulse 1.6s ease-out infinite; }
+@keyframes tour-pulse { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand-glow) 70%, transparent); } 75%, to { box-shadow: 0 0 0 16px transparent; } }
+/* ขั้นถัดไปเลื่อนเข้าจากขวา · ย้อนกลับเลื่อนเข้าจากซ้าย (--x) */
+.tour-step { animation: tour-step 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+@keyframes tour-step { from { opacity: 0; transform: translateX(var(--x, 24px)); } }
+
 /* สลับธีม: ธีมใหม่ขยายเป็นวงกลมจากปุ่ม (App toggleTheme · ใช้ View Transitions เฉพาะตอนสลับธีม) */
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 
@@ -264,6 +301,8 @@
   .refresh-bar { animation: none; background: var(--brand-glow); opacity: 0.5; }
   .bar-grow, .bar-fill, .line-draw, .dot-pop, .page-in, .rise, .stagger > *, .donut-arc, .fade-in { animation: none; }
   .page-blur, .gauge-sweep, .gauge-turn, .live-dot { animation: none; }
+  [class^="ts-"], [class*=" ts-"], .tour-pulse, .tour-step { animation: none; }
+  .ts-draw { stroke-dasharray: none; }
   .roll-strip { transition: none; }
   .line-draw { stroke-dasharray: none; }
   .lift, .press { transition: none; }
