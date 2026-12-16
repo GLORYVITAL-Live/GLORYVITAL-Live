@@ -19,6 +19,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useLocal, writeLocal } from "@/lib/hooks";
 import { liveTeamOf, onBoard, type Board } from "@/lib/live-team";
 import { isShopeePlatform } from "@/lib/platform";
+import type { LiveStatsMap } from "@/lib/slot-lives";
 import { cn } from "@/lib/utils";
 
 /**
@@ -52,7 +53,7 @@ function useGmvData(url: string | null) {
 }
 
 /** เลือกเดือน + รายงาน · dialog = เลือกเดือนอยู่นอกส่วนที่เลื่อนได้ (ติดหัวหน้าต่าง) */
-function GmvView({ data, dialog = false }: { data: MyGmvData; dialog?: boolean }) {
+function GmvView({ data, livesUrl, dialog = false }: { data: MyGmvData; livesUrl: (month: string) => string; dialog?: boolean }) {
   const [month, setMonth] = useState(data.last);
   const go = (by: number) => {
     const next = shiftMonth(month, by);
@@ -60,8 +61,8 @@ function GmvView({ data, dialog = false }: { data: MyGmvData; dialog?: boolean }
   };
   const nav = <MonthNav label={monText(month)} onPrev={() => go(-1)} onNext={() => go(1)} />;
   return dialog
-    ? <>{nav}<DialogBody><Report data={data} month={month} /></DialogBody></>
-    : <>{nav}<Report data={data} month={month} /></>;
+    ? <>{nav}<DialogBody><Report data={data} month={month} livesUrl={livesUrl} /></DialogBody></>
+    : <>{nav}<Report data={data} month={month} livesUrl={livesUrl} /></>;
 }
 
 function GmvState({ error, onRetry }: { error: string; onRetry: () => void }) {
@@ -81,7 +82,7 @@ export function MyGmv({ open, onClose }: { open: boolean; onClose: () => void })
   const { data, error, retry } = useGmvData(open ? "/api/my/gmv" : null);
   return (
     <AppDialog open={open} onClose={onClose} title="ยอดขายของฉัน" className="sm:max-w-[720px]">
-      {data ? <GmvView data={data} dialog /> : <GmvState error={error} onRetry={retry} />}
+      {data ? <GmvView data={data} livesUrl={(m) => `/api/my/gmv?lives=${m}`} dialog /> : <GmvState error={error} onRetry={retry} />}
     </AppDialog>
   );
 }
@@ -175,11 +176,11 @@ export function McGmvPanel() {
         ) : null}
       </div>
       <p className="text-xs text-muted-foreground">
-        ชุดเดียวกับที่ Mc ประจำเห็นใน &quot;ตารางของฉัน &gt; ยอดขายของฉัน&quot; · กดปุ่มสไลด์เพื่อดึง PowerPoint / Google Slides
+        ชุดเดียวกับที่ Mc ประจำเห็นใน &quot;ตารางของฉัน &gt; ยอดขายของฉัน&quot; · สไลด์ = PowerPoint / Google Slides · ยอดรายคิว = Excel / Google Sheet ราย slot ไลฟ์
         {mc && liveTeamOf(mc.platform) === "both" ? <b className="block font-semibold text-foreground">{mc.name} ไลฟ์ทั้งสองแพลตฟอร์ม · ตัวเลขนี้นับเฉพาะคิว {board === "shopee" ? "Shopee" : "TikTok"}</b> : null}
       </p>
       <div className="rounded-xl border bg-card p-3 sm:p-4">
-        {data && mc ? <GmvView key={`${mc.id}|${board}`} data={data} />
+        {data && mc ? <GmvView key={`${mc.id}|${board}`} data={data} livesUrl={(m) => `/api/owner/mc-gmv?id=${mc.id}&lives=${m}`} />
           : mcs && !mc ? <p className="py-6 text-center text-sm text-muted-foreground">ยังไม่มี Mc ในแพลตฟอร์มนี้</p>
             : <GmvState error={error} onRetry={retry} />}
       </div>
@@ -187,7 +188,7 @@ export function McGmvPanel() {
   );
 }
 
-function Report({ data, month }: { data: MyGmvData; month: string }) {
+function Report({ data, month, livesUrl }: { data: MyGmvData; month: string; livesUrl: (month: string) => string }) {
   const sum = summary(data, month);
   const base = sum.prevSame ?? sum.prev;
   const months = monthSeries(data, data.last);
@@ -205,6 +206,15 @@ function Report({ data, month }: { data: MyGmvData; month: string }) {
           build={async () => (await import("@/lib/my-gmv-slides")).buildMyGmvDeck(data, month, stampNow())}
         />
         <ExportMenu label="ไฟล์ตัวเลข" size="sm" build={async () => (await import("@/lib/my-gmv-slides")).myGmvBook(data, month)} />
+        {/* ราย slot ไลฟ์ หน้าตาเหมือนชีตที่ Mc จดเอง (ผู้ใช้ขอ 2026-12-16) · ออเดอร์ / ผู้ชม โหลดตอนกด */}
+        <ExportMenu
+          label="ยอดรายคิว" size="sm"
+          build={async () => {
+            const [res, { slotLivesBook }] = await Promise.all([api<LiveStatsMap>(livesUrl(month)), import("@/lib/slot-lives")]);
+            if (!res.ok) throw new Error(res.message);
+            return slotLivesBook(data, month, res);
+          }}
+        />
       </div>
 
       {/* ตัวเลขหลักในกล่องเดียว (เดิมการ์ดแยก 4 ใบ) · เทียบกับอะไรอยู่หัวกล่องครั้งเดียว · GMV = ตัวเลขนำ */}

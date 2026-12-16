@@ -1,10 +1,11 @@
 import { fail, ok, requireOwner } from "@/lib/api";
-import { myGmvData } from "@/lib/my-gmv-db";
+import { livesMonth, myGmvData, myLiveStats } from "@/lib/my-gmv-db";
 import { isTestAccount } from "@/lib/staff-check";
 import { createAdminClient } from "@/lib/supabase/server";
 
 // ผลงาน Mc > ยอดขายราย Mc — Owner ฝั่ง Mc (เหมือนอันดับ Mc) ดู / ดึงสไลด์ยอดขายของ Mc คนไหนก็ได้ (ผู้ใช้ขอ 2026-11-26)
 //   ไม่ส่ง id = รายชื่อ Mc (Mc ประจำขึ้นก่อน) · ?id= = ข้อมูลชุดเดียวกับที่ Mc ประจำเห็นในตารางของฉัน (src/lib/my-gmv-db.ts)
+//   ?id=&lives=YYYY-MM = ออเดอร์ / ผู้ชม ต่อคิวของเดือน (ไฟล์ "ยอดรายคิว")
 export async function GET(request: Request) {
   const r = await requireOwner("บัญชีนี้ไม่มีสิทธิ์ดูยอดขายของ Mc", "read");
   if ("res" in r) return r.res;
@@ -23,6 +24,8 @@ export async function GET(request: Request) {
     }
     const { data: mc } = await db.from("staff").select("id, name").eq("id", id).eq("role", "mc").maybeSingle();
     if (!mc) return fail("ไม่พบ Mc คนนี้", 404);
+    const month = livesMonth(request);
+    if (month) return ok(await myLiveStats(Number(mc.id), month));
     return ok(await myGmvData({ id: Number(mc.id), name: String(mc.name) }));
   } catch (err) {
     return fail(`โหลดยอดขายไม่สำเร็จ: ${(err as Error).message}`, 500);

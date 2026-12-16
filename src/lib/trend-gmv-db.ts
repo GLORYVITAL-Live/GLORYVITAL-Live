@@ -4,7 +4,7 @@ import type { TrendRow } from "@/lib/live-trend";
 import { spanMs } from "@/lib/plan-clash";
 import { slotPlatformOf } from "@/lib/platform";
 import type { createAdminClient } from "@/lib/supabase/server";
-import { liveSpan, nextGmv, trendGmvBySlot, type GmvSource, type TrendLive } from "@/lib/trend-gmv";
+import { nextGmv, trendGaps, trendGmvBySlot, type GmvSource, type TrendLive } from "@/lib/trend-gmv";
 
 /**
  * เติม GMV ของคิว Mc จากไฟล์เจาะไลฟ์ (กติกาอยู่ใน src/lib/trend-gmv.ts)
@@ -84,11 +84,7 @@ export async function trendGmvChanges(db: Db, fromMs: number, toMs: number): Pro
       const s = exported.find((x) => x.start === start && x.account === String(t.account_id));
       return { startedAt: new Date(start).toISOString(), endMs: s ? s.end : null, columns: t.columns, rows: t.rows };
     });
-    // ไลฟ์ในไฟล์ Export ที่ไม่มีไฟล์เจาะไลฟ์ (เวลาเริ่มในสองไฟล์อาจต่างกันนาทีสองนาที = ดูว่าซ้อนกันเกินครึ่งไหม)
-    const spans = lives.map(liveSpan);
-    const gaps = exported.filter((s) => s.end > s.start
-      && !spans.some((x) => Math.min(x.end, s.end) - Math.max(x.start, s.start) > (s.end - s.start) / 2));
-    const gmv = trendGmvBySlot(lives, slots, gaps);
+    const gmv = trendGmvBySlot(lives, slots, trendGaps(exported, lives));
     mine.forEach((r, i) => {
       if (!r.mc_id || r.confirmed === false) return;
       if (slots[i].end <= fromMs || slots[i].start >= toMs) return;

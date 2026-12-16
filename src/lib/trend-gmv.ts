@@ -27,16 +27,19 @@ export const liveSpan = (l: TrendLive): Span => ({ start: Date.parse(l.startedAt
  *   slots = คิวทุกคิวของช่องนั้น (รวมแพลนกลุ่มภายนอก ไม่งั้นยอดของเขาจะไปลงคิวอื่น)
  *   gaps = ไลฟ์ที่รู้ว่ามี (ไฟล์ Export) แต่ยังไม่มีไฟล์เจาะไลฟ์ · คิวที่ซ้อนกับไลฟ์พวกนี้ยอดยังไม่ครบ = ยังไม่ให้ยอด
  */
-export function trendGmvBySlot(lives: TrendLive[], slots: Span[], gaps: Span[] = []): Map<number, number> {
-  const sums = new Map<number, { gmv: number; ms: number }>();
+export const trendGmvBySlot = (lives: TrendLive[], slots: Span[], gaps: Span[] = []) => trendSumBySlot(lives, slots, gaps, TREND_GMV_COL);
+
+/** ผลรวมของคอลัมน์ key ต่อคิว (เกณฑ์เดียวกับยอด GMV ข้างบน) · ใช้ได้เฉพาะคอลัมน์ที่บวกข้ามช่วงได้ (TrendCol.sum) */
+export function trendSumBySlot(lives: TrendLive[], slots: Span[], gaps: Span[], key: string): Map<number, number> {
+  const sums = new Map<number, { sum: number; ms: number }>();
   for (const l of lives) {
-    const gi = colAt(l.columns, TREND_GMV_COL);
+    const gi = colAt(l.columns, key);
     if (gi < 0) continue;
     trendSpans(l.startedAt, l.rows.map((r) => r.t), liveSpan(l).end).forEach((span, i) => {
       const at = slotOf(slots, span);
       if (at < 0) return;
-      const s = sums.get(at) ?? { gmv: 0, ms: 0 };
-      s.gmv += l.rows[i].v[gi] ?? 0;
+      const s = sums.get(at) ?? { sum: 0, ms: 0 };
+      s.sum += l.rows[i].v[gi] ?? 0;
       s.ms += Math.max(0, Math.min(span.end, slots[at].end) - Math.max(span.start, slots[at].start));
       sums.set(at, s);
     });
@@ -46,9 +49,16 @@ export function trendGmvBySlot(lives: TrendLive[], slots: Span[], gaps: Span[] =
     const slot = slots[at];
     if (s.ms < (slot.end - slot.start) * TREND_COVER) continue;
     if (gaps.some((g) => Math.min(g.end, slot.end) - Math.max(g.start, slot.start) >= GAP_MS)) continue;
-    out.set(at, Math.round(s.gmv * 100) / 100);
+    out.set(at, Math.round(s.sum * 100) / 100);
   }
   return out;
+}
+
+/** ไลฟ์ในไฟล์ Export ที่ไม่มีไฟล์เจาะไลฟ์ (เวลาเริ่มในสองไฟล์อาจต่างกันนาทีสองนาที = ดูว่าซ้อนกันเกินครึ่งไหม) */
+export function trendGaps<T extends Span>(exported: T[], lives: TrendLive[]): T[] {
+  const spans = lives.map(liveSpan);
+  return exported.filter((s) => s.end > s.start
+    && !spans.some((x) => Math.min(x.end, s.end) - Math.max(x.start, s.start) > (s.end - s.start) / 2));
 }
 
 /** ยอดที่กรอกเองไว้ก่อนดึงจากไฟล์ (gmv_input ยังเก็บไว้ · หักยอดสะสมที่เคยหัก) · ไม่เคยกรอก / อ่านไม่ได้ = null */
