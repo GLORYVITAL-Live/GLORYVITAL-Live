@@ -1,7 +1,7 @@
 // เทสอ่านแท็บ "Frame live" (bun test)
 import { describe, expect, test } from "bun:test";
 import {
-  briefKey, driveIdOf, frameFor, framePlatform, frameSheetError, parseFrameRange, parseFrameSheet, pickBrief, spreadsheetIdOf,
+  BRIEF_ALL, briefKey, briefNotes, driveIdOf, frameFor, frameRangeText, framePlatform, frameSheetError, parseFrameRange, parseFrameSheet, pickBrief, spreadsheetIdOf,
 } from "@/lib/frames";
 
 const TODAY = "2026-10-27";
@@ -94,5 +94,51 @@ describe("บรีฟการแต่งตัว 1 ชุดต่อช่�
   });
   test("ช่วงวันอื่น = ไม่มีบรีฟ", () => {
     expect(pickBrief(new Map([[briefKey("2026-11-01", "2026-11-07"), "รวม"]]), w)).toBeNull();
+  });
+});
+
+describe("แจ้งเตือนเมื่อแก้บรีฟการแต่งตัว", () => {
+  const win = (platform: string, from: string, to: string) => ({ key: `${platform}|${from}|${to}`, platform, from, to, frameId: null, productId: null, stickerId: null });
+  const windows = [
+    win("GLORY MALL", "2026-12-17", "2026-12-21"), win("Shopee", "2026-12-17", "2026-12-21"),
+    win("GLORY MALL", "2026-12-20", "2026-12-20"), win("GLORY MALL", "2026-12-22", "2026-12-24"),
+  ];
+  const all = { platform: BRIEF_ALL, from: "2026-12-17", to: "2026-12-21" };
+  const q = (email: string, platform: string, date: string) => ({ email, platform, date });
+  const note = { kind: "note" as const, note: "โทนขาว-ทอง", first: true };
+
+  test("ช่วงวัน", () => {
+    expect(frameRangeText("2026-12-17", "2026-12-21")).toBe("17–21 ธ.ค.");
+    expect(frameRangeText("2026-12-20", "2026-12-20")).toBe("20 ธ.ค.");
+    expect(frameRangeText("2026-10-28", "2026-11-03")).toBe("28 ต.ค. – 3 พ.ย.");
+  });
+  test("เฉพาะคนที่มีคิวในช่วงนี้ คนละ 1 ข้อความ บอกวันของตัวเอง", () => {
+    const out = briefNotes(windows, all, [
+      q("a@x", "GLORY MALL", "2026-12-19"), q("a@x", "GLORY MALL", "2026-12-17"), q("a@x", "GLORY MALL", "2026-12-17"),
+      q("b@x", "Shopee", "2026-12-21"), q("c@x", "GLORY MALL", "2026-12-22"),
+    ], note);
+    expect(out.map((x) => x.email)).toEqual(["a@x", "b@x"]);
+    expect(out[0]).toMatchObject({ title: "บรีฟการแต่งตัว 17–21 ธ.ค.", body: "โทนขาว-ทอง\nคิวของคุณ: 17 ธ.ค., 19 ธ.ค." });
+  });
+  test("วันที่มีเฟรมเจาะจงกว่า / ช่องที่ไม่มีเฟรมช่วงนี้ = ไม่ใช้บรีฟนี้ ไม่แจ้ง", () => {
+    expect(briefNotes(windows, all, [q("a@x", "GLORY MALL", "2026-12-20"), q("b@x", "Cherry Glory", "2026-12-18")], note)).toEqual([]);
+  });
+  test("บรีฟแยกช่องแบบเดิม = เฉพาะช่องนั้น", () => {
+    const out = briefNotes(windows, { ...all, platform: "Shopee" }, [q("a@x", "GLORY MALL", "2026-12-18"), q("b@x", "Shopee", "2026-12-18")], note);
+    expect(out.map((x) => x.email)).toEqual(["b@x"]);
+  });
+  test("ข้อความตามเรื่อง: เปลี่ยน / ลบข้อความ / เพิ่มรูป", () => {
+    const one = [q("a@x", "Shopee", "2026-12-18")];
+    const of = (c: Parameters<typeof briefNotes>[3]) => briefNotes(windows, all, one, c)[0];
+    expect(of({ ...note, first: false }).title).toBe("เปลี่ยนบรีฟการแต่งตัว 17–21 ธ.ค.");
+    expect(of({ kind: "note", note: "", first: false }).title).toBe("ลบข้อความบรีฟการแต่งตัว 17–21 ธ.ค.");
+    expect(of({ kind: "photo", note: "โทนขาว-ทอง", first: false })).toMatchObject({ title: "เพิ่มรูปชุดตัวอย่าง 17–21 ธ.ค.", body: "โทนขาว-ทอง\nคิวของคุณ: 18 ธ.ค." });
+    expect(of({ kind: "photo", note: "", first: true }).body).toContain("หน้าเฟรมไลฟ์");
+  });
+  test("บรีฟยาว = ตัดให้บรรทัดคิวยังอยู่ · หลายวัน = ย่อ", () => {
+    const days = ["17", "18", "19", "21"].map((d) => q("a@x", "Shopee", `2026-12-${d}`)).concat(q("a@x", "Shopee", "2026-12-20"));
+    const [n] = briefNotes(windows, all, days, { ...note, note: "ก".repeat(900) });
+    expect(n.body.length).toBeLessThan(500);
+    expect(n.body.endsWith("คิวของคุณ: 17 ธ.ค., 18 ธ.ค., 19 ธ.ค. และอีก 2 วัน")).toBe(true);
   });
 });

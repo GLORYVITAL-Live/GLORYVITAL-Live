@@ -41,11 +41,12 @@ import { addDays, fmtDay, rangeText, type BookRange } from "@/lib/window";
  *              ใกล้ถึง / เลยกำหนดคืน (cron) → ผู้ยืม (+ คนที่อนุมัติได้ ถ้าเลยกำหนด)
  *   work       Mc / Admin ประจำผิดเกณฑ์ทำงาน (เกินชั่วโมง / วันหยุดไม่ติดกัน / ชั่วโมงไม่ครบเป้า — src/lib/work-rules-db.ts)
  *              → Owner ฝั่งนั้น (ชั่วโมงละครั้ง 09:00–21:00 · เรื่องเดิมข้อความเดิมไม่แจ้งซ้ำ · หลายเรื่องเด้งข้อความเดียว)
+ *   brief      แก้ข้อความ / เพิ่มรูปบรีฟการแต่งตัวของช่วงวัน (src/lib/live-frames.ts) → Mc / Admin ที่มีคิวยังไม่จบในช่วงนั้น
  */
 
-export type NoteKind = "booked" | "cancelled" | "slot_open" | "changed" | "reminder" | "open_soon" | "proof" | "calendar" | "data" | "weekly" | "window" | "tawi" | "receipt" | "quota" | "loan" | "pay" | "training" | "work" | "test";
+export type NoteKind = "booked" | "cancelled" | "slot_open" | "changed" | "reminder" | "open_soon" | "proof" | "calendar" | "data" | "weekly" | "window" | "tawi" | "receipt" | "quota" | "loan" | "pay" | "training" | "work" | "brief" | "test";
 /** หน้าที่เปิดเมื่อกด (guide = หน้าวิธีแชร์ปฏิทิน /guide · borrow = หน้าขอยืมของทีมอื่น · me = หน้าแรกของ Mc / Admin) */
-export type NotePage = "home" | "me" | "owner" | "mc" | "admin" | "proof" | "guide" | "equipment" | "borrow" | "stats" | "trend";
+export type NotePage = "home" | "me" | "owner" | "mc" | "admin" | "proof" | "guide" | "equipment" | "borrow" | "stats" | "trend" | "frames";
 export type Note = { kind: NoteKind; title: string; body: string; page?: NotePage | null; dedupe?: string };
 type Side = "mc" | "admin";
 type Table = "mc_slots" | "admin_slots";
@@ -516,6 +517,16 @@ async function activeSlots(from: string, to: string) {
   };
   const [mc, admin] = await Promise.all([load("mc"), load("admin")]);
   return [...mc, ...admin];
+}
+
+/** คนที่มีคิวยังไม่จบในช่วงวันนี้ (Mc + Admin ที่มีอีเมล) 1 แถวต่อคิว — ใช้แจ้งบรีฟการแต่งตัว (src/lib/live-frames.ts) */
+export async function queuesBetween(from: string, to: string, now = Date.now()) {
+  const slots = (await activeSlots(from, to)).filter((s) => Date.parse(s.ends_at) > now);
+  const emails = await emailsOf(slots.map((s) => s.person));
+  return slots.flatMap((s) => {
+    const email = emails.get(s.person!);
+    return email ? [{ email, platform: s.platform, date: s.live_date }] : [];
+  });
 }
 
 /**

@@ -9,8 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { fmtDayMonth, parseKey, todayKey } from "@/lib/format";
-import { briefKey } from "@/lib/frames";
+import { todayKey } from "@/lib/format";
+import { briefKey, frameRangeText } from "@/lib/frames";
 import { shrinkImage } from "@/lib/image";
 import { platformLabel } from "@/lib/platform";
 import { LOOK_GENDERS, type BriefView, type FrameView, type FramesResponse, type LookGender, type LooksResponse } from "@/lib/types";
@@ -29,13 +29,6 @@ const MAX_IMAGES = 12;
 
 /** ชื่อช่องแบบสั้น (ปุ่มกรองบนมือถือ): Cherry Glory → Cherry · GLORY VITAL / GLORY LOVE คงเดิม */
 const shortName = (label: string) => (/^glory\b/i.test(label) ? label : label.split(" ")[0]);
-
-/** "25–31 ต.ค." / "9 ต.ค." / "28 ต.ค. – 3 พ.ย." */
-function rangeText(from: string, to: string) {
-  if (from === to) return fmtDayMonth.format(parseKey(from));
-  if (from.slice(0, 7) === to.slice(0, 7)) return `${Number(from.slice(8))}–${fmtDayMonth.format(parseKey(to))}`;
-  return `${fmtDayMonth.format(parseKey(from))} – ${fmtDayMonth.format(parseKey(to))}`;
-}
 
 export function FramesPage() {
   const [tab, setTab] = useState<"frames" | "look">("frames");
@@ -133,7 +126,7 @@ function FramesList() {
           return (
             <section key={k}>
               <h2 className="mb-2 flex items-center gap-2 text-base font-bold">
-                {rangeText(from, to)}
+                {frameRangeText(from, to)}
                 {now ? <Badge>ตอนนี้</Badge> : to < today ? <Badge variant="outline" className="text-muted-foreground">ผ่านแล้ว</Badge> : null}
               </h2>
               {/* บรีฟเดียวของช่วงวันนี้ ใช้กับทุกช่อง (นับช่องจากเฟรมทั้งหมด ไม่ใช่เฉพาะที่กรองอยู่) */}
@@ -141,6 +134,7 @@ function FramesList() {
                 <BriefEditor
                   key={k} apiKey={briefKey(from, to)} brief={data.briefs?.[k] ?? null}
                   count={data.frames.filter((f) => f.from === from && f.to === to).length} onChanged={reload}
+                  footnote={to < today ? undefined : "บันทึกข้อความ / เพิ่มรูป = แจ้งเตือน Mc และ Admin ที่มีคิวช่วงนี้"}
                 />
               ) : <BriefRead brief={data.briefs?.[k] ?? null} />}
               <ul className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -249,9 +243,10 @@ function Looks() {
  * กล่องแก้ข้อความ + รูป
  *   บรีฟการแต่งตัวของช่วงวัน (/api/frames) ใช้กับทุกช่องในช่วงนี้ · count = จำนวนช่องที่มีเฟรมช่วงนี้
  *   Look แต่งหน้า/แต่งตัว (/api/looks · apiKey = female / male)
+ *   footnote = บอกก่อนกดว่าบันทึกแล้วใครได้รับแจ้งเตือน (ช่วงที่ผ่านไปแล้ว / Look = ไม่แจ้ง ไม่ต้องใส่)
  */
-function BriefEditor({ apiKey, brief, count = 0, onChanged, endpoint = "/api/frames", text = BRIEF_TEXT }: {
-  apiKey: string; brief: BriefView | null; count?: number; onChanged: () => void; endpoint?: string; text?: EditorText;
+function BriefEditor({ apiKey, brief, count = 0, onChanged, endpoint = "/api/frames", text = BRIEF_TEXT, footnote }: {
+  apiKey: string; brief: BriefView | null; count?: number; onChanged: () => void; endpoint?: string; text?: EditorText; footnote?: string;
 }) {
   const toast = useToast();
   const confirm = useConfirm();
@@ -325,8 +320,9 @@ function BriefEditor({ apiKey, brief, count = 0, onChanged, endpoint = "/api/fra
         {brief?.updatedBy ? <span className="ml-auto truncate text-[11px] text-muted-foreground">แก้ล่าสุด {brief.updatedBy}</span> : null}
       </div>
       <Textarea id={id} value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={2000} placeholder={text.placeholder} />
-      <div className="mt-1.5 flex justify-end">
-        <Button size="sm" disabled={busy || note.trim() === saved.trim()} onClick={saveNote}>{text.save}</Button>
+      <div className="mt-1.5 flex items-center justify-end gap-3">
+        {footnote ? <span className="mr-auto text-xs leading-relaxed text-muted-foreground">{footnote}</span> : null}
+        <Button size="sm" className="shrink-0" disabled={busy || note.trim() === saved.trim()} onClick={saveNote}>{text.save}</Button>
       </div>
 
       <span className="mt-2 mb-1 block text-sm font-semibold">{text.images} <span className="font-normal text-muted-foreground">({images.length}/{MAX_IMAGES})</span></span>

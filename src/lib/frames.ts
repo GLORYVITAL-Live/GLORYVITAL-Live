@@ -3,6 +3,8 @@
 //   ใต้ช่วงวันในบล็อกเดียวกัน: แถวที่คอลัมน์นั้นเขียน "sticker" / "Frame Live" / "Product" ลิงก์ Google Drive อยู่คอลัมน์ถัดไป
 //   ช่วงวันซ้ำ (คอลัมน์ที่คัดลอกมา เฟรมเดียวกัน) = นับครั้งเดียว
 
+import { fmtDayMonth, parseKey } from "@/lib/format";
+
 export type FrameWindow = {
   /** platform|from|to — ใช้ผูกบรีฟการแต่งตัว */
   key: string;
@@ -132,4 +134,43 @@ export function frameFor(windows: FrameWindow[], platform: string, date: string)
   const p = framePlatform(platform);
   const span = (w: FrameWindow) => Date.parse(w.to) - Date.parse(w.from);
   return windows.filter((w) => w.platform === p && w.from <= date && date <= w.to).sort((a, b) => span(a) - span(b))[0] ?? null;
+}
+
+/** ช่วงวันของเฟรม: "25–31 ต.ค." / "9 ต.ค." / "28 ต.ค. – 3 พ.ย." */
+export function frameRangeText(from: string, to: string) {
+  if (from === to) return fmtDayMonth.format(parseKey(from));
+  if (from.slice(0, 7) === to.slice(0, 7)) return `${Number(from.slice(8))}–${fmtDayMonth.format(parseKey(to))}`;
+  return `${fmtDayMonth.format(parseKey(from))} – ${fmtDayMonth.format(parseKey(to))}`;
+}
+
+/** ข้อความบรีฟในแจ้งเตือนยาวสุดกี่ตัวอักษร (ให้บรรทัด "คิวของคุณ" ยังเห็น) */
+const NOTE_MAX = 400;
+
+/**
+ * แจ้งเตือนเมื่อแก้บรีฟการแต่งตัว: คนที่มีคิวที่ใช้บรีฟนี้ คนละ 1 ข้อความ + บอกวันที่ของคิวตัวเอง
+ *   queues = คิวที่ยังไม่จบ (ผู้เรียกกรองมาแล้ว) · คิวที่มีเฟรมเจาะจงกว่าในวันนั้น = ใช้บรีฟอื่น ไม่แจ้ง
+ *   kind note = บันทึกข้อความ (ว่าง = ลบข้อความ) · photo = เพิ่มรูปชุดตัวอย่าง · first = ช่วงนี้ยังไม่เคยมีบรีฟ
+ */
+export function briefNotes(
+  windows: FrameWindow[], target: Pick<FrameWindow, "platform" | "from" | "to">,
+  queues: { email: string; platform: string; date: string }[], change: { kind: "note" | "photo"; note: string; first: boolean },
+) {
+  const days = new Map<string, Set<string>>();
+  for (const q of queues) {
+    const w = frameFor(windows, q.platform, q.date);
+    if (!w || w.from !== target.from || w.to !== target.to) continue;
+    if (target.platform !== BRIEF_ALL && target.platform !== w.platform) continue;
+    days.set(q.email, (days.get(q.email) ?? new Set()).add(q.date));
+  }
+  const range = frameRangeText(target.from, target.to);
+  const title = change.kind === "photo" ? `เพิ่มรูปชุดตัวอย่าง ${range}`
+    : !change.note ? `ลบข้อความบรีฟการแต่งตัว ${range}`
+      : `${change.first ? "" : "เปลี่ยน"}บรีฟการแต่งตัว ${range}`;
+  const text = change.note.length > NOTE_MAX ? `${change.note.slice(0, NOTE_MAX).trimEnd()}…`
+    : change.note || (change.kind === "photo" ? "กดดูรูปที่หน้าเฟรมไลฟ์" : "ไม่ใช้ข้อความเดิมแล้ว ดูล่าสุดที่หน้าเฟรมไลฟ์");
+  return [...days].map(([email, set]) => {
+    const mine = [...set].sort().map((d) => fmtDayMonth.format(parseKey(d)));
+    const list = mine.slice(0, 3).join(", ") + (mine.length > 3 ? ` และอีก ${mine.length - 3} วัน` : "");
+    return { email, title, body: `${text}\nคิวของคุณ: ${list}` };
+  });
 }

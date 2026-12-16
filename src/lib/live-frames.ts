@@ -2,8 +2,9 @@ import "server-only";
 import { driveClient, driveError } from "@/lib/drive";
 import { todayKey } from "@/lib/format";
 import {
-  BRIEF_ALL, briefKey, frameFor, frameSheetError, parseFrameSheet, pickBrief, spreadsheetIdOf, type FrameWindow,
+  BRIEF_ALL, briefKey, briefNotes, frameFor, frameSheetError, parseFrameSheet, pickBrief, spreadsheetIdOf, type FrameWindow,
 } from "@/lib/frames";
+import { queuesBetween, type Note } from "@/lib/notifications";
 import { sheetsApi } from "@/lib/sheet";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { BriefView, FrameFile, FrameView } from "@/lib/types";
@@ -14,6 +15,7 @@ import type { BriefView, FrameFile, FrameView } from "@/lib/types";
  *     โครงชีตอ่านที่ src/lib/frames.ts
  *   บรีฟ: ตาราง live_briefs 1 ชุดต่อช่วงวันของเฟรม ใช้กับทุกช่อง (platform = "all") ข้อความ + รูปชุดตัวอย่างใน bucket live-briefs
  *     บรีฟแยกช่องแบบเดิมยังแสดงกับช่องนั้นจนกว่าจะเขียนบรีฟรวมของช่วงนั้น (pickBrief ใน src/lib/frames.ts)
+ *     แก้ข้อความ / เพิ่มรูป = แจ้งเตือนคนที่มีคิวช่วงนั้น (briefAlerts · ผู้ใช้ขอ 2026-12-16) · ลบรูป = ไม่แจ้ง
  *   ไฟล์ในไดรฟ์เปิดจาก Google โดยตรง (src/components/FrameMedia.tsx) — ต้องแชร์แบบ "ทุกคนที่มีลิงก์ดูได้"
  */
 
@@ -144,11 +146,11 @@ async function briefTarget(key: string): Promise<Target> {
   return { platform, from, to };
 }
 
-async function currentImages(w: Target) {
-  const { data, error } = await createAdminClient().from("live_briefs").select("images")
+async function currentBrief(w: Target) {
+  const { data, error } = await createAdminClient().from("live_briefs").select("note, images")
     .eq("platform", w.platform).eq("date_from", w.from).eq("date_to", w.to).maybeSingle();
   if (error) throw new Error(noSql(error.message) ? FRAMES_SQL : error.message);
-  return pathsOf(data?.images);
+  return { note: String(data?.note ?? ""), images: pathsOf(data?.images) };
 }
 
 async function save(w: Target, patch: Partial<Pick<BriefRow, "note">> & { images?: string[] }, by: string) {
@@ -159,15 +161,22 @@ async function save(w: Target, patch: Partial<Pick<BriefRow, "note">> & { images
   if (error) throw new Error(noSql(error.message) ? FRAMES_SQL : error.message);
 }
 
-/** แก้ข้อความบรีฟ */
-export async function saveBriefNote(key: string, note: unknown, by: string) {
-  await save(await briefTarget(key), { note: String(note ?? "").replace(/\r\n/g, "\n").trim().slice(0, 2000) }, by);
+/** สิ่งที่เปลี่ยนในบรีฟ (ส่งต่อให้ briefAlerts) · first = ช่วงนี้ยังไม่เคยมีบรีฟ */
+type BriefChange = { kind: "note" | "photo"; note: string; first: boolean };
+
+/** แก้ข้อความบรีฟ · คืนสิ่งที่เปลี่ยน (ข้อความเหมือนเดิม = null) */
+export async function saveBriefNote(key: string, note: unknown, by: string): Promise<BriefChange | null> {
+  const w = await briefTarget(key);
+  const was = await currentBrief(w);
+  const next = String(note ?? "").replace(/\r\n/g, "\n").trim().slice(0, 2000);
+  await save(w, { note: next }, by);
+  return next === was.note ? null : { kind: "note", note: next, first: !was.note && !was.images.length };
 }
 
 /** เพิ่มรูปชุดตัวอย่าง (ตรวจชนิด / ขนาดที่ route แล้ว) */
-export async function addBriefImage(key: string, file: File, type: string, by: string) {
+export async function addBriefImage(key: string, file: File, type: string, by: string): Promise<BriefChange> {
   const w = await briefTarget(key);
-  const images = await currentImages(w);
+  const { note, images } = await currentBrief(w);
   if (images.length >= MAX_BRIEF_IMAGES) throw new Error(`รูปตัวอย่างได้ไม่เกิน ${MAX_BRIEF_IMAGES} รูปต่อช่วง`);
   const ext = type === "image/png" ? "png" : type === "image/webp" ? "webp" : "jpg";
   const path = `${w.platform.replace(/\W+/g, "-")}/${w.from}_${w.to}/${crypto.randomUUID()}.${ext}`;
@@ -180,12 +189,33 @@ export async function addBriefImage(key: string, file: File, type: string, by: s
     await db.storage.from(BUCKET).remove([path]);
     throw err;
   }
+  return { kind: "photo", note, first: !note && !images.length };
+}
+
+/** เพิ่มรูปหลายรูปติดกัน (หน้าเว็บส่งทีละรูป) = แจ้งครั้งเดียวต่อกี่นาที */
+const PHOTO_ALERT_MIN = 10;
+
+/**
+ * แจ้งเตือนที่จะส่งหลังแก้บรีฟ: คนที่มีคิวยังไม่จบในช่วงนั้น (ไม่รวมคนที่แก้เอง) — ส่งด้วย notifyMany
+ *   หาไม่ได้ = ว่าง (บรีฟบันทึกไปแล้ว ไม่ให้ทั้งคำสั่งล้ม)
+ */
+export async function briefAlerts(key: string, change: BriefChange, actorEmail: string, now = Date.now()): Promise<(Note & { email: string })[]> {
+  try {
+    const w = await briefTarget(key);
+    const [{ windows }, queues] = await Promise.all([frameWindows(), queuesBetween(w.from, w.to, now)]);
+    const dedupe = change.kind === "photo" ? `brief-photo:${key}:${Math.floor(now / (PHOTO_ALERT_MIN * 60_000))}` : undefined;
+    return briefNotes(windows, w, queues.filter((q) => q.email !== actorEmail.trim().toLowerCase()), change)
+      .map((n) => ({ ...n, kind: "brief" as const, page: "frames" as const, dedupe }));
+  } catch (err) {
+    console.error("หาคนที่ต้องแจ้งบรีฟการแต่งตัวไม่สำเร็จ:", err);
+    return [];
+  }
 }
 
 /** ลบรูปชุดตัวอย่าง */
 export async function removeBriefImage(key: string, path: unknown, by: string) {
   const w = await briefTarget(key);
-  const images = await currentImages(w);
+  const { images } = await currentBrief(w);
   if (typeof path !== "string" || !images.includes(path)) throw new Error("ไม่พบรูปนี้ (อาจถูกลบไปแล้ว)");
   await save(w, { images: images.filter((p) => p !== path) }, by);
   await createAdminClient().storage.from(BUCKET).remove([path]);

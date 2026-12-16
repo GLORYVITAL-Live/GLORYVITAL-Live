@@ -1,8 +1,10 @@
+import { after } from "next/server";
 import { fail, ok, requireMe } from "@/lib/api";
 import { isStaff } from "@/lib/auth";
 import { addDays } from "@/lib/window";
 import { todayKey } from "@/lib/format";
-import { addBriefImage, frameWindows, listFrames, removeBriefImage, saveBriefNote } from "@/lib/live-frames";
+import { addBriefImage, briefAlerts, frameWindows, listFrames, removeBriefImage, saveBriefNote } from "@/lib/live-frames";
+import { notifyMany } from "@/lib/notifications";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { FramesResponse } from "@/lib/types";
 
@@ -15,6 +17,7 @@ import type { FramesResponse } from "@/lib/types";
 //   DELETE { key, path }       ลบรูป
 // key = "all|วันเริ่ม|วันจบ" = บรีฟรวมของช่วงวัน ใช้กับทุกช่อง (บรีฟแยกช่องแบบเดิม = "ช่อง|วันเริ่ม|วันจบ")
 //   ทุกการแก้บันทึกใน booking_logs (slot_table = "live_briefs")
+//   PATCH (ข้อความเปลี่ยนจริง) / POST → แจ้งเตือน Mc / Admin ที่มีคิวยังไม่จบในช่วงนั้น (briefAlerts) · DELETE ไม่แจ้ง
 
 const MAX_BYTES = 4 * 1024 * 1024;
 
@@ -46,9 +49,12 @@ export async function PATCH(request: Request) {
   if ("res" in r) return r.res;
   const body = await request.json().catch(() => ({}));
   try {
-    await saveBriefNote(String(body?.key ?? ""), body?.note, r.who);
-    await log(r.me.email, r.who, `แก้บรีฟการแต่งตัว ${keyText(String(body.key))}`);
-    return ok({ message: "บันทึกบรีฟแล้ว" });
+    const key = String(body?.key ?? "");
+    const change = await saveBriefNote(key, body?.note, r.who);
+    await log(r.me.email, r.who, `แก้บรีฟการแต่งตัว ${keyText(key)}`);
+    const alerts = change ? await briefAlerts(key, change, r.me.email) : [];
+    if (alerts.length) after(() => notifyMany(alerts));
+    return ok({ message: `บันทึกบรีฟแล้ว${alerts.length ? ` · แจ้งเตือน ${alerts.length} คนที่มีคิวช่วงนี้` : ""}` });
   } catch (err) {
     return fail((err as Error).message);
   }
@@ -69,8 +75,9 @@ export async function POST(request: Request) {
       : String.fromCharCode(...b.slice(8, 12)) === "WEBP" ? "image/webp" : "";
   if (!type) return fail("รองรับเฉพาะรูป JPG / PNG / WebP");
   try {
-    await addBriefImage(key, f, type, r.who);
+    const change = await addBriefImage(key, f, type, r.who);
     await log(r.me.email, r.who, `เพิ่มรูปบรีฟการแต่งตัว ${keyText(key)}`);
+    after(async () => { await notifyMany(await briefAlerts(key, change, r.me.email)); });
     return ok({ message: "เพิ่มรูปแล้ว" });
   } catch (err) {
     return fail((err as Error).message);
