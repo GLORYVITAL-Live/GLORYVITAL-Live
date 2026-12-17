@@ -148,7 +148,7 @@ export function StaffHome({ role, roles, onRole, onOpenMine, onOpenRules, onGo, 
           <Row icon={<CameraIcon />} title="หลักฐานไลฟ์" sub="ไม่มีงานค้าง" onClick={() => onGo("proof")} />
         ) : null}
         {/* เฟรมไลฟ์ (ผู้ใช้ขอ 2026-12-14 ย้ายออกจากเทรนนิ่งให้เห็นง่าย) */}
-        <Row icon={<ShirtIcon />} title="เฟรมไลฟ์ & การแต่งตัว" sub="เฟรมของแต่ละช่องช่วงนี้ · บรีฟชุด · Look แต่งหน้า" onClick={() => onGo("frames")} />
+        <Row icon={<ShirtIcon />} title="เฟรมไลฟ์/แต่งตัว" sub="เฟรมของแต่ละช่องช่วงนี้ · บรีฟชุด · Look แต่งหน้า" onClick={() => onGo("frames")} />
         {onClaim ? <Row icon={<CarTaxiFrontIcon />} title={claimBuy ? "ส่งบิลค่ารถ / ของที่ซื้อ" : "ส่งบิลค่ารถ"} sub={claimBuy ? "บิลกลับบ้านหลังไลฟ์ดึก · ชุด / พร็อพที่ซื้อมา" : "แนบรูปบิลกลับบ้านหลังไลฟ์ดึก · ค่ารถช่วงเช้าเว็บคิดให้"} onClick={onClaim} /> : null}
         <Row
           icon={<WalletIcon />} title="ตารางของฉัน" onClick={onOpenMine}

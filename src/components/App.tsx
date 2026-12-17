@@ -122,7 +122,7 @@ export const MODES = {
   },
   // เฟรมไลฟ์ (ผู้ใช้ขอ 2026-12-14): ย้ายออกจากหน้าเทรนนิ่งมาเป็นเมนูหลัก ให้ Mc เห็นง่าย
   frames: {
-    sub: "Live frame", title: "เฟรมไลฟ์", label: "เฟรมไลฟ์",
+    sub: "Live frame", title: "เฟรมไลฟ์/แต่งตัว", label: "เฟรมไลฟ์/แต่งตัว",
     hint: "เฟรมของแต่ละช่องในช่วงนี้ + บรีฟการแต่งตัว และ Look แต่งหน้า / แต่งตัว Mc · ดูก่อนไปไลฟ์ทุกครั้ง",
     rule: "",
   },
@@ -154,7 +154,7 @@ const PAGE_ORDER: Page[] = ["home", "me", "owner", "stats", "ceo", "plan", "mc",
 /** ชื่อสั้น + ไอคอนในแถบเมนู */
 const PAGE_SHORT: Record<Page, string> = {
   home: "หน้าแรก", me: "หน้าแรก", owner: "เจ้าของ", stats: "Analytics", trend: "เจาะไลฟ์", ceo: "CEO Live", plan: "แพลน slot", mc: "Mc", admin: "Admin", proof: "หลักฐานไลฟ์", equipment: "อุปกรณ์",
-  training: "เทรนนิ่ง", frames: "เฟรมไลฟ์", borrow: "ขอยืม", claim: "ค่ารถ",
+  training: "เทรนนิ่ง", frames: "เฟรมไลฟ์/แต่งตัว", borrow: "ขอยืม", claim: "ค่ารถ",
 };
 const PAGE_ICON: Record<Page, LucideIcon> = {
   home: HouseIcon, me: HouseIcon, owner: BriefcaseIcon, stats: ChartColumnIcon, trend: ActivityIcon, ceo: CrownIcon, plan: CalendarRangeIcon, mc: MicIcon, admin: HeadsetIcon, proof: CameraIcon, equipment: PackageIcon,
@@ -572,7 +572,12 @@ function Shell({ me }: { me: Me | null }) {
                     <Icon />
                     {badgeOf(badges, p) ? <CountBadge n={badgeOf(badges, p)} className="absolute -top-1 right-0.5 h-4 min-w-4 text-[10px]" /> : null}
                   </span>
-                  <span className="max-w-full truncate px-0.5">{navLabel(p)}</span>
+                  {/* ชื่อที่มี "/" (เฟรมไลฟ์/แต่งตัว) = 2 บรรทัด ไม่ถูกตัดท้าย · ระยะติดลบ = แถบสูงเท่าเดิม (globals.css .app-bar อ้าง 55px) */}
+                  {navLabel(p).includes("/") ? (
+                    <span className="-my-[3.75px] w-max text-center text-[10px] leading-[12px] whitespace-nowrap">
+                      {navLabel(p).split("/").map((line, i) => <span key={line} className="block">{i ? line : `${line}/`}</span>)}
+                    </span>
+                  ) : <span className="max-w-full truncate px-0.5">{navLabel(p)}</span>}
                 </button>
               );
             })}

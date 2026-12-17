@@ -133,7 +133,7 @@ describe("แจ้งเตือนเมื่อแก้บรีฟกา�
     expect(of({ ...note, first: false }).title).toBe("เปลี่ยนบรีฟการแต่งตัว 17–21 ธ.ค.");
     expect(of({ kind: "note", note: "", first: false }).title).toBe("ลบข้อความบรีฟการแต่งตัว 17–21 ธ.ค.");
     expect(of({ kind: "photo", note: "โทนขาว-ทอง", first: false })).toMatchObject({ title: "เพิ่มรูปชุดตัวอย่าง 17–21 ธ.ค.", body: "โทนขาว-ทอง\nคิวของคุณ: 18 ธ.ค." });
-    expect(of({ kind: "photo", note: "", first: true }).body).toContain("หน้าเฟรมไลฟ์");
+    expect(of({ kind: "photo", note: "", first: true }).body).toContain("หน้าเฟรมไลฟ์/แต่งตัว");
   });
   test("บรีฟยาว = ตัดให้บรรทัดคิวยังอยู่ · หลายวัน = ย่อ", () => {
     const days = ["17", "18", "19", "21"].map((d) => q("a@x", "Shopee", `2026-12-${d}`)).concat(q("a@x", "Shopee", "2026-12-20"));

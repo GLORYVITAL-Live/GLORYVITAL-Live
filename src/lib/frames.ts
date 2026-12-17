@@ -167,7 +167,7 @@ export function briefNotes(
     : !change.note ? `ลบข้อความบรีฟการแต่งตัว ${range}`
       : `${change.first ? "" : "เปลี่ยน"}บรีฟการแต่งตัว ${range}`;
   const text = change.note.length > NOTE_MAX ? `${change.note.slice(0, NOTE_MAX).trimEnd()}…`
-    : change.note || (change.kind === "photo" ? "กดดูรูปที่หน้าเฟรมไลฟ์" : "ไม่ใช้ข้อความเดิมแล้ว ดูล่าสุดที่หน้าเฟรมไลฟ์");
+    : change.note || (change.kind === "photo" ? "กดดูรูปที่หน้าเฟรมไลฟ์/แต่งตัว" : "ไม่ใช้ข้อความเดิมแล้ว ดูล่าสุดที่หน้าเฟรมไลฟ์/แต่งตัว");
   return [...days].map(([email, set]) => {
     const mine = [...set].sort().map((d) => fmtDayMonth.format(parseKey(d)));
     const list = mine.slice(0, 3).join(", ") + (mine.length > 3 ? ` และอีก ${mine.length - 3} วัน` : "");

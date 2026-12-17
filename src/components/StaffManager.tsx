@@ -1101,7 +1101,7 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
               จัดการบรีฟการแต่งตัว
               <span className="block text-xs text-muted-foreground">
                 {briefsReady
-                  ? "แก้ได้ในหน้า \"เฟรมไลฟ์\": เขียนบรีฟ / แนบรูปชุดตัวอย่าง + Look แต่งหน้า / แต่งตัวให้ Mc"
+                  ? "แก้ได้ในหน้า \"เฟรมไลฟ์/แต่งตัว\": เขียนบรีฟ / แนบรูปชุดตัวอย่าง + Look แต่งหน้า / แต่งตัวให้ Mc"
                   : "ต้องรัน SQL 20261113000000_live_frames ใน Supabase ก่อน"}
               </span>
             </span>
