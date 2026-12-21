@@ -178,6 +178,14 @@ function insights(o: CompareDeckInput, ta: Totals, tb: Totals) {
 
 /** ตัวเลขย่อบนกราฟ: ฿25.8M / ฿931K / ฿0 */
 const compactBaht = (v: number) => compact(v);
+/** จำนวนแบบย่อ ไม่มี ฿ (ออเดอร์ / Viewers / Impressions ในตารางช่วงเวลาขายดี) · 1,520 = 1.5K · 12,400 = 12K */
+function compactCount(v: number) {
+  const a = Math.abs(v);
+  if (a >= 1_000_000) return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (a >= 10_000) return `${Math.round(v / 1_000)}K`;
+  if (a >= 1_000) return `${(v / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
+  return `${Math.round(v)}`;
+}
 function compact(v: number) {
   const a = Math.abs(v);
   if (a >= 1_000_000) return `฿${(v / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
@@ -1073,6 +1081,8 @@ function addHeatSlide(pres: PptxGenJS, title: string, sessions: LiveSession[], k
   })));
   const k = HEAT_SLIDE[kind];
   const valueOf = k.value, unit = k.unit;
+  // ฿ เฉพาะตาราง GMV (ออเดอร์ / Viewers / Impressions เป็นจำนวน · บั๊กที่จดไว้ 2026-11-30 แก้ 2026-12-21)
+  const short = kind === "gmv" ? compact : compactCount;
   const secOf = (c: HeatCell) => heatSecOf(k.metric, c);
   const enough = (c: HeatCell) => secOf(c) >= HEAT_MIN_SEC;
   const max = Math.max(0, ...grid.flat().filter(enough).map((c) => valueOf(c) ?? 0));
@@ -1092,7 +1102,7 @@ function addHeatSlide(pres: PptxGenJS, title: string, sessions: LiveSession[], k
         if (val === null) return { text: "", options: { fill: { color: "FAF5F7" } } };
         const p = max ? Math.min(1, val / max) : 0;
         return {
-          text: `${r ? `#${r} ` : ""}${compact(val)}`,
+          text: `${r ? `#${r} ` : ""}${short(val)}`,
           options: { align: "center" as const, bold: !!r, fill: { color: heatFill(p, !enough(c)) }, color: p >= 0.55 && enough(c) ? C.white : C.text },
         };
       }),
@@ -1485,7 +1495,10 @@ export async function buildCompareDeck(o: CompareDeckInput, target: "pptx" | "gs
   if (o.funnel) addFunnelSlide(pres, `ยอดมาจากไหน: ${o.aName}`, o.a, o.b, o.funnel.prevLabel);
 
   // 4) อะไรทำให้ GMV เปลี่ยน: แยกผลจากชั่วโมงไลฟ์ / ยอดต่อชั่วโมง + กรวยการขายแต่ละแพลตฟอร์ม
-  addDriversSlide(pres, analysis, ta, tb, o.aName, o.bName, "อะไรทำให้ GMV เปลี่ยน");
+  //   มีคู่ focus (ภาพรวมทั้งปีที่ยังไม่มีข้อมูลปีก่อน = เดือนล่าสุดที่จบแล้วเทียบเดือนก่อน) = ตัวเลข / ชื่อในหน้านี้เป็นคู่เดียวกับที่วิเคราะห์
+  //   (เดิมการ์ดใช้ยอดทั้งปี vs ฿0 + หัวตาราง "ปี 2026 / ปี 2025" แต่ตัวเลขเป็นเดือน · บั๊กที่จดไว้ 2026-11-30)
+  if (f) addDriversSlide(pres, analysis, totalsOf(f.a), totalsOf(f.b), f.aName, f.bName, `อะไรทำให้ GMV เปลี่ยน: ${f.aName} เทียบ ${f.bName}`);
+  else addDriversSlide(pres, analysis, ta, tb, o.aName, o.bName, "อะไรทำให้ GMV เปลี่ยน");
 
   /**
    * กราฟแท่งเทียบ 2 ชุด
@@ -1690,7 +1703,7 @@ export async function buildCompareDeck(o: CompareDeckInput, target: "pptx" | "gs
     const next = analysis.suggestions.slice(0, 3);
     s.addText([
       ...notes.slice(0, 4).map((t) => ({ text: t, options: { bullet: true, breakLine: true } })),
-      { text: "สิ่งที่ควรทำต่อ", options: { bold: true, color: C.pinkOnDark, breakLine: true, paraSpaceBefore: 10 } },
+      { text: f ? `สิ่งที่ควรทำต่อ (จาก ${f.aName} เทียบ ${f.bName})` : "สิ่งที่ควรทำต่อ", options: { bold: true, color: C.pinkOnDark, breakLine: true, paraSpaceBefore: 10 } },
       ...next.map((t, i) => ({ text: t, options: { bullet: { type: "number" as const }, breakLine: i < next.length - 1 } })),
     ], { x: M, y: 1.7, w: W - 2 * M, h: 4.8, fontSize: 17, color: C.white, fontFace: FONT, margin: 0, valign: "top", paraSpaceAfter: 10, fit: "shrink", isTextBox: true });
     s.addText(`${o.report}: ${o.aName} (${o.aRange})${hasB ? ` vs ${o.bName} (${o.bRange})` : ""} · ${o.filterText}`,

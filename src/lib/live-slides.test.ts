@@ -309,3 +309,35 @@ describe("เทียบหลายเดือน", () => {
     expect(titled(slides, "GMV แนวโน้มรายเดือน")).toBe(true);
   });
 });
+describe("สไลด์ภาพรวมทั้งปี (บั๊กที่จดไว้ 2026-11-30)", () => {
+  // ปีนี้ไม่มีข้อมูลปีก่อน → หน้าวิเคราะห์ใช้เดือนล่าสุดที่จบแล้วเทียบเดือนก่อน (focus)
+  const sep = [live("2026-09-05", "20:00", 4000), live("2026-09-12", "20:00", 4000)];
+  const oct = [live("2026-10-05", "20:00", 6000), live("2026-10-12", "20:00", 6000, "TikTok", 120)];
+  const year: CompareDeckInput = {
+    report: "ภาพรวม", aName: "ปี 2026", bName: "ปี 2025", aRange: "ม.ค.–ต.ค. 2026", bRange: "ปี 2025 ช่วงเดียวกัน",
+    a: [...sep, ...oct], b: [], timeName: "รายเดือน", time: [{ short: "ก.ย.", a: sep, b: [] }, { short: "ต.ค.", a: oct, b: [] }],
+    filterText: "ทุกบัญชี", exportedAt: "1 พ.ย. 2026",
+    focus: { aName: "ตุลาคม 2026", bName: "กันยายน 2026", a: oct, b: sep },
+    heat: { title: "ช่วงเวลาไหนขายดี ปี 2026" },
+  };
+  test("หน้า \"อะไรทำให้ GMV เปลี่ยน\" ใช้เดือนคู่เดียวกับที่วิเคราะห์ ไม่ใช่ยอดทั้งปี vs ฿0", async () => {
+    const { slides } = await open(await buildCompareDeck(year));
+    const page = slides.find((s) => s.includes("อะไรทำให้ GMV เปลี่ยน"))!;
+    expect(page).toContain("อะไรทำให้ GMV เปลี่ยน: ตุลาคม 2026 เทียบ กันยายน 2026");
+    expect(page).toContain("฿12,000 vs ฿8,000");
+    expect(page).toContain("3.0 vs 2.0 ชม.");
+    expect(page).not.toContain("vs ฿0");
+    expect(page).not.toContain("ปี 2025");
+    // สรุปท้ายบอกว่าสิ่งที่ควรทำต่อมาจากคู่ไหน
+    expect(titled(slides, "สิ่งที่ควรทำต่อ (จาก ตุลาคม 2026 เทียบ กันยายน 2026)")).toBe(true);
+  });
+  test("ตารางช่วงเวลาขายดี: ฿ เฉพาะ GMV · ออเดอร์ / คนดู / Impressions เป็นจำนวน", async () => {
+    const { slides } = await open(await buildCompareDeck(year));
+    const page = (word: string) => slides.find((s) => s.includes(`ช่วงเวลาไหน${word} ปี 2026`))!;
+    expect(page("ขายดี")).toContain("฿");
+    for (const word of ["ออเดอร์เยอะ", "คนดูเยอะ", "Impressions เยอะ"]) {
+      expect(page(word)).toBeTruthy();
+      expect(page(word)).not.toContain("฿");
+    }
+  });
+});
