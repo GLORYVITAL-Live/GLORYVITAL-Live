@@ -20,7 +20,7 @@ import { isShopeePlatform, slotPlatformOf } from "@/lib/platform";
 import type { TrendAccess } from "@/lib/trend-access";
 import { DAY_KINDS, dayKindLabel, dayKindStats, liveDay, tagKey, type DayTag } from "@/lib/live-days";
 import {
-  HEAT_METRICS, HEAT_MIN_SEC, HEAT_WEEKDAY_NAMES, HEAT_WEEKDAYS, heatGrid, heatHour, heatImpressionsPerHour, heatOrdersPerHour, heatPerHour, heatSecOf, heatTop, heatValue,
+  curveNote, HEAT_METRICS, HEAT_MIN_SEC, HEAT_WEEKDAY_NAMES, HEAT_WEEKDAYS, heatGrid, heatHour, heatImpressionsPerHour, heatOrdersPerHour, heatPerHour, heatSecOf, heatTop, heatValue,
   heatViewersPerHour, type HeatCell, type HeatMetric,
 } from "@/lib/live-heat";
 import { AGENCY_OURS, agencySharesOf, agencyTrend, mergePlatforms, splitByOwner, type AgencyTrend, type ChannelSplit, type OwnerSpan } from "@/lib/live-owners";
@@ -1397,7 +1397,7 @@ function HeatSection({ title, sessions, spans }: { title: string; sessions: Live
   const groups = shares ? [...new Set([...shares.values()].flatMap((m) => [...m.keys()]))].sort((a, b) => Number(a !== AGENCY_OURS) - Number(b !== AGENCY_OURS) || a.localeCompare(b)) : [];
   const active = groups.includes(group) ? group : "all";
   const grid = heatGrid(sessions.map((s) => ({
-    startedAt: s.startedAt, durationSec: s.durationSec, gmv: s.gmv, orders: s.orders, viewers: s.viewers, impressions: s.impressions,
+    startedAt: s.startedAt, durationSec: s.durationSec, gmv: s.gmv, orders: s.orders, viewers: s.viewers, impressions: s.impressions, curve: s.curve,
     weight: active === "all" ? 1 : shares?.get(s)?.get(active) ?? 0,
   })));
   const def = HEAT_METRICS.find((m) => m.key === metric)!;
@@ -1525,7 +1525,7 @@ function HeatSection({ title, sessions, spans }: { title: string; sessions: Live
         <span>มาก{max ? ` (${shown(max)})` : ""}</span>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
-        ไฟล์ Export ไม่มียอดรายชั่วโมง จึงกระจายยอดของแต่ละไลฟ์ (GMV / ออเดอร์ / Viewers / Impressions) เท่าๆ กันตามเวลาไลฟ์ (ตัวเลขประมาณ) · ไลฟ์หลังเที่ยงคืนนับเป็นคืนของวันก่อน
+        {curveNote(sessions)} · ไลฟ์หลังเที่ยงคืนนับเป็นคืนของวันก่อน
         {metric === "viewers" || metric === "viewersPerHour" ? " · Viewers = คนดูของแต่ละไลฟ์รวมกัน (คนเดียวดูหลายไลฟ์นับซ้ำ)" : ""}
         {def.tiktok ? " · Impressions มีเฉพาะ TikTok (Shopee ไม่มีในไฟล์) ต่อชั่วโมงคิดจากชั่วโมงไลฟ์ TikTok" : ""}
         {def.perHour ? ` · ช่องสีจาง = ไลฟ์${def.tiktok ? " TikTok" : ""}รวมไม่ถึง 2 ชม. (ตัวอย่างน้อย ไม่จัดอันดับ)` : ""}

@@ -1,10 +1,11 @@
 import { analyticsOnly, ANALYTICS_ONLY, fail, inAnalytics, ok, requireAnalytics } from "@/lib/api";
 import { cleanSession, monthWindow, PLATFORMS, type LiveSession } from "@/lib/live-stats";
+import { curveFor, loadTrendShapes } from "@/lib/live-curve-db";
 import { loadSessions } from "@/lib/live-stats-db";
 import { createAdminClient } from "@/lib/supabase/server";
 
 // สถิติไลฟ์ (หน้าเจ้าของ > สถิติไลฟ์) เฉพาะ Owner
-//   GET    ?from=ISO&to=ISO   ไลฟ์ที่เริ่มในช่วง [from, to) (ไม่เกิน 800 วัน)
+//   GET    ?from=ISO&to=ISO   ไลฟ์ที่เริ่มในช่วง [from, to) (ไม่เกิน 800 วัน) · ไลฟ์ TikTok ที่มีไฟล์เจาะไลฟ์มี curve (รูปร่างราย 30 นาที)
 //   GET    ?months=1          เดือนที่มีข้อมูลแล้ว แยกแพลตฟอร์ม
 //   POST   { fileName, sessions }  บันทึกไลฟ์จากไฟล์ Export (บัญชี + เวลาเริ่มเดิม = อัปเดตแถวเดิม)
 //   DELETE { platform, month, accountId? }  ลบข้อมูลทั้งเดือนของแพลตฟอร์มนั้น (อัปไฟล์ผิด) ส่ง accountId = เฉพาะบัญชีนั้น
@@ -62,8 +63,19 @@ export async function GET(request: Request) {
   if (to - from > MAX_DAYS * 86400_000) return fail(`เลือกช่วงได้ไม่เกิน ${MAX_DAYS} วัน`);
 
   try {
-    const sessions = await loadSessions(new Date(from).toISOString(), new Date(to).toISOString());
-    return ok({ sessions: only ? sessions.filter((s) => s.platform === only) : sessions });
+    const fromIso = new Date(from).toISOString(), toIso = new Date(to).toISOString();
+    const all = await loadSessions(fromIso, toIso);
+    const sessions = only ? all.filter((s) => s.platform === only) : all;
+    // ไลฟ์ TikTok ที่มีไฟล์เจาะไลฟ์: แนบรูปร่างราย 30 นาที (ช่วงเวลาไหนขายดีแบ่งยอดตามเวลาจริง · ผู้ใช้ขอ 2026-12-21) · โหลดไม่ได้ = ไม่แนบ (กระจายเท่า ๆ กันแบบเดิม)
+    if (!sessions.some((s) => s.platform === "TikTok")) return ok({ sessions });
+    const shapes = await loadTrendShapes(db, fromIso, toIso).catch((err) => { console.warn("โหลดไฟล์เจาะไลฟ์ไม่สำเร็จ:", err); return null; });
+    if (!shapes?.size) return ok({ sessions });
+    return ok({
+      sessions: sessions.map((s) => {
+        const curve = curveFor(shapes, s.platform, s.accountId, s.startedAt, s.durationSec);
+        return curve ? { ...s, curve } : s;
+      }),
+    });
   } catch (err) {
     return fail((err as Error).message, 500);
   }

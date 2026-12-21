@@ -5,7 +5,7 @@ import type { Cell, ExportBook, ExportSheet, RowStyle } from "@/lib/export";
 import { breakdownRows, mainLeg, type BreakdownRow } from "@/lib/live-breakdown";
 import { dayKindLabel, dayKindStats, liveDay, type DayTag } from "@/lib/live-days";
 import {
-  HEAT_WEEKDAY_NAMES, heatGrid, heatHour, heatImpressionsPerHour, heatOrdersPerHour, heatPerHour, heatViewersPerHour, type HeatCell,
+  curveNote, HEAT_WEEKDAY_NAMES, heatGrid, heatHour, heatImpressionsPerHour, heatOrdersPerHour, heatPerHour, heatViewersPerHour, type HeatCell,
 } from "@/lib/live-heat";
 import { splitByOwner, type AgencyTrend, type OwnerSpan } from "@/lib/live-owners";
 import { planVsActual, type PlanGroupCheck } from "@/lib/live-plan";
@@ -297,7 +297,7 @@ function agencySheet(o: NonNullable<ExportExtras["agency"]>[number]): ExportShee
 /** ช่วงเวลาไหนขายดี: ตาราง ชั่วโมง × วัน (GMV · ออเดอร์ · Viewers · Impressions ทั้งต่อชั่วโมง + รวม · ชั่วโมงไลฟ์) เฉพาะชั่วโมงที่มีไลฟ์ */
 function heatSheet(sessions: LiveSession[]): ExportSheet | null {
   const grid = heatGrid(sessions.map((s) => ({
-    startedAt: s.startedAt, durationSec: s.durationSec, gmv: s.gmv, orders: s.orders, viewers: s.viewers, impressions: s.impressions,
+    startedAt: s.startedAt, durationSec: s.durationSec, gmv: s.gmv, orders: s.orders, viewers: s.viewers, impressions: s.impressions, curve: s.curve,
   })));
   const hours = Array.from({ length: 24 }, (_, h) => h).filter((h) => grid.some((col) => col[h].sec || col[h].gmv));
   if (!hours.length) return null;
@@ -308,7 +308,7 @@ function heatSheet(sessions: LiveSession[]): ExportSheet | null {
     [],
   ];
   const rows: Cell[][] = [
-    ["ไฟล์ Export ไม่มียอดรายชั่วโมง: กระจายยอดของแต่ละไลฟ์เท่าๆ กันตามเวลาไลฟ์ (ประมาณ) · ไลฟ์หลังเที่ยงคืนนับเป็นคืนของวันก่อน · ช่องที่ไลฟ์รวมไม่ถึง 2 ชม. เป็นตัวอย่างน้อย · Viewers = คนดูของแต่ละไลฟ์รวมกัน (นับซ้ำได้) · Impressions มีเฉพาะ TikTok (ต่อชั่วโมงคิดจากชั่วโมงไลฟ์ TikTok)"],
+    [`${curveNote(sessions)} · ไลฟ์หลังเที่ยงคืนนับเป็นคืนของวันก่อน · ช่องที่ไลฟ์รวมไม่ถึง 2 ชม. เป็นตัวอย่างน้อย · Viewers = คนดูของแต่ละไลฟ์รวมกัน (นับซ้ำได้) · Impressions มีเฉพาะ TikTok (ต่อชั่วโมงคิดจากชั่วโมงไลฟ์ TikTok)`],
     [],
     ...block("GMV/ชม.", (c) => num("baht", heatPerHour(c))),
     ...block("GMV รวม", (c) => (c.gmv ? { v: c.gmv, f: "money" } : null)),

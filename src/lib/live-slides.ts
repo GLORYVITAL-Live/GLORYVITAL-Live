@@ -9,7 +9,7 @@ import { platformSeries, totalSeries } from "@/lib/live-lines";
 import { breakdownRows, mainLeg, type BreakdownRow } from "@/lib/live-breakdown";
 import { DAY_KINDS, dayKindLabel, dayKindStats, type DayTag } from "@/lib/live-days";
 import {
-  HEAT_MIN_SEC, HEAT_WEEKDAY_NAMES, HEAT_WEEKDAYS, heatGrid, heatHour, heatImpressionsPerHour, heatOrdersPerHour, heatPerHour, heatSecOf, heatTop,
+  curveNote, HEAT_MIN_SEC, HEAT_WEEKDAY_NAMES, HEAT_WEEKDAYS, heatGrid, heatHour, heatImpressionsPerHour, heatOrdersPerHour, heatPerHour, heatSecOf, heatTop,
   heatViewersPerHour, type HeatCell,
 } from "@/lib/live-heat";
 import { PLAN_FULL, planVsActual } from "@/lib/live-plan";
@@ -1069,7 +1069,7 @@ type HeatSlideKind = keyof typeof HEAT_SLIDE;
 function addHeatSlide(pres: PptxGenJS, title: string, sessions: LiveSession[], kind: HeatSlideKind = "gmv") {
   if (!sessions.length) return;
   const grid = heatGrid(sessions.map((x) => ({
-    startedAt: x.startedAt, durationSec: x.durationSec, gmv: x.gmv, orders: x.orders, viewers: x.viewers, impressions: x.impressions,
+    startedAt: x.startedAt, durationSec: x.durationSec, gmv: x.gmv, orders: x.orders, viewers: x.viewers, impressions: x.impressions, curve: x.curve,
   })));
   const k = HEAT_SLIDE[kind];
   const valueOf = k.value, unit = k.unit;
@@ -1112,7 +1112,7 @@ function addHeatSlide(pres: PptxGenJS, title: string, sessions: LiveSession[], k
     },
   ]) : [{ text: "ยังไม่มีช่วงเวลาที่ไลฟ์รวมถึง 2 ชม.", options: { color: C.muted } }],
   { x: 9.4, y: 1.9, w: 3.3, h: 4.45, fontSize: 13, color: C.text, fontFace: FONT, margin: 0, valign: "top", paraSpaceAfter: 6, fit: "shrink", isTextBox: true });
-  s.addText(`ค่าในตาราง = ${unit} · ไฟล์ Export ไม่มียอดรายชั่วโมง จึงกระจาย ${k.word} ของแต่ละไลฟ์เท่าๆ กันตามเวลาไลฟ์ (ประมาณ) · ไลฟ์หลังเที่ยงคืนนับเป็นคืนของวันก่อน · ช่องสีจาง = ไลฟ์รวมไม่ถึง 2 ชม. · #1–3 = อันดับ`, {
+  s.addText(`ค่าในตาราง = ${unit} · ${curveNote(sessions)} · ไลฟ์หลังเที่ยงคืนนับเป็นคืนของวันก่อน · ช่องสีจาง = ไลฟ์รวมไม่ถึง 2 ชม. · #1–3 = อันดับ`, {
     x: M, y: 6.6, w: W - 2 * M, h: 0.3, fontSize: 10, italic: true, color: C.muted, fontFace: FONT, margin: 0, fit: "shrink", isTextBox: true,
   });
 }

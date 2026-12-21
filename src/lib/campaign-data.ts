@@ -1,5 +1,7 @@
 import "server-only";
 import { assignCampaigns, bandOf, isStandby, type Band, type CampInfo } from "@/lib/campaign";
+import { amountIn, curvePieces } from "@/lib/live-curve";
+import { curveFor, loadTrendShapes, type TrendShape } from "@/lib/live-curve-db";
 import { slotPlatformOf } from "@/lib/platform";
 import { createAdminClient } from "@/lib/supabase/server";
 import { addDays } from "@/lib/window";
@@ -9,6 +11,8 @@ import { addDays } from "@/lib/window";
  *   - แคมเปญของแต่ละ slot (กฎใน lib/campaign.ts)
  *   - ค่าที่คาดหวังของ slot = GMV/ชม. เฉลี่ยของ slot แบบเดียวกัน (ช่อง x แคมเปญ x ช่วงเวลา) จากทุกไลฟ์ในไฟล์ Export
  *     ยอดไลฟ์ใน Export แบ่งให้ slot ตามนาทีที่ซ้อนกัน (ใช้เป็นเกณฑ์เฉลี่ยเท่านั้น ไม่ใช่ยอดรายคน เพราะ Mc ในไลฟ์เดียวกันจะได้ยอดต่อชม.เท่ากัน)
+ *     ไลฟ์ TikTok ที่มีไฟล์เจาะไลฟ์ = แบ่งตามยอดราย 30 นาทีจริง (src/lib/live-curve.ts · ผู้ใช้ขอ 2026-12-21: ไลฟ์ยาวช่วงแรกขายดีกว่าช่วงท้าย
+ *     แบ่งเท่ากันทำให้ Mc ช่วงขายดีได้คะแนนเกิน ช่วงขายยากได้คะแนนต่ำ) — ยอดที่ตกนอก slot ของ Mc (เช่น ช่วง Agency) ไม่นับ
  */
 
 /** ไฟล์ Export ที่มีเวลาเริ่มไลฟ์จริงเริ่มตั้งแต่เดือนนี้ (ก่อนหน้าเป็นยอดรายวันจากชีต จับคู่กับ slot ไม่ได้) */
@@ -94,6 +98,11 @@ export async function loadCampaignContext(first: string, last: string): Promise<
   );
   const byPlatform = new Map<string, CtxSlot[]>();
   for (const s of slots) byPlatform.set(s.platform.toLowerCase(), [...(byPlatform.get(s.platform.toLowerCase()) ?? []), s]);
+  // ไฟล์เจาะไลฟ์ของช่วงเดียวกัน (โหลดไม่ได้ = แบ่งตามนาทีแบบเดิมทุกไลฟ์)
+  const shapes: Map<string, TrendShape[]> = sessions.some((s) => s.platform === "TikTok")
+    ? await loadTrendShapes(db, new Date(`${addDays(sessFrom, -1)}T00:00:00+07:00`).toISOString(), new Date(`${addDays(last, 2)}T00:00:00+07:00`).toISOString())
+      .catch((err) => { console.warn("โหลดไฟล์เจาะไลฟ์ไม่สำเร็จ:", err); return new Map(); })
+    : new Map();
   for (const s of sessions) {
     const platform = slotPlatformOf(String(s.platform), String(s.account_id));
     if (!platform || !Number(s.gmv)) continue;
@@ -104,9 +113,11 @@ export async function loadCampaignContext(first: string, last: string): Promise<
     const hit = (byPlatform.get(platform.toLowerCase()) ?? []).map((x) => ({ x, o: overlap(s0, s1, x.startMs, x.endMs) })).filter((y) => y.o > 0);
     const total = hit.reduce((a, y) => a + y.o, 0);
     if (!total) continue;
+    const curve = curveFor(shapes, String(s.platform), String(s.account_id), new Date(s0).toISOString(), Number(s.duration_sec));
+    const pieces = curve ? curvePieces(s0, s1 - s0, Number(s.gmv), curve, "gmv") : null;
     for (const y of hit) {
       const e = y.x.exp ?? { gmv: 0, hours: 0 };
-      e.gmv += (Number(s.gmv) * y.o) / total;
+      e.gmv += pieces ? amountIn(pieces, y.x.startMs, y.x.endMs) : (Number(s.gmv) * y.o) / total;
       e.hours += y.o / 3600_000;
       y.x.exp = e;
     }

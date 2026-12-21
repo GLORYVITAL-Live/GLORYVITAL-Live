@@ -5,6 +5,7 @@
 //   ค่าที่เป็นอัตรา (CTR, CO, GMV/ชม.) คำนวณจากยอดรวมเสมอ ไม่เฉลี่ยจาก % ของแต่ละไลฟ์
 
 import { strFromU8, unzipSync } from "fflate";
+import type { LiveCurve } from "@/lib/live-curve";
 
 export const PLATFORMS = ["TikTok", "Shopee"] as const;
 export type Platform = (typeof PLATFORMS)[number];
@@ -44,6 +45,8 @@ export type LiveSession = {
   raw?: Record<string, string>;
   /** กลุ่มผู้ไลฟ์ที่ยืนยันแล้ว ("ours" / ชื่อกลุ่ม) ไม่มี = เทียบเวลากับแพลน (src/lib/live-owners.ts) · แก้ที่ฐานข้อมูลเท่านั้น ไฟล์ Export ไม่ทับ */
   liveOwner?: string | null;
+  /** รูปร่างราย 30 นาทีจากไฟล์เจาะไลฟ์ (TikTok ที่มีไฟล์ · /api/live-stats ใส่ให้) ใช้แบ่งยอดตามเวลาจริงในช่วงเวลาไหนขายดี */
+  curve?: LiveCurve | null;
 };
 
 /** auto = อ่านจากชื่อ Campaign ใน slot (Plan Slot Live / ชีต) แก้/ลบในหน้านี้ไม่ได้ (id ติดลบ) */

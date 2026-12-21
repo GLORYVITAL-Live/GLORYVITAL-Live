@@ -1,7 +1,10 @@
 // ช่วงเวลาไหนขายดี: GMV / Viewers และชั่วโมงไลฟ์ แยกวันในสัปดาห์ × ชั่วโมง — ฟังก์ชันล้วน (เทสได้)
 //   วันไลฟ์เริ่ม 06:00: ไลฟ์หลังเที่ยงคืนนับเป็นคืนของวันก่อน (ตี 1 คืนวันศุกร์ = ศุกร์ 01:00)
-//   ไฟล์ Export ไม่มียอดรายชั่วโมง: GMV และ Viewers ของไลฟ์กระจายเท่าๆ กันทุกนาทีของไลฟ์ (ตัวเลขประมาณ)
+//   ไฟล์ Export ไม่มียอดรายชั่วโมง: ไลฟ์ TikTok ที่มีไฟล์เจาะไลฟ์ = แบ่งยอดตามสัดส่วนราย 30 นาทีจริง (curve · ผู้ใช้ขอ 2026-12-21)
+//     ไลฟ์อื่น (Shopee / ก่อนมีไฟล์) = กระจายเท่าๆ กันทุกนาทีของไลฟ์ (ตัวเลขประมาณ) · ยอดรวมของไลฟ์ = ไฟล์ Export เสมอ
 //   Viewers เพิ่ม 2026-11-12 (ผู้ใช้ขอดูว่าช่วงไหนคนดูเยอะสุด)
+
+import { curvePieces, type CurveMetric, type LiveCurve } from "@/lib/live-curve";
 
 /** ชั่วโมงที่วันไลฟ์เริ่ม · แถวแรกของตาราง = 06:00 */
 export const HEAT_DAY_START = 6;
@@ -15,6 +18,8 @@ export type HeatCell = { gmv: number; orders: number; viewers: number; impressio
 /** weight = ส่วนของไลฟ์ที่นับ (เช่น ส่วนของกลุ่มที่เลือก) ไม่ใส่ = ทั้งไลฟ์ · orders / viewers ไม่ใส่ = 0 · impressions null / ไม่ใส่ = ไม่มีข้อมูล (Shopee) */
 export type HeatLive = {
   startedAt: string; durationSec: number; gmv: number; orders?: number; viewers?: number; impressions?: number | null; weight?: number;
+  /** รูปร่างราย 30 นาทีจากไฟล์เจาะไลฟ์ (ไม่มี = กระจายเท่า ๆ กันตามเวลา) */
+  curve?: LiveCurve | null;
 };
 
 const HOUR = 3600_000, BKK = 7 * HOUR;
@@ -43,21 +48,33 @@ export function heatGrid(lives: HeatLive[]): HeatCell[][] {
       continue;
     }
     const touched = new Set<HeatCell>();
-    // ตัดตามรอยต่อชั่วโมง (เวลาไทยห่าง UTC เต็มชั่วโมง ใช้รอยต่อ UTC ได้)
+    // ชั่วโมงไลฟ์: ตัดตามรอยต่อชั่วโมง (เวลาไทยห่าง UTC เต็มชั่วโมง ใช้รอยต่อ UTC ได้)
     for (let t = start; t < start + len;) {
       const next = Math.min(start + len, (Math.floor(t / HOUR) + 1) * HOUR);
       const c = cellOf(t), x = grid[c.day][c.hour];
-      const share = ((next - t) / len) * w;
-      x.gmv += l.gmv * share;
-      x.orders += orders * share;
-      x.viewers += viewers * share;
-      x.impressions += imp * share;
       x.sec += ((next - t) / 1000) * w;
       if (hasImp) x.impSec += ((next - t) / 1000) * w;
       touched.add(x);
       t = next;
     }
     for (const x of touched) x.lives++;
+    // ยอด: แบ่งเป็นชิ้นตามรูปร่างของไลฟ์ (ไม่มี = ชิ้นเดียวทั้งไลฟ์) แล้วตัดแต่ละชิ้นตามรอยต่อชั่วโมง
+    const spread = (key: CurveMetric, total: number) => {
+      if (!total) return;
+      for (const p of curvePieces(start, len, total * w, l.curve, key)) {
+        if (p.b <= p.a) { const c = cellOf(p.a); grid[c.day][c.hour][key] += p.v; continue; }
+        for (let t = p.a; t < p.b;) {
+          const next = Math.min(p.b, (Math.floor(t / HOUR) + 1) * HOUR);
+          const c = cellOf(t);
+          grid[c.day][c.hour][key] += (p.v * (next - t)) / (p.b - p.a);
+          t = next;
+        }
+      }
+    };
+    spread("gmv", l.gmv);
+    spread("orders", orders);
+    spread("viewers", viewers);
+    spread("impressions", imp);
   }
   return grid;
 }
@@ -102,4 +119,12 @@ export function heatTop(grid: HeatCell[][], value: (c: HeatCell) => number | nul
     .filter((x) => x.v !== null && x.v > 0 && secOf(x.cell) >= HEAT_MIN_SEC)
     .sort((a, b) => b.v! - a.v!)
     .slice(0, n);
+}
+
+/** คำอธิบายที่มาของตัวเลขรายชั่วโมง (ตามว่าไลฟ์ในชุดนี้มีไฟล์เจาะไลฟ์กี่ไลฟ์) — ใช้ทั้งเว็บ / Excel / สไลด์ */
+export function curveNote(lives: { curve?: LiveCurve | null }[]) {
+  const n = lives.filter((l) => l.curve).length;
+  if (!n) return "ไฟล์ Export ไม่มียอดรายชั่วโมง จึงกระจายยอดของแต่ละไลฟ์เท่าๆ กันตามเวลาไลฟ์ (ตัวเลขประมาณ)";
+  if (n === lives.length) return `ทุกไลฟ์ (${n}) แบ่งยอดตามข้อมูลราย 30 นาทีจริงจากไฟล์เจาะไลฟ์ (ยอดรวมเท่าไฟล์ Export)`;
+  return `${n} จาก ${lives.length} ไลฟ์ (TikTok ที่มีไฟล์เจาะไลฟ์) แบ่งยอดตามข้อมูลราย 30 นาทีจริง · ไลฟ์อื่นกระจายเท่าๆ กันตามเวลาไลฟ์ (ประมาณ)`;
 }
