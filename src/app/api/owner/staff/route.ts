@@ -79,6 +79,8 @@ function clean(role: Role, body: Record<string, unknown>, partial: boolean) {
   // ทีมอื่น: ชื่อ / อีเมล / เบอร์ + ชื่อทีม / แผนก
   if (role === "borrower") {
     if (!partial || "team_name" in body) out.team_name = String(body.team_name ?? "").trim().replace(/\s+/g, " ").slice(0, 100);
+    // ดูเกณฑ์ทำงานพนักงานประจำ เช่น HR (SQL 20261221000000_work_rules_view): บันทึกเฉพาะตอนส่งมา (แก้บัญชีทีมอื่นได้เฉพาะ Owner ที่จัดการได้ทั้งคู่)
+    if ("can_view_work_rules" in body) out.can_view_work_rules = body.can_view_work_rules === true;
     return { data: out };
   }
   if (!partial || "hourly_rate" in body) {
@@ -178,7 +180,9 @@ const docsSql = (msg: string) => /can_view_pay_docs_admin/.test(msg) ? "ต้�
   : /can_view_tiktok_mc/.test(msg) ? "ต้องรัน SQL 20261204000000_tiktok_mc_report ใน Supabase ก่อน ถึงจะตั้งสิทธิ์ดูสรุป Mc TikTok ได้"
   : /can_view_mcn/.test(msg) ? "ต้องรัน SQL 20261207000000_view_mcn ใน Supabase ก่อน ถึงจะตั้งสิทธิ์ดู Cost MCN ได้"
   : /analytics_platform/.test(msg) ? ANALYTICS_PLATFORM_SQL
-  : /owner_platform/.test(msg) ? OWNER_PLATFORM_SQL : msg;
+  : /owner_platform/.test(msg) ? OWNER_PLATFORM_SQL
+  : /can_view_work_rules/.test(msg) ? WORK_RULES_SQL : msg;
+const WORK_RULES_SQL = "ต้องรัน SQL 20261221000000_work_rules_view ใน Supabase ก่อน ถึงจะตั้งสิทธิ์ดูเกณฑ์ทำงานได้";
 const ANALYTICS_PLATFORM_SQL = "ต้องรัน SQL 20261206000000_analytics_platform ใน Supabase ก่อน ถึงจะตั้งช่องทาง Data analytics ได้";
 const OWNER_PLATFORM_SQL = "ต้องรัน SQL 20261209000000_platform_split ใน Supabase ก่อน ถึงจะตั้งแพลตฟอร์มที่ดูแลได้";
 
@@ -288,6 +292,9 @@ export async function GET() {
   // ชื่อทีม / แผนกของบัญชีทีมอื่น (ยังไม่ได้รัน SQL 20261110000000_equipment_loans = ไม่มีช่องนี้)
   const { data: teamNameRows, error: teamNameErr } = await db.from("staff").select("id, team_name").eq("role", "borrower");
   const teamName = new Map((teamNameErr ? [] : teamNameRows ?? []).map((x) => [x.id as number, String(x.team_name ?? "")]));
+  // ทีมอื่นที่ติ๊ก "ดูเกณฑ์ทำงาน" (ยังไม่ได้รัน SQL 20261221000000_work_rules_view = ไม่มีช่องนี้)
+  const { data: workRows, error: workErr } = await db.from("staff").select("id, can_view_work_rules").eq("role", "borrower");
+  const workView = new Map((workErr ? [] : workRows ?? []).map((x) => [x.id as number, x.can_view_work_rules === true]));
   // Owner ที่ติ๊ก "กำหนดสิทธิ์จอง Mc" (ยังไม่ได้รัน SQL 20261107000000_mc_quota = ไม่มีช่องนี้)
   const { data: quotaRows, error: quotaErr } = await db.from("staff").select("id, can_manage_quota").eq("role", "owner");
   const quotaMgr = new Map((quotaErr ? [] : quotaRows ?? []).map((x) => [x.id as number, x.can_manage_quota === true]));
@@ -331,6 +338,7 @@ export async function GET() {
       ...(analyticsPlatform.has(s.id) ? { analytics_platform: analyticsPlatform.get(s.id) } : {}),
       ...(ownerPlatform.has(s.id) ? { owner_platform: ownerPlatform.get(s.id) } : {}),
       ...(teamName.has(s.id) ? { team_name: teamName.get(s.id) } : {}),
+      ...(workView.has(s.id) ? { can_view_work_rules: workView.get(s.id) } : {}),
       ...(docViewers.get(s.id) ?? {}),
       ...(s.email ? pushOf(s.email) : {}),
     })),
@@ -341,6 +349,8 @@ export async function GET() {
     docsScope,
     // ปุ่มลบรายชื่อ Mc / Admin (เฉพาะเจ้าของระบบ)
     canDeleteCrew: await canDeleteStaff(r.me),
+    // รัน SQL 20261221000000_work_rules_view แล้ว (ติ๊ก "ดูเกณฑ์ทำงาน" ให้บัญชีทีมอื่นได้)
+    workRulesReady: !workErr,
   });
 }
 
@@ -367,6 +377,8 @@ export async function POST(request: Request) {
   }
   for (const k of DOC_FIELDS) if (c.data && !c.data[k]) delete c.data[k];
   if (c.data && !c.data.can_manage_quota) delete c.data.can_manage_quota;
+  // ดูเกณฑ์ทำงาน (ทีมอื่น): ไม่ติ๊ก = ค่าเริ่มต้น (ไม่ต้องส่ง · ยังไม่ได้รัน SQL ก็เพิ่มบัญชีได้ตามเดิม)
+  if (c.data && !c.data.can_view_work_rules) delete c.data.can_view_work_rules;
   // ดูสรุป Mc TikTok: ให้ได้เฉพาะ Owner ที่จัดการได้ทั้ง Mc และ Admin · ไม่ติ๊ก = ค่าเริ่มต้น (ไม่ต้องส่ง)
   if (c.data?.can_view_tiktok_mc && !r.scope.full) return noRole("owner");
   if (c.data && !c.data.can_view_tiktok_mc) delete c.data.can_view_tiktok_mc;
@@ -517,6 +529,14 @@ export async function PATCH(request: Request) {
     const before = String(t?.team_name ?? "");
     if (changes.team_name === before) delete changes.team_name;
     else (cur as Record<string, unknown>).team_name = before;
+  }
+  // ดูเกณฑ์ทำงานเดิม (ไว้บันทึกประวัติ · ไม่เปลี่ยน = ไม่ส่ง จะได้บันทึกช่องอื่นได้แม้ยังไม่ได้รัน SQL)
+  if ("can_view_work_rules" in changes) {
+    const { data: w, error: wErr } = await db.from("staff").select("can_view_work_rules").eq("id", id).maybeSingle();
+    if (wErr && changes.can_view_work_rules) return fail(/can_view_work_rules/.test(wErr.message) ? WORK_RULES_SQL : wErr.message);
+    const before = !wErr && w?.can_view_work_rules === true;
+    if (wErr || changes.can_view_work_rules === before) delete changes.can_view_work_rules;
+    else (cur as Record<string, unknown>).can_view_work_rules = before;
   }
   // ค่าเดิมของสิทธิ์หน้าอุปกรณ์ (ไว้บันทึกประวัติ — ไม่อยู่ใน cur เพราะคอลัมน์อาจยังไม่มี)
   const equipBefore = "can_manage_equipment" in changes

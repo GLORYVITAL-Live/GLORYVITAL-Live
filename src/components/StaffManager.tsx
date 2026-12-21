@@ -87,6 +87,8 @@ type Person = {
   owner_platform?: OwnerPlatform | null;
   /** ทีมอื่น: ชื่อทีม / แผนก (ไม่มี = ยังไม่ได้รัน SQL 20261110000000_equipment_loans) */
   team_name?: string;
+  /** ทีมอื่น (เช่น HR): เห็นเมนู "เกณฑ์ทำงาน" แบบดูอย่างเดียว (ไม่มี = ยังไม่ได้รัน SQL 20261221000000_work_rules_view) */
+  can_view_work_rules?: boolean;
 };
 type StaffData = {
   staff: Person[]; meId: number | null; canEdit?: Record<Role, boolean>; payDocsViewer?: boolean;
@@ -94,6 +96,8 @@ type StaffData = {
   docsScope?: { mc: boolean; admin: boolean };
   /** ลบรายชื่อ Mc / Admin ได้ (เฉพาะเจ้าของระบบ — ตั้งด้วย SQL) */
   canDeleteCrew?: boolean;
+  /** รัน SQL 20261221000000_work_rules_view แล้ว (ติ๊ก "ดูเกณฑ์ทำงาน" ให้บัญชีทีมอื่นได้) */
+  workRulesReady?: boolean;
 };
 
 const ROLE_LABEL: Record<Role, string> = { mc: "Mc", admin: "Admin", owner: "Owner", marketing: "Marketing", borrower: "ทีมอื่น" };
@@ -427,6 +431,7 @@ export function StaffManager({ scope, canGrantPlan = false }: { scope: OwnerScop
                   {p.can_manage_equipment ? <Badge className="bg-p2/15 text-[11px] text-p2">อุปกรณ์</Badge> : null}
                   {p.can_manage_briefs ? <Badge className="bg-p2/15 text-[11px] text-p2">บรีฟแต่งตัว</Badge> : null}
                   {p.role === "borrower" && p.team_name ? <Badge variant="outline" className="text-[11px] text-muted-foreground">{p.team_name}</Badge> : null}
+                  {p.role === "borrower" && p.can_view_work_rules ? <Badge variant="outline" className="text-[11px] text-muted-foreground">ดูเกณฑ์ทำงาน</Badge> : null}
                   {p.live_platform === "shopee" || p.live_platform === "both" ? (
                     <Badge
                       className="bg-p1/15 text-[11px] text-p1"
@@ -528,6 +533,7 @@ export function StaffManager({ scope, canGrantPlan = false }: { scope: OwnerScop
           mcnReady={data.staff.some((p) => p.can_view_mcn !== undefined)}
           platformReady={data.staff.some((p) => p.analytics_platform !== undefined)}
           ownerPlatformReady={data.staff.some((p) => p.owner_platform !== undefined)}
+          workRulesReady={!!data.workRulesReady}
           others={editing === "new" ? [] : data.staff.filter((p) => p.role === editing.role && p.id !== editing.id)}
           onClose={(changed) => {
             setEditing(null);
@@ -664,7 +670,7 @@ function DuplicatePanel({ role, groups, onMerged }: { role: "mc" | "admin"; grou
   );
 }
 
-function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan, viewReady, notifyReady, teamReady, docsScope, docsAdminReady, quotaReady, tiktokReady, mcnReady, platformReady, ownerPlatformReady, others, onClose }: {
+function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan, viewReady, notifyReady, teamReady, docsScope, docsAdminReady, quotaReady, tiktokReady, mcnReady, platformReady, ownerPlatformReady, workRulesReady, others, onClose }: {
   person: Person | null;
   /** คนที่เปิดดูเห็น Cost MCN และรัน SQL 20261207000000_view_mcn แล้ว (ส่งค่า can_view_mcn มา) = มีช่องติ๊กนี้ */
   mcnReady: boolean;
@@ -672,6 +678,8 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
   platformReady: boolean;
   /** รัน SQL 20261209000000_platform_split แล้ว (มีคอลัมน์แพลตฟอร์มที่ดูแล) */
   ownerPlatformReady: boolean;
+  /** รัน SQL 20261221000000_work_rules_view แล้ว (ติ๊ก "ดูเกณฑ์ทำงาน" ให้บัญชีทีมอื่นได้) */
+  workRulesReady: boolean;
   /** แสดงปุ่มลบคนนี้ (Mc / Admin = เฉพาะเจ้าของระบบ) */
   canDelete: boolean;
   /** รัน SQL 20261107000000_mc_quota แล้ว (มีคอลัมน์กำหนดสิทธิ์จอง Mc) */
@@ -702,8 +710,9 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
   const [name, setName] = useState(person?.name ?? "");
   const [email, setEmail] = useState(person?.email ?? "");
   const [phone, setPhone] = useState(person?.phone ?? "");
-  // ทีมอื่น: ชื่อทีม / แผนก
+  // ทีมอื่น: ชื่อทีม / แผนก + ดูเกณฑ์ทำงานพนักงานประจำ (เช่น HR)
   const [team, setTeam] = useState(person?.team_name ?? "");
+  const [workView, setWorkView] = useState(person?.can_view_work_rules ?? false);
   const [rate, setRate] = useState(person?.hourly_rate != null ? String(person.hourly_rate) : "");
   // ค่าจ้าง Shopee (Mc ทีม Shopee / TikTok + Shopee) ว่าง = เท่ากับ TikTok
   const [shopeeRate, setShopeeRate] = useState(person?.shopee_rate ? String(person.shopee_rate) : "");
@@ -824,6 +833,8 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
       const fields = {
         name, email, phone, hourly_rate: rate, is_extra_admin: extra, is_salaried: salaried,
         ...(role === "borrower" ? { team_name: team } : {}),
+        // ดูเกณฑ์ทำงาน: ส่งเมื่อรัน SQL แล้ว หรือติ๊กไว้ (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
+        ...(role === "borrower" && (workRulesReady || workView) ? { can_view_work_rules: workView } : {}),
         ...(isCrew(role) ? { commit_tiers: tiers } : {}),
         ...(role === "admin" && equipReady && (person || equipment) ? { can_manage_equipment: salaried && equipment } : {}),
         ...(role === "admin" && briefsReady && (person || briefs) ? { can_manage_briefs: briefs } : {}),
@@ -1007,9 +1018,20 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
             <Field label="เบอร์โทร">
               {(id) => <Input id={id} type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="08x-xxx-xxxx" />}
             </Field>
+            <Label className="items-start rounded-lg border px-3 py-2 leading-snug font-normal">
+              <Checkbox checked={workView} onCheckedChange={(v) => setWorkView(v === true)} className="mt-0.5" />
+              <span>
+                <span className="font-medium">ดูเกณฑ์ทำงานพนักงานประจำ (เช่น HR)</span>
+                <span className="block text-xs text-muted-foreground">
+                  เพิ่มเมนู <b>เกณฑ์ทำงาน</b>: Mc / Admin ประจำทุกคน · ชั่วโมง / slot ต่อเดือน · ลาป่วย / Holiday · เลิกดึก · เรื่องที่ไม่ตามเกณฑ์
+                  — ดูอย่างเดียว ตั้งเกณฑ์ไม่ได้ · ไม่เห็นค่าจ้าง
+                </span>
+                {workView && !workRulesReady ? <span className="block text-xs text-destructive">ต้องรัน SQL 20261221000000_work_rules_view ใน Supabase ก่อน</span> : null}
+              </span>
+            </Label>
             <p className="rounded-lg bg-secondary px-3 py-2 text-xs leading-relaxed text-secondary-foreground">
-              บัญชีทีมอื่นเข้าเว็บแล้วเห็นแค่หน้า <b>ขอยืมอุปกรณ์</b>: เลือกอุปกรณ์ที่ว่าง + จำนวน · สถานที่ใช้งาน · วันเวลายืม / คืน แล้วส่งคำขอให้ทีมเราอนุมัติ
-              — ไม่เห็นราคา Serial ตาราง slot รายชื่อ หรือข้อมูลอื่น · คำขอเข้าที่หน้าอุปกรณ์ &gt; คำขอยืม
+              บัญชีทีมอื่นเข้าเว็บแล้วเห็นหน้า <b>ขอยืมอุปกรณ์</b>{workView ? <> + <b>เกณฑ์ทำงาน</b></> : " อย่างเดียว"}: เลือกอุปกรณ์ที่ว่าง + จำนวน · สถานที่ใช้งาน · วันเวลายืม / คืน แล้วส่งคำขอให้ทีมเราอนุมัติ
+              — ไม่เห็นราคา Serial ตาราง slot หรือค่าจ้าง · คำขอเข้าที่หน้าอุปกรณ์ &gt; คำขอยืม
             </p>
           </>
         ) : null}

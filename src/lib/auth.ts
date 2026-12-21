@@ -99,6 +99,11 @@ export async function getMe(): Promise<Me | null> {
     const { data: t } = await createAdminClient().from("staff").select("team_name").eq("id", me.borrower.id).maybeSingle();
     me.borrower.team = String(t?.team_name ?? "") || (fromMarketing ? "Marketing" : "");
   }
+  // ทีมอื่นที่ติ๊ก "ดูเกณฑ์ทำงานพนักงานประจำ" เช่น HR (ยังไม่ได้รัน SQL 20261221000000_work_rules_view = ไม่ได้ ไม่กระทบการ login)
+  if (me.borrower && !fromMarketing) {
+    const { data: w, error: wErr } = await createAdminClient().from("staff").select("can_view_work_rules").eq("id", me.borrower.id).maybeSingle();
+    me.workRules = !wErr && w?.can_view_work_rules === true;
+  }
   return me;
 }
 

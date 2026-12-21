@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2Icon } from "lucide-react";
+import { CheckCircle2Icon, ClockAlertIcon } from "lucide-react";
 import { fmtMonthShort, monthKey, monthLabel, num, parseKey } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { DEFAULT_RULE, LATE_END, RULE_FIELDS, datesText, ruleText, type WorkReport, type WorkRole, type WorkRule } from "@/lib/work-rules";
 import { MyWorkRules } from "@/components/MyWorkRules";
 import { AppDialog, DialogActions, DialogBody, MonthNav, api, useToast } from "@/components/shared";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,6 +25,26 @@ type Person = WorkReport["people"][number];
 
 const monthShort = (m: string) => fmtMonthShort.format(parseKey(`${m}-01`));
 const who = (p: Pick<Person, "role" | "name">) => (p.role === "mc" ? `Mc ${p.name}` : p.name);
+
+/**
+ * เมนู "เกณฑ์ทำงาน" (หน้าแยก ดูอย่างเดียว) ของทีมอื่นที่ติ๊กในหน้าพนักงาน เช่น HR (ผู้ใช้ขอ 2026-12-21)
+ *   เนื้อหาเดียวกับการ์ดในหน้าแรกของเจ้าของ · ปุ่มตั้งเกณฑ์ / ปรับเลิกดึกไม่แสดง (API ตอบ canEdit = false)
+ */
+export function WorkRulesPage() {
+  const [count, setCount] = useState<number | null>(null);
+  return (
+    <Card className="my-3 shadow-card">
+      <CardContent>
+        <h2 className="mb-1 flex items-center gap-2 text-base font-semibold">
+          <ClockAlertIcon aria-hidden className="size-4.5 text-primary" />
+          เกณฑ์ทำงานพนักงานประจำ
+          {count ? <Badge variant="secondary" className="tabular-nums">{count}</Badge> : null}
+        </h2>
+        <WorkRulesBody attempt={0} onCount={setCount} />
+      </CardContent>
+    </Card>
+  );
+}
 
 /** จำนวนเรื่องที่ยังไม่ผ่านไป (ป้ายตัวเลขบนหัวการ์ด) · null = ยังโหลดไม่เสร็จ */
 export function WorkRulesBody({ attempt, onCount }: { attempt: number; onCount?: (n: number | null) => void }) {

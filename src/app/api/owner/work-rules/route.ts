@@ -1,21 +1,36 @@
-import { fail, monthRange, ok, requireOwner } from "@/lib/api";
+import { fail, monthRange, ok, requireMe, requireOwner } from "@/lib/api";
 import { createAdminClient } from "@/lib/supabase/server";
 import { monthKey, monthLabel } from "@/lib/format";
 import { DEFAULT_RULE, cleanRule, isCustomRule, ruleOf, ruleText, withLateMonth, type WorkRole } from "@/lib/work-rules";
 import { WORK_RULE_SQL, myWork, workReport, workRuleOf } from "@/lib/work-rules-db";
 
-// เกณฑ์ทำงานของ Mc / Admin ประจำ (การ์ดในหน้าแรกของเจ้าของ)
-//   GET    รายงาน เดือนนี้ + เดือนหน้า: ชั่วโมง / slot ต่อเดือนของแต่ละคน + เรื่องที่ผิดเกณฑ์ (เฉพาะฝั่งที่ดูได้)
+// เกณฑ์ทำงานของ Mc / Admin ประจำ (การ์ดในหน้าแรกของเจ้าของ + เมนู "เกณฑ์ทำงาน" ของทีมอื่นที่ติ๊กสิทธิ์ เช่น HR)
+//   GET    รายงาน เดือนนี้ + เดือนหน้า: ชั่วโมง / slot ต่อเดือนของแต่ละคน + เรื่องที่ผิดเกณฑ์ (เฉพาะฝั่งที่ดูได้ · HR = ทั้งสองฝั่ง ดูอย่างเดียว)
 //   PATCH  { id, rule } ตั้งเกณฑ์ของคนนี้ · rule = null = กลับไปใช้ค่าตั้งต้นตามบทบาท (เฉพาะ Owner ที่จัดการฝั่งนั้นได้)
 //          { id, lateMonth, lateDays } ปรับวันเลิกดึกของเดือนนั้น (เคสบายเคส) · lateDays = null = กลับเป็นปกติ
 
 export const maxDuration = 60;
 
-export async function GET(request: Request) {
-  const r = await requireOwner("บัญชีนี้ไม่มีสิทธิ์ดูเกณฑ์ทำงาน", "read");
-  if ("res" in r) return r.res;
+const NO_VIEW = "บัญชีนี้ไม่มีสิทธิ์ดูเกณฑ์ทำงาน";
+
+/** ใครดูได้ฝั่งไหน: Owner = ฝั่งที่ดูได้ (แก้ได้เฉพาะฝั่งที่จัดการได้) · ทีมอื่นที่ติ๊ก "ดูเกณฑ์ทำงาน" (HR) = ทั้งสองฝั่ง แก้ไม่ได้ */
+async function viewer() {
+  const m = await requireMe();
+  if ("res" in m) return m;
+  if (m.me.workRules) {
+    const o = m.me.owner;
+    return { roles: ["mc", "admin"] as WorkRole[], canEdit: { mc: !!o?.mc, admin: !!o?.admin } };
+  }
+  const r = await requireOwner(NO_VIEW, "read");
+  if ("res" in r) return r;
   const see = r.me.owner!.see;
-  const roles: WorkRole[] = [...(see.mc ? ["mc" as const] : []), ...(see.admin ? ["admin" as const] : [])];
+  return { roles: [...(see.mc ? ["mc" as const] : []), ...(see.admin ? ["admin" as const] : [])] as WorkRole[], canEdit: r.scope.edit };
+}
+
+export async function GET(request: Request) {
+  const v = await viewer();
+  if ("res" in v) return v.res;
+  const { roles, canEdit } = v;
   const params = new URL(request.url).searchParams;
   // ?id=&month= → การ์ด "เกณฑ์การทำงานของฉัน" ของคนนี้ แบบที่น้องเห็นในตารางของฉัน (ปุ่ม "ดูแบบที่น้องเห็น")
   if (params.has("id")) {
@@ -30,7 +45,7 @@ export async function GET(request: Request) {
   }
   try {
     const report = await workReport(roles);
-    return ok({ report, canEdit: r.scope.edit, defaults: DEFAULT_RULE });
+    return ok({ report, canEdit, defaults: DEFAULT_RULE });
   } catch (err) {
     return fail((err as Error).message, 500);
   }
