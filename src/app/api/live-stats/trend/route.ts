@@ -1,7 +1,7 @@
 import { fail, ok, requireTrend } from "@/lib/api";
 import { fetchAll } from "@/lib/data";
 import { sessionSlots } from "@/lib/live-crew";
-import { cleanTrend, locateTrend, trendEnd, trendTotal, type TrendRow } from "@/lib/live-trend";
+import { TREND_FILES_FROM, cleanTrend, locateTrend, missingTrends, trendEnd, trendTotal, type TrendRow } from "@/lib/live-trend";
 import { createAdminClient } from "@/lib/supabase/server";
 import { trendOwner } from "@/lib/trend-access";
 import { syncTrendGmv } from "@/lib/trend-gmv-db";
@@ -9,8 +9,9 @@ import type { Me } from "@/lib/types";
 
 // ข้อมูลราย 30 นาทีของไลฟ์ TikTok (Analytics > เจาะไลฟ์ · หน้า "เจาะไลฟ์" ของ Admin) — ไฟล์ <บัญชี>_<room id>_trend_stats.xlsx
 //   สิทธิ์: src/lib/trend-access.ts (Owner ที่เข้า Data analytics ได้ · Admin ทุกคนดู + อัปโหลดได้ ลบไม่ได้)
-//   GET                                  ไลฟ์ที่มีข้อมูลรายช่วงแล้ว (ล่าสุดก่อน)
+//   GET                                  ไลฟ์ที่มีข้อมูลรายช่วงแล้ว (ล่าสุดก่อน) + ไลฟ์ในไฟล์ Export ที่ยังขาดไฟล์ (ตั้งแต่ TREND_FILES_FROM)
 //   GET  ?account=<id>&started=<ISO>      ข้อมูลรายช่วงของไลฟ์นั้น + ยอดจากไฟล์ Export + คิว Mc / Admin ในช่วงไลฟ์
+//   GET  ?account=<id>&started=<ISO>&slots=1  คิว Mc / Admin ของไลฟ์ที่ยังขาดไฟล์ (ช่วงไลฟ์จากไฟล์ Export)
 //   POST { fileName, handle, roomId, columns, rows }  หาไลฟ์จากชื่อบัญชี + เลขไลฟ์ในชื่อไฟล์ แล้วบันทึก (ไลฟ์เดิม = แทนที่ · ยังไม่มีไฟล์ Export ก็ได้)
 //   DELETE { account, started }          ลบข้อมูลรายช่วงของไลฟ์นั้น (ไลฟ์ในไฟล์ Export ไม่แตะ)
 //   อัปโหลด / ลบ = GMV ของคิว Mc ในไลฟ์นั้นเปลี่ยนตาม (src/lib/trend-gmv-db.ts) หน้าหลักฐานไลฟ์ไม่ต้องกรอกเอง
@@ -46,6 +47,15 @@ export async function GET(request: Request) {
   const db = createAdminClient();
 
   const account = sp.get("account"), started = iso(sp.get("started"));
+  // ไลฟ์ที่ขาดไฟล์: คิว Mc / Admin ในช่วงไลฟ์ (ความยาวจากไฟล์ Export) ให้รู้ว่าไลฟ์ของใคร ต้องโหลดไฟล์ไหน
+  if (account && started && sp.get("slots") === "1") {
+    const { data: s, error } = await db.from("live_sessions").select("duration_sec")
+      .eq("platform", PLATFORM).eq("account_id", account).eq("started_at", started).maybeSingle();
+    if (error) return fail(error.message, 500);
+    if (!s) return fail("ไม่พบไลฟ์นี้ในไฟล์ Export", 404);
+    const startMs = Date.parse(started);
+    return ok({ slots: await sessionSlots(PLATFORM, account, startMs, startMs + Number(s.duration_sec) * 1000).catch(() => []) });
+  }
   if (account && started) {
     const [{ data: t, error }, { data: s }] = await Promise.all([
       db.from("live_trends").select("room_id, columns, rows, source_file, uploaded_by, updated_at")
@@ -92,6 +102,17 @@ export async function GET(request: Request) {
     })),
   ]) : [null, []];
   const nameOf = new Map(names);
+  // ขาดไฟล์ (ผู้ใช้ขอ 2026-12-21: สีเตือนในปฏิทิน): ไลฟ์ในไฟล์ Export ตั้งแต่ TREND_FILES_FROM ที่ยังไม่มีข้อมูลรายช่วง
+  //   เทียบกับไฟล์ทั้งหมดตั้งแต่วันนั้น (ไม่ใช้ list ที่ตัด 500 รายการ ไลฟ์เก่าจะได้ไม่ขึ้นว่าขาดผิด ๆ)
+  const fromIso = new Date(`${TREND_FILES_FROM}T00:00:00+07:00`).toISOString();
+  const [recent, haveRows] = await Promise.all([
+    fetchAll<SessionRow>((a, b) => db.from("live_sessions").select(SESSION_COLS).eq("platform", PLATFORM)
+      .gte("started_at", fromIso).order("id").range(a, b) as never),
+    fetchAll<{ account_id: string; started_at: string }>((a, b) => db.from("live_trends").select("account_id, started_at")
+      .eq("platform", PLATFORM).gte("started_at", fromIso).order("started_at").range(a, b) as never),
+  ]);
+  const missing = missingTrends(recent.map(sessionOut), haveRows.map((x) => ({ accountId: String(x.account_id), startedAt: String(x.started_at) })))
+    .map((s) => ({ accountId: s.accountId, accountName: s.accountName, startedAt: s.startedAt, durationSec: s.durationSec, gmv: s.gmv }));
   const own = new Map((pendingRows?.data ?? []).map((x) => {
     const startedAt = new Date(String(x.started_at)).toISOString();
     return [keyOf(String(x.account_id), startedAt), fromTrend(startedAt, x.columns as string[], x.rows as TrendRow[])];
@@ -107,6 +128,7 @@ export async function GET(request: Request) {
         exported: !!s,
       };
     }),
+    missing,
   });
 }
 

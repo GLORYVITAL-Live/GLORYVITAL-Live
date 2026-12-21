@@ -290,3 +290,28 @@ export function trendTotal(columns: string[], rows: TrendRow[], key: string) {
   if (i < 0 || !trendCol(key).sum) return null;
   return rows.reduce((a, r) => a + (r.v[i] ?? 0), 0);
 }
+
+/**
+ * ไฟล์ราย 30 นาทีเป็นกฎตั้งแต่วันนี้ (เวลาไทย) — ช่องรอง 1–9 ธ.ค. ใช้ยอดที่กรอกไว้ (ผู้ใช้ตัดสินใจ 2026-12-14) ไม่นับว่าขาดไฟล์
+ *   ก่อนหน้านี้ไม่มีไฟล์ = ปกติ ไม่ต้องเตือน
+ */
+export const TREND_FILES_FROM = "2026-12-10";
+/** ไลฟ์สั้นกว่านี้ (วินาที) ไม่นับว่าขาดไฟล์ — แถวไลฟ์ 0 นาที / ทดสอบเปิดห้องในไฟล์ Export */
+const MIN_LIVE_SEC = 5 * 60;
+/** เวลาเริ่มห่างกันไม่เกินนี้ = ไลฟ์เดียวกัน (ไฟล์ที่อัปโหลดก่อนมีไฟล์ Export ใช้เวลาเริ่มจากเลขไลฟ์ อาจคลาดเป็นนาที) */
+const SAME_LIVE_MS = 15 * 60_000;
+
+/**
+ * ไลฟ์ในไฟล์ Export ที่ยังไม่มีไฟล์ราย 30 นาที (ผู้ใช้ขอ 2026-12-21: ปฏิทินเจาะไลฟ์เตือน "ขาดไฟล์")
+ *   มีแล้ว = บัญชีเดียวกัน เวลาเริ่มห่างไม่เกิน 15 นาที · เรียงเก่า → ใหม่
+ */
+export function missingTrends<T extends { accountId: string; startedAt: string; durationSec: number }>(
+  sessions: T[], have: { accountId: string; startedAt: string }[],
+): T[] {
+  const starts = new Map<string, number[]>();
+  for (const h of have) starts.set(h.accountId, [...(starts.get(h.accountId) ?? []), Date.parse(h.startedAt)]);
+  return sessions
+    .filter((s) => s.durationSec >= MIN_LIVE_SEC)
+    .filter((s) => !(starts.get(s.accountId) ?? []).some((t) => Math.abs(t - Date.parse(s.startedAt)) <= SAME_LIVE_MS))
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+}

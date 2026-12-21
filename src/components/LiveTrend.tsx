@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { CalendarIcon, ChevronDownIcon, Trash2Icon, UploadIcon } from "lucide-react";
+import { AlertTriangleIcon, CalendarIcon, ChevronDownIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { th } from "react-day-picker/locale";
 import { fmtMetric, readXlsx } from "@/lib/live-stats";
 import {
@@ -29,6 +29,8 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 
 /** exported = มีไลฟ์นี้ในไฟล์ Export แล้ว (ยังไม่มี = ความยาว / GMV จากข้อมูลรายช่วง) */
 type Life = { accountId: string; startedAt: string; accountName: string; durationSec: number | null; gmv: number | null; updatedAt?: string; exported: boolean };
+/** ไลฟ์ในไฟล์ Export ที่ยังไม่มีไฟล์ราย 30 นาที (ผู้ใช้ขอ 2026-12-21: เตือน "ขาดไฟล์" ในปฏิทิน) */
+type Missing = { accountId: string; accountName: string; startedAt: string; durationSec: number; gmv: number };
 type Detail = {
   trend: { accountId: string; startedAt: string; roomId: string; columns: string[]; rows: TrendRow[]; sourceFile: string; uploadedBy: string; updatedAt: string };
   session: { accountName: string; durationSec: number; gmv: number; orders: number; views: number | null } | null;
@@ -90,27 +92,47 @@ const whoShort = (s: TrendSlot | null) => (s ? `${s.mc.replace(/^(Mc|Agency) /, 
 const whoLong = (s: TrendSlot | null) => (s ? `${s.mc}${s.admin ? ` · ${s.admin}` : ""}` : "ไม่มีคิวในเว็บ");
 
 // ปฏิทินเลือกวัน (ผู้ใช้ขอ 2026-12-09 แทน dropdown): กดได้เฉพาะวันที่มีข้อมูล · ใต้เลขวัน = จำนวนไลฟ์
+//   วันที่มีไลฟ์ในไฟล์ Export แต่ยังไม่มีไฟล์ราย 30 นาที = สีส้ม "ขาด N" กดดูได้ว่าไลฟ์ไหน (ผู้ใช้ขอ 2026-12-21)
 const pad2 = (n: number) => String(n).padStart(2, "0");
 const keyToDate = (k: string) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
 const dateToKey = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-const DayCounts = createContext<Map<string, number>>(new Map());
+type DayInfo = { files: Map<string, number>; miss: Map<string, number> };
+const NO_MISS = new Map<string, number>();
+const DayCounts = createContext<DayInfo>({ files: new Map(), miss: NO_MISS });
+/** สีเตือนขาดไฟล์ (วันในปฏิทิน / ปุ่มช่วงเวลา / แถบบนสุด) */
+const WARN = "border-warning-border bg-warning text-warning-foreground";
 
-function TrendDayButton({ children, ...props }: ComponentProps<typeof CalendarDayButton>) {
-  const n = useContext(DayCounts).get(dateToKey(props.day.date));
-  return <CalendarDayButton {...props}>{children}{n ? <span className="text-[10px]">{n} ไลฟ์</span> : null}</CalendarDayButton>;
+function TrendDayButton({ children, className, ...props }: ComponentProps<typeof CalendarDayButton>) {
+  const { files, miss } = useContext(DayCounts);
+  const k = dateToKey(props.day.date);
+  const n = files.get(k), m = miss.get(k);
+  return (
+    <CalendarDayButton
+      {...props} title={m ? `ขาดไฟล์ ${m} ไลฟ์${n ? ` · มีไฟล์แล้ว ${n} ไลฟ์` : ""}` : undefined}
+      className={cn(className, m && !props.modifiers.selected && `border ${WARN} hover:bg-warning hover:text-warning-foreground hover:brightness-95`)}
+    >
+      {children}
+      {m ? <span className="text-[10px] font-semibold">ขาด {m}</span> : n ? <span className="text-[10px]">{n} ไลฟ์</span> : null}
+    </CalendarDayButton>
+  );
 }
 
-function DayPick({ counts, value, onPick, label = "วันที่" }: { counts: Map<string, number>; value: string; onPick: (day: string) => void; label?: string }) {
+function DayPick({ counts, miss = NO_MISS, value, onPick, label = "วันที่" }: {
+  counts: Map<string, number>; miss?: Map<string, number>; value: string; onPick: (day: string) => void; label?: string;
+}) {
   const [open, setOpen] = useState(false);
-  const keys = [...counts.keys()].sort();
-  const text = value ? `${bkkDay.format(keyToDate(value))} · ${counts.get(value) ?? 0} ไลฟ์` : "เลือกวัน";
+  const keys = [...new Set([...counts.keys(), ...miss.keys()])].sort();
+  const n = counts.get(value) ?? 0, m = miss.get(value) ?? 0;
+  const text = !value ? "เลือกวัน" : `${bkkDay.format(keyToDate(value))} · ${n || !m ? `${n} ไลฟ์` : ""}${n && m ? " · " : ""}${m ? `ขาด ${m}` : ""}`;
+  const info = useMemo(() => ({ files: counts, miss }), [counts, miss]);
   return (
-    <DayCounts.Provider value={counts}>
+    <DayCounts.Provider value={info}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button variant="outline" aria-label={`${label}: ${text}`} className="w-full min-w-0 justify-between rounded-full bg-card font-normal sm:w-60">
+          <Button variant="outline" aria-label={`${label}: ${text}`} className="w-full min-w-0 justify-between rounded-full bg-card font-normal sm:w-auto sm:min-w-60">
             <span className="flex min-w-0 items-center gap-2">
               <CalendarIcon className="text-muted-foreground" /><span className="truncate">{text}</span>
+              {miss.size ? <span className="size-2 shrink-0 rounded-full bg-warning-foreground" title="มีวันที่ขาดไฟล์" aria-hidden /> : null}
             </span>
             <ChevronDownIcon className="text-muted-foreground" />
           </Button>
@@ -120,11 +142,14 @@ function DayPick({ counts, value, onPick, label = "วันที่" }: { coun
             mode="single" required locale={th} className="[--cell-size:--spacing(10)]"
             selected={value ? keyToDate(value) : undefined} defaultMonth={value ? keyToDate(value) : undefined}
             startMonth={keys.length ? keyToDate(keys[0]) : undefined} endMonth={keys.length ? keyToDate(keys.at(-1)!) : undefined}
-            disabled={(d) => !counts.has(dateToKey(d))}
+            disabled={(d) => !counts.has(dateToKey(d)) && !miss.has(dateToKey(d))}
             components={{ DayButton: TrendDayButton }}
             onSelect={(d) => { onPick(dateToKey(d)); setOpen(false); }}
           />
-          <p className="border-t px-3 py-2 text-xs text-muted-foreground">กดได้เฉพาะวันที่อัปโหลดไฟล์แล้ว · ใต้วันที่ = จำนวนไลฟ์</p>
+          <p className="max-w-80 border-t px-3 py-2 text-xs text-muted-foreground">
+            {miss.size ? <><span className={cn("rounded border px-1 font-semibold", WARN)}>ขาด N</span> = มีไลฟ์ในไฟล์ Export แต่ยังไม่อัปโหลดไฟล์ trend_stats · </> : null}
+            กดได้เฉพาะวันที่มีไฟล์{miss.size ? " / ขาดไฟล์" : "แล้ว"} · ใต้วันที่ = จำนวนไลฟ์
+          </p>
         </PopoverContent>
       </Popover>
     </DayCounts.Provider>
@@ -135,11 +160,14 @@ function DayPick({ counts, value, onPick, label = "วันที่" }: { coun
 const FilterLabel = ({ children }: { children: ReactNode }) => <span className="text-sm font-semibold text-muted-foreground">{children}</span>;
 
 /** ปุ่มตัวกรองแบบเม็ดยา (เลือกได้ทีละอัน) แบบเดียวกับปุ่ม "เทียบกับ" */
-function Pill({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+function Pill({ on, warn = false, onClick, children }: { on: boolean; warn?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <Button
       size="sm" variant="outline" aria-pressed={on} onClick={onClick}
-      className={cn("rounded-full", on && "border-transparent bg-tint text-tint-foreground hover:bg-tint hover:text-tint-foreground")}
+      className={cn(
+        "rounded-full", warn && !on && `${WARN} hover:bg-warning hover:text-warning-foreground hover:brightness-95`,
+        on && "border-transparent bg-tint text-tint-foreground hover:bg-tint hover:text-tint-foreground",
+      )}
     >
       {children}
     </Button>
@@ -150,6 +178,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [lives, setLives] = useState<Life[] | null>(null);
+  const [missing, setMissing] = useState<Missing[]>([]);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -158,10 +187,10 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
 
   useEffect(() => {
     let alive = true;
-    api<{ lives: Life[] }>("/api/live-stats/trend")
+    api<{ lives: Life[]; missing?: Missing[] }>("/api/live-stats/trend")
       .then((res) => {
         if (!res.ok) throw new Error(res.message);
-        if (alive) { setLives(res.lives); setError(""); }
+        if (alive) { setLives(res.lives); setMissing(res.missing ?? []); setError(""); }
       })
       .catch((err) => { if (alive) setError((err as Error).message); });
     return () => { alive = false; };
@@ -169,30 +198,52 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
 
   // ตัวกรอง ช่อง → วัน → ช่วงเวลา (ผู้ใช้ขอ 2026-12-09 วัน → ไลฟ์ · 2026-12-14 แยกช่อง) · ใหม่สุดก่อน · ไลฟ์ข้ามเที่ยงคืนนับวันที่เริ่ม
   const sorted = useMemo(() => [...(lives ?? [])].sort((x, y) => Date.parse(y.startedAt) - Date.parse(x.startedAt)), [lives]);
+  // n = ไลฟ์ที่มีไฟล์ · miss = ไลฟ์ที่ขาดไฟล์ (ช่องที่ยังไม่มีไฟล์เลยแต่ขาดไฟล์ก็ขึ้นปุ่มด้วย)
   const channels = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const l of sorted) m.set(channelOf(l), (m.get(channelOf(l)) ?? 0) + 1);
-    return [...m.entries()].map(([name, n]) => ({ name, n })).sort((a, b) => channelRank(a.name) - channelRank(b.name) || a.name.localeCompare(b.name));
-  }, [sorted]);
+    const m = new Map<string, { n: number; miss: number }>();
+    const add = (name: string, k: "n" | "miss") => { const c = m.get(name) ?? { n: 0, miss: 0 }; c[k]++; m.set(name, c); };
+    for (const l of sorted) add(channelOf(l), "n");
+    for (const x of missing) add(channelOf(x), "miss");
+    return [...m.entries()].map(([name, c]) => ({ name, ...c })).sort((a, b) => channelRank(a.name) - channelRank(b.name) || a.name.localeCompare(b.name));
+  }, [sorted, missing]);
   const savedCh = useLocal(CH_KEY);
   const savedLife = sorted.find((l) => keyOf(l) === saved);
-  const channel = channels.find((c) => c.name === savedCh)?.name ?? (savedLife ? channelOf(savedLife) : channels[0]?.name ?? "");
+  const savedMiss = missing.find((x) => keyOf(x) === saved);
+  const channel = channels.find((c) => c.name === savedCh)?.name
+    ?? (savedLife ? channelOf(savedLife) : savedMiss ? channelOf(savedMiss) : channels[0]?.name ?? "");
   const mine = useMemo(() => sorted.filter((l) => channelOf(l) === channel), [sorted, channel]);
-  const pick = mine.find((l) => keyOf(l) === saved) ?? mine[0] ?? null;
+  /** ไลฟ์ที่ขาดไฟล์ของช่องนี้ (เก่า → ใหม่) */
+  const mineMiss = useMemo(() => missing.filter((x) => channelOf(x) === channel).sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)), [missing, channel]);
+  // เลือกไลฟ์ที่ขาดไฟล์ = ไม่มีกราฟ แสดงกล่อง "ยังไม่มีไฟล์" แทน
+  const pickMiss = mineMiss.find((x) => keyOf(x) === saved) ?? null;
+  const pick = pickMiss ? null : mine.find((l) => keyOf(l) === saved) ?? mine[0] ?? null;
   const days = useMemo(() => {
     const m = new Map<string, Life[]>();
     for (const l of mine) m.set(dayOf(l.startedAt), [...(m.get(dayOf(l.startedAt)) ?? []), l]);
     return [...m.entries()].map(([day, list]) => ({ day, list: list.reverse() }));
   }, [mine]);
   const dayCounts = useMemo(() => new Map(days.map((x) => [x.day, x.list.length])), [days]);
-  const pickDay = pick ? dayOf(pick.startedAt) : "";
+  const missDays = useMemo(() => {
+    const m = new Map<string, Missing[]>();
+    for (const x of mineMiss) m.set(dayOf(x.startedAt), [...(m.get(dayOf(x.startedAt)) ?? []), x]);
+    return m;
+  }, [mineMiss]);
+  const missCounts = useMemo(() => new Map([...missDays].map(([day, list]) => [day, list.length])), [missDays]);
+  const pickDay = pickMiss ? dayOf(pickMiss.startedAt) : pick ? dayOf(pick.startedAt) : "";
   const sessions = days.find((x) => x.day === pickDay)?.list ?? [];
+  // ปุ่มช่วงเวลาของวันนั้น: ไลฟ์ที่มีไฟล์ + ไลฟ์ที่ขาดไฟล์ (สีส้ม) เรียงตามเวลา
+  type TimePill = { key: string; at: number } & ({ kind: "file"; life: Life } | { kind: "miss"; miss: Missing });
+  const timePills: TimePill[] = [
+    ...sessions.map((l): TimePill => ({ kind: "file", key: keyOf(l), at: Date.parse(l.startedAt), life: l })),
+    ...(missDays.get(pickDay) ?? []).map((x): TimePill => ({ kind: "miss", key: keyOf(x), at: Date.parse(x.startedAt), miss: x })),
+  ].sort((a, b) => a.at - b.at);
 
-  /** เปลี่ยนช่อง: วันเดิมถ้าช่องนั้นมีไลฟ์ (ไลฟ์แรกของวัน) ไม่มี = ไลฟ์ล่าสุดของช่องนั้น */
+  /** เปลี่ยนช่อง: วันเดิมถ้าช่องนั้นมีไลฟ์ (ไลฟ์แรกของวัน) ไม่มี = ไลฟ์ล่าสุดของช่องนั้น · ยังไม่มีไฟล์เลย = ไลฟ์ที่ขาดไฟล์ */
   function pickChannel(name: string) {
     const list = sorted.filter((l) => channelOf(l) === name);
     const sameDay = list.filter((l) => dayOf(l.startedAt) === pickDay);
-    const next = sameDay.at(-1) ?? list[0];
+    const miss = missing.filter((x) => channelOf(x) === name);
+    const next = sameDay.at(-1) ?? miss.find((x) => dayOf(x.startedAt) === pickDay) ?? list[0] ?? miss[0];
     writeLocal(CH_KEY, name);
     if (next) writeLocal(PICK_KEY, keyOf(next));
   }
@@ -264,7 +315,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
 
   if (error) return <LoadError title="โหลดข้อมูลราย 30 นาทีไม่สำเร็จ" message={error} onRetry={() => setAttempt((n) => n + 1)} />;
   if (!lives) return <LoadingBlock />;
-  if (!lives.length) {
+  if (!lives.length && !missing.length) {
     return (
       <StateBox title="ยังไม่มีข้อมูลราย 30 นาที" action={uploadButton}>
         ดาวน์โหลดไฟล์ข้อมูลรายช่วงของไลฟ์จาก TikTok (ชื่อไฟล์ลงท้าย _trend_stats.xlsx) แล้วอัปโหลดที่นี่ เลือกได้หลายไฟล์
@@ -281,6 +332,7 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
           {channels.map((c) => (
             <Pill key={c.name} on={c.name === channel} onClick={() => pickChannel(c.name)}>
               {c.name}<span className="font-normal text-muted-foreground tabular-nums">{c.n}</span>
+              {c.miss ? <span className={cn("rounded-full border px-1.5 text-[11px] font-semibold tabular-nums", WARN)}>ขาด {c.miss}</span> : null}
             </Pill>
           ))}
         </div>
@@ -289,24 +341,49 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
           {!access.remove || !pick ? null : <IconButton label="ลบข้อมูลราย 30 นาทีของไลฟ์นี้" onClick={remove}><Trash2Icon /></IconButton>}
         </div>
       </div>
+      {/* ขาดไฟล์ของช่องนี้ (ปฏิทินอยู่ในป๊อปอัป ต้องเห็นได้โดยไม่ต้องเปิด) · กดไปดูไลฟ์นั้น */}
+      {mineMiss.length ? (
+        <div role="status" className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2 text-sm", WARN)}>
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <AlertTriangleIcon className="size-4" aria-hidden />{channel} ขาดไฟล์ {mineMiss.length} ไลฟ์
+          </span>
+          {mineMiss.slice(-6).map((x) => (
+            <button
+              key={keyOf(x)} type="button" onClick={() => writeLocal(PICK_KEY, keyOf(x))}
+              className="rounded tabular-nums underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              {bkkDate.format(new Date(x.startedAt))} {rangeText(x)}
+            </button>
+          ))}
+          {mineMiss.length > 6 ? <span>และอีก {mineMiss.length - 6} ไลฟ์ (ดูในปฏิทิน)</span> : null}
+        </div>
+      ) : null}
       <div data-tour="trend-day" className="flex flex-wrap items-center gap-2">
         <DayPick
-          counts={dayCounts} value={pickDay}
-          onPick={(v) => { const first = days.find((x) => x.day === v)?.list[0]; if (first) writeLocal(PICK_KEY, keyOf(first)); }}
+          counts={dayCounts} miss={missCounts} value={pickDay}
+          onPick={(v) => {
+            const first = days.find((x) => x.day === v)?.list[0] ?? missDays.get(v)?.[0];
+            if (first) writeLocal(PICK_KEY, keyOf(first));
+          }}
         />
         <FilterLabel>ช่วงเวลา</FilterLabel>
         <div role="group" aria-label="ช่วงเวลา" className="flex flex-wrap gap-1.5">
-          {sessions.map((l) => (
-            <Pill key={keyOf(l)} on={l === pick} onClick={() => writeLocal(PICK_KEY, keyOf(l))}>
-              <span className="tabular-nums">{rangeText(l)}</span>
-              {l.gmv !== null ? <span className="font-normal text-muted-foreground tabular-nums">{fmtMetric("baht", l.gmv, true)}</span> : null}
+          {timePills.map((p) => p.kind === "file" ? (
+            <Pill key={p.key} on={p.life === pick} onClick={() => writeLocal(PICK_KEY, p.key)}>
+              <span className="tabular-nums">{rangeText(p.life)}</span>
+              {p.life.gmv !== null ? <span className="font-normal text-muted-foreground tabular-nums">{fmtMetric("baht", p.life.gmv, true)}</span> : null}
+            </Pill>
+          ) : (
+            <Pill key={p.key} warn on={p.miss === pickMiss} onClick={() => writeLocal(PICK_KEY, p.key)}>
+              <AlertTriangleIcon aria-hidden /><span className="tabular-nums">{rangeText(p.miss)}</span>
+              <span className="font-normal">ขาดไฟล์</span>
             </Pill>
           ))}
         </div>
       </div>
 
       {/* vs: ปุ่มลัดแบบเดียวกับเทียบวันของ Analytics + เลือกเองจากปฏิทิน */}
-      <section className="rounded-2xl border bg-card p-3" aria-label="เทียบกับไลฟ์อื่น" data-tour="trend-compare">
+      {pick ? <section className="rounded-2xl border bg-card p-3" aria-label="เทียบกับไลฟ์อื่น" data-tour="trend-compare">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
             <span className="size-2.5 rounded-[3px] bg-viz-prev" aria-hidden />เทียบกับ
@@ -350,15 +427,56 @@ export function LiveTrend({ access }: { access: TrendAccess }) {
               : cmpMode === "pick" ? "เลือกวันที่จะเทียบในปฏิทิน (กดได้เฉพาะวันที่อัปโหลดไฟล์แล้ว)"
                 : "ไม่มีข้อมูลราย 30 นาทีของช่องนี้ในวันนั้น — อัปโหลดไฟล์ของวันนั้น หรือกด \"เลือกเอง\""}
         </p>
-      </section>
+      </section> : null}
 
       {pick ? (
         <TrendView
           key={`${keyOf(pick)}|${attempt}`} life={pick} cmp={cmpLife}
           names={[shortName(pick, cmpLife), cmpLife ? shortName(cmpLife, pick) : ""]}
         />
+      ) : pickMiss ? (
+        <MissingView key={keyOf(pickMiss)} life={pickMiss} busy={busy} onUpload={access.upload ? () => fileRef.current?.click() : null} />
       ) : null}
     </div>
+  );
+}
+
+/** ไลฟ์ที่ยังไม่มีไฟล์ราย 30 นาที: ไลฟ์ไหน · ยอดในไฟล์ Export · คิว Mc / Admin (ให้รู้ว่าไลฟ์ของใคร) · ปุ่มอัปโหลด */
+function MissingView({ life, busy, onUpload }: { life: Missing; busy: boolean; onUpload: (() => void) | null }) {
+  const [state, setState] = useState<{ slots?: TrendSlot[]; error?: string }>({});
+  useEffect(() => {
+    let alive = true;
+    api<{ slots: TrendSlot[] }>(`/api/live-stats/trend?account=${encodeURIComponent(life.accountId)}&started=${encodeURIComponent(life.startedAt)}&slots=1`)
+      .then((res) => { if (alive) setState(res.ok ? { slots: res.slots } : { error: res.message }); })
+      .catch((err) => { if (alive) setState({ error: (err as Error).message }); });
+    return () => { alive = false; };
+  }, [life.accountId, life.startedAt]);
+  return (
+    <section className={cn("space-y-3 rounded-2xl border p-4", WARN)} aria-label="ไลฟ์ที่ยังไม่มีไฟล์">
+      <div className="flex items-start gap-2">
+        <AlertTriangleIcon className="mt-0.5 size-5 shrink-0" aria-hidden />
+        <div className="min-w-0">
+          <h3 className="font-semibold">ยังไม่มีไฟล์ราย 30 นาทีของไลฟ์นี้</h3>
+          <p className="text-sm">{lifeLabel(life)} · GMV ในไฟล์ Export <span className="font-semibold tabular-nums">{fmtMetric("baht", life.gmv)}</span></p>
+        </div>
+      </div>
+      <div className="text-sm">
+        <p className="font-medium">คิวในไลฟ์นี้</p>
+        {state.slots ? (
+          state.slots.length ? (
+            <ul className="mt-1 space-y-0.5">
+              {state.slots.map((s) => <li key={`${s.start}|${s.mc}`} className="tabular-nums">{s.label} · {whoLong(s)}</li>)}
+            </ul>
+          ) : <p className="mt-1">ไม่มีคิวในเว็บ</p>
+        ) : state.error ? <p className="mt-1">โหลดคิวไม่สำเร็จ: {state.error}</p> : <p className="mt-1">กำลังโหลด…</p>}
+      </div>
+      <p className="text-sm">โหลดไฟล์ที่ชื่อลงท้าย _trend_stats.xlsx ของไลฟ์นี้จาก TikTok แล้วอัปโหลด · GMV ของ Mc ในคิวเหล่านี้จะขึ้นเอง ไม่ต้องกรอก</p>
+      {onUpload ? (
+        <Button variant="outline" className="rounded-full bg-card text-foreground" disabled={busy} onClick={onUpload}>
+          <UploadIcon />{busy ? "กำลังอัปโหลด…" : "อัปโหลดไฟล์ trend_stats"}
+        </Button>
+      ) : null}
+    </section>
   );
 }
 

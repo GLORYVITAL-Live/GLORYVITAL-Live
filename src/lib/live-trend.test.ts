@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { bkkIso } from "@/lib/live-stats";
 import {
-  alignByClock, cleanTrend, compareDay, dayMinute, groupBySlot, locateTrend, parseTrend, pickSession, roomTime, sameTimeLive, slotOf, trendCol, trendEnd,
+  alignByClock, cleanTrend, compareDay, dayMinute, groupBySlot, locateTrend, missingTrends, parseTrend, pickSession, roomTime, sameTimeLive, slotOf, trendCol, trendEnd,
   trendFileName, trendOrder, trendSpans, trendStart,
   type TrendSlot,
 } from "@/lib/live-trend";
@@ -177,5 +177,23 @@ describe("groupBySlot", () => {
     const g = groupBySlot(["Attributed GMV"], rows, trendSpans(start, ["07:29"], null), []);
     expect(g).toHaveLength(1);
     expect(g[0].slot).toBeNull();
+  });
+});
+
+describe("missingTrends (ปฏิทินเตือนขาดไฟล์)", () => {
+  const live = (accountId: string, startedAt: string, durationSec = 4 * 3600) => ({ accountId, startedAt, durationSec });
+  test("ไลฟ์ที่มีไฟล์แล้วไม่นับ · ยังไม่มี = ขาด เรียงเก่า → ใหม่", () => {
+    const sessions = [live("B", "2026-12-18T02:29:00.000Z"), live("A", "2026-12-18T00:29:00.000Z"), live("A", "2026-12-17T00:29:00.000Z")];
+    const got = missingTrends(sessions, [{ accountId: "A", startedAt: "2026-12-17T00:29:00.000Z" }]);
+    expect(got.map((x) => `${x.accountId} ${x.startedAt}`)).toEqual(["A 2026-12-18T00:29:00.000Z", "B 2026-12-18T02:29:00.000Z"]);
+  });
+  test("เวลาเริ่มคลาดไม่เกิน 15 นาที = ไลฟ์เดียวกัน · คนละบัญชีไม่นับ", () => {
+    const s = [live("A", "2026-12-18T02:29:00.000Z")];
+    expect(missingTrends(s, [{ accountId: "A", startedAt: "2026-12-18T02:40:00.000Z" }])).toEqual([]);
+    expect(missingTrends(s, [{ accountId: "A", startedAt: "2026-12-18T02:50:00.000Z" }])).toHaveLength(1);
+    expect(missingTrends(s, [{ accountId: "B", startedAt: "2026-12-18T02:29:00.000Z" }])).toHaveLength(1);
+  });
+  test("ไลฟ์สั้นกว่า 5 นาที (แถว 0 นาทีในไฟล์ Export) ไม่นับ", () => {
+    expect(missingTrends([live("A", "2026-12-07T12:30:00.000Z", 0), live("A", "2026-12-08T12:30:00.000Z", 299)], [])).toEqual([]);
   });
 });
