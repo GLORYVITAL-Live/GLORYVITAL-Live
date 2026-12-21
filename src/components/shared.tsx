@@ -1,10 +1,11 @@
 "use client";
 
 import {
-  createContext, useCallback, useContext, useRef, useState, type ComponentProps, type FocusEvent, type KeyboardEvent, type ReactNode,
+  createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentProps, type FocusEvent, type KeyboardEvent, type ReactNode,
 } from "react";
 import { toast as sonner } from "sonner";
 import { ChevronLeftIcon, ChevronRightIcon, InfoIcon, TriangleAlertIcon } from "lucide-react";
+import { UPDATE_PRESS, UPDATE_RELOADING, isChunkError, reloadForUpdate } from "@/lib/chunk-reload";
 import { platformLabel } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -56,9 +57,16 @@ function reloadSignedOut() {
 // ---------- toast (sonner) ----------
 
 const showToast = (message: string, type?: "error") => {
+  // ส่งออก / สไลด์ที่โหลดไฟล์ไม่ได้เพราะเว็บเพิ่งอัปเดต (ข้อความ "Failed to load chunk ...") = รีเฟรชหน้าเองครั้งเดียว (src/lib/chunk-reload.ts)
+  if (type === "error" && isChunkError(message)) return updateToast();
   if (type === "error") sonner.error(message);
   else sonner(message);
 };
+/** เว็บเพิ่งอัปเดต: รีเฟรชเอง · เพิ่งรีเฟรชไปไม่ถึงนาที = ให้กดเอง */
+function updateToast() {
+  if (reloadForUpdate()) sonner(UPDATE_RELOADING);
+  else sonner.error(UPDATE_PRESS, { action: { label: "รีเฟรช", onClick: () => location.reload() } });
+}
 /** แจ้งเตือนสั้นๆ: toast("บันทึกแล้ว") / toast("ผิดพลาด", "error") (ฟังก์ชันเดิมทุกครั้ง ใส่ใน deps ได้) */
 export const useToast = () => showToast;
 
@@ -81,6 +89,17 @@ export function AppProviders({ children }: { children: ReactNode }) {
     setReq(null);
   };
   const actionRef = useRef<HTMLButtonElement>(null);
+  // โหลดไฟล์ของเว็บไม่ได้ในจุดที่ไม่มีใครจับ error (เว็บเพิ่งอัปเดตระหว่างเปิดหน้าค้าง) = รีเฟรชเองครั้งเดียว
+  useEffect(() => {
+    const onRejection = (e: PromiseRejectionEvent) => { if (isChunkError(e.reason)) updateToast(); };
+    const onError = (e: ErrorEvent) => { if (isChunkError(e.error ?? e.message)) updateToast(); };
+    window.addEventListener("unhandledrejection", onRejection);
+    window.addEventListener("error", onError);
+    return () => {
+      window.removeEventListener("unhandledrejection", onRejection);
+      window.removeEventListener("error", onError);
+    };
+  }, []);
   return (
     <ConfirmCtx.Provider value={ask}>
       {children}
