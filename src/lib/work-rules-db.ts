@@ -169,36 +169,58 @@ export async function workAssignWarnings(role: WorkRole, pid: number, target: { 
 export async function myWork(role: WorkRole, pid: number, month: string, today = bkkToday()): Promise<MyWork | null> {
   const db = createAdminClient();
   const { people } = await salaried(db, [role], [pid]);
-  const p = people[0];
-  if (!p) return null;
+  if (!people.length) return null;
+  return (await worksOf(db, people, month, today)).get(people[0].id) ?? null;
+}
+
+/**
+ * ปฏิทินวันทำงาน / วันหยุดของพนักงานประจำทุกคนในเดือนเดียว (เมนู "เกณฑ์ทำงาน" ของ HR · ผู้ใช้ขอ 2026-12-21 ให้เห็นเลยไม่ต้องกด)
+ *   = การ์ด "เกณฑ์การทำงานของฉัน" ของแต่ละคน แต่โหลดคิว / วันแคมเปญ / วันลาครั้งเดียว
+ */
+export async function teamWork(roles: WorkRole[], month: string, today = bkkToday()) {
+  const db = createAdminClient();
+  const { people } = await salaried(db, roles);
+  const works = people.length ? await worksOf(db, people, month, today) : new Map<number, MyWork>();
+  return people.flatMap((p) => {
+    const work = works.get(p.id);
+    return work ? [{ id: p.id, name: p.name, role: p.role, work }] : [];
+  });
+}
+
+/** การ์ดเกณฑ์ของคนเหล่านี้ เดือนที่เลือก (ตรวจแต่ละคนแยกกัน · ข้อมูลโหลดรวม) */
+async function worksOf(db: Db, people: WorkPersonRow[], month: string, today: string): Promise<Map<number, MyWork>> {
   const range = workRange([month]);
   // วันลาใช้หักเป้าชั่วโมง + บอกวันหยุดในปฏิทินของการ์ด · อ่านชีตไม่ได้ = ยังแสดงอย่างอื่นได้
   const [slots, campaign, leaveRes] = await Promise.all([
     workSlots(db, people, range), loadCampaign(db, range),
     leaveOf([month]).catch((err) => ({ data: new Map<string, Map<string, string>>(), error: String((err as Error)?.message ?? err) })),
   ]);
-  const leave = leaveRes.data.get(nameKey(p.name)) ?? new Map<string, string>();
+  const leave = new Map(people.map((p) => [p.id, leaveRes.data.get(nameKey(p.name)) ?? new Map<string, string>()]));
   const holidays = companyHolidays(month);
-  const { issues, usage } = checkWork({
-    people, slots, months: [month], campaign, leave: new Map([[p.id, leave]]), range, holidays: holidayMap({ [month]: holidays }, leaveRes.error),
-  });
-  const days = new Map<string, MyWork["days"][number]>();
-  for (const s of slots) {
-    const d = days.get(s.date) ?? { date: s.date, hours: 0, slots: 0, late: false };
-    d.hours += s.hours;
-    d.slots++;
-    if (s.late) d.late = true;
-    days.set(s.date, d);
+  const { issues, usage } = checkWork({ people, slots, months: [month], campaign, leave, range, holidays: holidayMap({ [month]: holidays }, leaveRes.error) });
+  const campaignList = [...campaign].filter(([d]) => d >= range.from && d <= range.to).sort().map(([date, name]) => ({ date, name }));
+  const out = new Map<number, MyWork>();
+  for (const p of people) {
+    const days = new Map<string, MyWork["days"][number]>();
+    for (const s of slots) {
+      if (s.pid !== p.id) continue;
+      const d = days.get(s.date) ?? { date: s.date, hours: 0, slots: 0, late: false };
+      d.hours += s.hours;
+      d.slots++;
+      if (s.late) d.late = true;
+      days.set(s.date, d);
+    }
+    out.set(p.id, {
+      today, month, role: p.role, rule: p.rule, usage: usage.get(p.id)?.[0] ?? null,
+      days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)),
+      leave: [...(leave.get(p.id) ?? [])].filter(([d]) => d.startsWith(`${month}-`)).sort().map(([date, text]) => ({ date, text })),
+      campaign: campaignList,
+      holidays,
+      issues: issues.filter((x) => x.pid === p.id).map((x) => ({ ...x, past: x.to < today })),
+      leaveError: leaveRes.error,
+    });
   }
-  return {
-    today, month, role, rule: p.rule, usage: usage.get(p.id)?.[0] ?? null,
-    days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)),
-    leave: [...leave].filter(([d]) => d.startsWith(`${month}-`)).sort().map(([date, text]) => ({ date, text })),
-    campaign: [...campaign].filter(([d]) => d >= range.from && d <= range.to).sort().map(([date, name]) => ({ date, name })),
-    holidays,
-    issues: issues.map((x) => ({ ...x, past: x.to < today })),
-    leaveError: leaveRes.error,
-  };
+  return out;
 }
 
 /**

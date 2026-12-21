@@ -196,8 +196,11 @@ function Meter({ m, cut, lateBase }: { m: HealthMeter; cut: string; lateBase: nu
   );
 }
 
-/** ปฏิทินจันทร์–อาทิตย์ของเดือน: ชั่วโมงต่อวัน · ข้อความวันหยุด / ลาที่ทีมพิมพ์ · วันเกินเกณฑ์ = สีส้ม · จุด = วันแคมเปญ */
-function MonthGrid({ work, month }: { work: MyWork; month: string }) {
+/**
+ * ปฏิทินจันทร์–อาทิตย์ของเดือน: ชั่วโมงต่อวัน · ข้อความวันหยุด / ลาที่ทีมพิมพ์ · วันเกินเกณฑ์ = สีส้ม · จุด = วันแคมเปญ
+ *   legend = false: ไม่มีคำอธิบายใต้ปฏิทิน (หน้า HR แสดงหลายคน ใส่คำอธิบายรวมครั้งเดียว)
+ */
+export function MonthGrid({ work, month, legend = true }: { work: MyWork; month: string; legend?: boolean }) {
   const days = new Map(work.days.map((d) => [d.date, d]));
   const leave = new Map(work.leave.map((d) => [d.date, d.text]));
   const camp = new Map(work.campaign.map((d) => [d.date, d.name]));
@@ -267,12 +270,14 @@ function MonthGrid({ work, month }: { work: MyWork; month: string }) {
           </div>
         );
       })}
-      <p className="mt-1.5 text-[11px] text-muted-foreground">
-        ตัวเลข = ชั่วโมงไลฟ์วันนั้น · สีส้ม = เกินเกณฑ์ต่อวัน · จุด = วันแคมเปญ · พระจันทร์ = เลิกดึก (คิวจบ {LATE_END})
-        {company.size ? " · ต้นมะพร้าว = วันหยุดบริษัท (หยุดวันอื่นในเดือนแทนได้)" : ""}
-        {work.leave.some((x) => isHolidayText(x.text)) ? " · สีเขียว = วัน Holiday ของคุณ" : ""}
-        {weekly ? ` · ช่องขวา = วันทำงาน/วันที่ทำได้ของสัปดาห์${campLimit ? " (สีชมพู = สัปดาห์แคมเปญ)" : ""} · สีส้ม = เกินวัน / วันหยุดไม่ติดกัน` : ""}
-      </p>
+      {legend ? (
+        <p className="mt-1.5 text-[11px] text-muted-foreground">
+          ตัวเลข = ชั่วโมงไลฟ์วันนั้น · สีส้ม = เกินเกณฑ์ต่อวัน · จุด = วันแคมเปญ · พระจันทร์ = เลิกดึก (คิวจบ {LATE_END})
+          {company.size ? " · ต้นมะพร้าว = วันหยุดบริษัท (หยุดวันอื่นในเดือนแทนได้)" : ""}
+          {work.leave.some((x) => isHolidayText(x.text)) ? " · สีเขียว = วัน Holiday ของคุณ" : ""}
+          {weekly ? ` · ช่องขวา = วันทำงาน/วันที่ทำได้ของสัปดาห์${campLimit ? " (สีชมพู = สัปดาห์แคมเปญ)" : ""} · สีส้ม = เกินวัน / วันหยุดไม่ติดกัน` : ""}
+        </p>
+      ) : null}
     </div>
   );
 }

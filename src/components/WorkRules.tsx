@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2Icon, ClockAlertIcon } from "lucide-react";
+import { CalendarDaysIcon, CheckCircle2Icon, ClockAlertIcon } from "lucide-react";
 import { fmtMonthShort, monthKey, monthLabel, num, parseKey } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { DEFAULT_RULE, LATE_END, RULE_FIELDS, datesText, ruleText, type WorkReport, type WorkRole, type WorkRule } from "@/lib/work-rules";
-import { MyWorkRules } from "@/components/MyWorkRules";
+import {
+  DEFAULT_RULE, LATE_END, RULE_FIELDS, datesText, offSummary, ruleText, type MyWork, type WorkReport, type WorkRole, type WorkRule,
+} from "@/lib/work-rules";
+import { MonthGrid, MyWorkRules } from "@/components/MyWorkRules";
 import { AppDialog, DialogActions, DialogBody, MonthNav, api, useToast } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,16 +35,96 @@ const who = (p: Pick<Person, "role" | "name">) => (p.role === "mc" ? `Mc ${p.nam
 export function WorkRulesPage() {
   const [count, setCount] = useState<number | null>(null);
   return (
+    <>
+      <TeamCalendar />
+      <Card className="my-3 shadow-card">
+        <CardContent>
+          <h2 className="mb-1 flex items-center gap-2 text-base font-semibold">
+            <ClockAlertIcon aria-hidden className="size-4.5 text-primary" />
+            เกณฑ์ทำงานพนักงานประจำ
+            {count ? <Badge variant="secondary" className="tabular-nums">{count}</Badge> : null}
+          </h2>
+          <WorkRulesBody attempt={0} onCount={setCount} />
+        </CardContent>
+      </Card>
+    </>
+  );
+}
+
+// ---------- ปฏิทินวันทำงาน / วันหยุดของทุกคน (หน้า HR · ผู้ใช้ขอ 2026-12-21 ให้เห็นเลย ไม่ต้องกด "ดูแบบที่น้องเห็น") ----------
+
+type Member = { id: number; name: string; role: WorkRole; work: MyWork };
+
+function TeamCalendar() {
+  const [month, setMonth] = useState(() => monthKey());
+  const [data, setData] = useState<{ month: string; team: Member[] } | null>(null);
+  const [error, setError] = useState<{ month: string; text: string } | null>(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    api<{ team: Member[] }>(`/api/owner/work-rules?team=1&month=${month}`)
+      .then((res) => {
+        if (!res.ok) throw new Error(res.message);
+        if (alive) setData({ month, team: res.team });
+      })
+      .catch((err) => { if (alive) setError({ month, text: (err as Error).message }); });
+    return () => { alive = false; };
+  }, [month, retry]);
+
+  const team = data?.month === month ? data.team : null;
+  const failed = !team && error?.month === month ? error.text : "";
+  const leaveError = team?.find((m) => m.work.leaveError)?.work.leaveError;
+  return (
     <Card className="my-3 shadow-card">
       <CardContent>
-        <h2 className="mb-1 flex items-center gap-2 text-base font-semibold">
-          <ClockAlertIcon aria-hidden className="size-4.5 text-primary" />
-          เกณฑ์ทำงานพนักงานประจำ
-          {count ? <Badge variant="secondary" className="tabular-nums">{count}</Badge> : null}
+        <h2 className="flex items-center gap-2 text-base font-semibold">
+          <CalendarDaysIcon aria-hidden className="size-4.5 text-primary" />
+          ปฏิทินวันทำงาน / วันหยุด
         </h2>
-        <WorkRulesBody attempt={0} onCount={setCount} />
+        <p className="text-xs text-muted-foreground">พนักงานประจำทุกคน · วันหยุด / ลา ตามที่ทีมพิมพ์ในสรุปวันหยุดใต้ตารางห้องไลฟ์</p>
+        <MonthNav label={monthLabel(month)} onPrev={() => setMonth(monthKey(-1, month))} onNext={() => setMonth(monthKey(1, month))} />
+        {team ? (
+          team.length ? (
+            <div className="space-y-3">
+              {team.map((m) => <MemberCalendar key={m.id} m={m} month={month} />)}
+            </div>
+          ) : <p className="py-1 text-sm text-muted-foreground">ยังไม่มีพนักงานประจำ</p>
+        ) : failed ? (
+          <p className="py-2 text-sm text-destructive">
+            โหลดปฏิทินไม่สำเร็จ: {failed}{" "}
+            <button type="button" onClick={() => setRetry((n) => n + 1)} className="cursor-pointer font-semibold text-primary underline">ลองใหม่</button>
+          </p>
+        ) : (
+          <div aria-busy className="space-y-3">
+            {[0, 1].map((i) => <div key={i} className="h-72 rounded-xl bg-muted/60" />)}
+          </div>
+        )}
+        {leaveError ? <p className="mt-2 text-xs text-warning-foreground">อ่านวันลาจากตารางห้องไลฟ์ไม่ได้: {leaveError}</p> : null}
+        <p className="mt-2 text-xs text-muted-foreground">
+          ตัวเลข = ชั่วโมงไลฟ์วันนั้น · off / Holiday / sick leave = ข้อความที่ทีมพิมพ์ · หยุด = ไม่มีคิวและไม่ได้พิมพ์อะไร
+          · สีเขียว = Holiday · สีส้ม = เกินเกณฑ์ต่อวัน · จุด = วันแคมเปญ · พระจันทร์ = เลิกดึก (คิวจบ {LATE_END})
+          · ต้นมะพร้าว = วันหยุดบริษัท · ช่องขวา = วันทำงาน/วันที่ทำได้ของสัปดาห์ (สีชมพู = สัปดาห์แคมเปญ · สีส้ม = เกินวัน / วันหยุดไม่ติดกัน)
+        </p>
       </CardContent>
     </Card>
+  );
+}
+
+/** ปฏิทินของคนหนึ่ง + สรุปวันหยุดของเดือน (ทำงาน N วัน · หยุด M วัน แยกตามข้อความที่ทีมพิมพ์ · offSummary) */
+function MemberCalendar({ m, month }: { m: Member; month: string }) {
+  const s = offSummary(m.work, month);
+  return (
+    <section className="rounded-xl border px-3 py-2.5 text-sm">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <h3 className="font-semibold">{who(m)}</h3>
+        <span className="text-xs text-muted-foreground">{m.role === "mc" ? "Mc" : "Admin"} ประจำ</span>
+      </div>
+      <p className="mt-0.5 text-xs tabular-nums">
+        ทำงาน <b>{s.work}</b> วัน · หยุด <b>{s.off}</b> วัน
+        {s.kinds.length ? <span className="text-muted-foreground"> ({s.kinds.map(([k, n]) => `${k} ${n}`).join(" · ")})</span> : null}
+      </p>
+      <MonthGrid work={m.work} month={month} legend={false} />
+    </section>
   );
 }
 

@@ -218,6 +218,32 @@ export function leaveFromGrid(grid: string[][], month: string) {
 /** ข้อความในช่องลา = ลาป่วย */
 export const isSick = (text: string) => /sick|ป่วย/i.test(text);
 
+/** คำในสรุปวันหยุดของวันที่ไม่มีคิวและทีมไม่ได้พิมพ์อะไร */
+export const NO_QUEUE = "ไม่มีคิว";
+
+/**
+ * สรุปวันหยุดของเดือน (ปฏิทินในเมนู "เกณฑ์ทำงาน" ของ HR · ผู้ใช้ขอ 2026-12-21)
+ *   วันที่มีคิว = ทำงาน · ที่เหลือ = หยุด แยกตามข้อความที่ทีมพิมพ์ (Holiday / ลาป่วย / off ...) · ไม่ได้พิมพ์ = NO_QUEUE
+ *   kinds: ข้อความที่ทีมพิมพ์ก่อน (มากไปน้อย) · NO_QUEUE ไว้ท้าย
+ */
+export function offSummary(work: Pick<MyWork, "days" | "leave">, month: string) {
+  const worked = new Set(work.days.map((d) => d.date).filter((d) => d.startsWith(`${month}-`)));
+  const leave = new Map(work.leave.map((d) => [d.date, d.text.trim()]));
+  const kinds = new Map<string, number>();
+  const last = Number(lastDay(month).slice(8));
+  let off = 0;
+  for (let i = 1; i <= last; i++) {
+    const date = `${month}-${String(i).padStart(2, "0")}`;
+    if (worked.has(date)) continue;
+    off++;
+    const text = leave.get(date) ?? "";
+    const k = !text ? NO_QUEUE : isHolidayText(text) ? "Holiday" : isSick(text) ? "ลาป่วย" : text;
+    kinds.set(k, (kinds.get(k) ?? 0) + 1);
+  }
+  const sorted = [...kinds].sort((a, b) => Number(a[0] === NO_QUEUE) - Number(b[0] === NO_QUEUE) || b[1] - a[1]);
+  return { work: worked.size, off, kinds: sorted };
+}
+
 // ---------- ตรวจ ----------
 
 /** late = คิวจบ 23:30 (isLateEnd) */

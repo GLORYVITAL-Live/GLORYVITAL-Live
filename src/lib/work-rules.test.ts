@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_RULE, UNDER_KINDS, assignWorkIssues, campaignDays, campaignWeekLimit, campaignWeeks, checkWork, cleanRule, companyText, cutText, holidayDoneText,
-  isCustomRule, isLateEnd, lateDoneText, lateTarget, lateTargetText, leaveFromGrid, ruleOf, ruleText, withLateMonth, workHealth, workRange,
+  isCustomRule, isLateEnd, lateDoneText, lateTarget, lateTargetText, leaveFromGrid, NO_QUEUE, offSummary, ruleOf, ruleText, withLateMonth, workHealth, workRange,
   type WorkPerson, type WorkSlot,
 } from "@/lib/work-rules";
 import { companyHolidays } from "@/lib/holidays";
@@ -303,5 +303,28 @@ describe("วันแคมเปญ / วันลา", () => {
       "เตย": { "2026-12-02": "Holiday" },
       "ปิ่น": { "2026-12-01": "Sick leave", "2026-12-07": "off" },
     });
+  });
+});
+
+describe("สรุปวันหยุดของเดือน (ปฏิทินในเมนูเกณฑ์ทำงานของ HR)", () => {
+  const day = (date: string) => ({ date, hours: 6, slots: 1, late: false });
+  test("วันที่มีคิว = ทำงาน · ที่เหลือ = หยุด แยกตามข้อความ · ไม่ได้พิมพ์ = ไม่มีคิว ไว้ท้าย", () => {
+    const work = {
+      // คิวของสัปดาห์ก่อนวันที่ 1 (ปฏิทินเริ่มวันจันทร์) ไม่นับเป็นวันทำงานของเดือน
+      days: [day("2026-11-30"), ...Array.from({ length: 20 }, (_, i) => day(`2026-12-${String(i + 2).padStart(2, "0")}`))],
+      leave: [
+        { date: "2026-12-01", text: "Sick leave" }, { date: "2026-12-22", text: "off" }, { date: "2026-12-23", text: " off " },
+        { date: "2026-12-24", text: "off" }, { date: "2026-12-25", text: "Holiday" }, { date: "2026-12-31", text: "holiday" },
+        // พิมพ์ลาไว้แต่มีคิว = นับเป็นวันทำงาน
+        { date: "2026-12-05", text: "off" },
+      ],
+    };
+    const s = offSummary(work, "2026-12");
+    expect(s.work).toBe(20);
+    expect(s.off).toBe(11);
+    expect(s.kinds).toEqual([["off", 3], ["Holiday", 2], ["ลาป่วย", 1], [NO_QUEUE, 5]]);
+  });
+  test("เดือนที่ยังไม่มีอะไรเลย = หยุดทั้งเดือน (ไม่มีคิว)", () => {
+    expect(offSummary({ days: [], leave: [] }, "2027-02")).toEqual({ work: 0, off: 28, kinds: [[NO_QUEUE, 28]] });
   });
 });

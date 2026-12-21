@@ -2,10 +2,11 @@ import { fail, monthRange, ok, requireMe, requireOwner } from "@/lib/api";
 import { createAdminClient } from "@/lib/supabase/server";
 import { monthKey, monthLabel } from "@/lib/format";
 import { DEFAULT_RULE, cleanRule, isCustomRule, ruleOf, ruleText, withLateMonth, type WorkRole } from "@/lib/work-rules";
-import { WORK_RULE_SQL, myWork, workReport, workRuleOf } from "@/lib/work-rules-db";
+import { WORK_RULE_SQL, myWork, teamWork, workReport, workRuleOf } from "@/lib/work-rules-db";
 
 // เกณฑ์ทำงานของ Mc / Admin ประจำ (การ์ดในหน้าแรกของเจ้าของ + เมนู "เกณฑ์ทำงาน" ของทีมอื่นที่ติ๊กสิทธิ์ เช่น HR)
 //   GET    รายงาน เดือนนี้ + เดือนหน้า: ชั่วโมง / slot ต่อเดือนของแต่ละคน + เรื่องที่ผิดเกณฑ์ (เฉพาะฝั่งที่ดูได้ · HR = ทั้งสองฝั่ง ดูอย่างเดียว)
+//          ?team=1&month= ปฏิทินวันทำงาน / วันหยุดของทุกคนในเดือนนั้น · ?id=&month= การ์ดของคนเดียว
 //   PATCH  { id, rule } ตั้งเกณฑ์ของคนนี้ · rule = null = กลับไปใช้ค่าตั้งต้นตามบทบาท (เฉพาะ Owner ที่จัดการฝั่งนั้นได้)
 //          { id, lateMonth, lateDays } ปรับวันเลิกดึกของเดือนนั้น (เคสบายเคส) · lateDays = null = กลับเป็นปกติ
 
@@ -32,6 +33,14 @@ export async function GET(request: Request) {
   if ("res" in v) return v.res;
   const { roles, canEdit } = v;
   const params = new URL(request.url).searchParams;
+  // ?team=1&month= → ปฏิทินวันทำงาน / วันหยุดของพนักงานประจำทุกคนที่ดูได้ (เมนู "เกณฑ์ทำงาน" ของ HR)
+  if (params.has("team")) {
+    try {
+      return ok({ team: await teamWork(roles, monthRange(params.get("month")).key) });
+    } catch (err) {
+      return fail((err as Error).message, 500);
+    }
+  }
   // ?id=&month= → การ์ด "เกณฑ์การทำงานของฉัน" ของคนนี้ แบบที่น้องเห็นในตารางของฉัน (ปุ่ม "ดูแบบที่น้องเห็น")
   if (params.has("id")) {
     const id = Number(params.get("id"));
