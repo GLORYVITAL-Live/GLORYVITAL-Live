@@ -102,6 +102,7 @@ async function loadSlots(tab: TabKey, ids?: number[]): Promise<Map<number, DbSlo
 // ---------- รหัสซ้ำในชีต ----------
 
 type SlotKey = Pick<DbSlot, "platform" | "live_date" | "start_time" | "end_time">;
+const keyFields = (s: SlotKey): SlotKey => ({ platform: s.platform, live_date: s.live_date, start_time: s.start_time, end_time: s.end_time });
 const sameSlot = (a: SlotKey, b: SlotKey) =>
   a.platform === b.platform && a.live_date === b.live_date && a.start_time === b.start_time && a.end_time === b.end_time;
 const keyOf = (p: SlotKey) => `${p.platform}|${p.live_date}|${hm(p.start_time)}|${hm(p.end_time)}`;
@@ -521,14 +522,14 @@ const personColOf = (t: Table) => (t === "mc_slots" ? "mc_id" : "admin_id");
 async function findPartners(table: Table, k: SlotKey) {
   const other = otherTable(table);
   const col = personColOf(other);
-  let q = createAdminClient().from(other).select(`id, ${col}`)
+  let q = createAdminClient().from(other).select(`id, ${col}, is_cancelled`)
     .eq("platform", k.platform).eq("live_date", k.live_date)
     .eq("start_time", hm(k.start_time)).eq("end_time", hm(k.end_time));
   if (other === "mc_slots") q = q.eq("sheet_tab", "mc");
   const { data, error } = await q;
   if (error) throw error;
-  return ((data ?? []) as unknown as Record<string, number | null>[])
-    .map((x) => ({ id: x.id as number, personId: x[col] ?? null }));
+  return ((data ?? []) as unknown as ({ id: number; is_cancelled: boolean } & Record<string, unknown>)[])
+    .map((x) => ({ id: x.id, personId: (x[col] as number | null) ?? null, cancelled: x.is_cancelled === true }));
 }
 
 /** slot ใหม่จากชีต (ตั้งแต่วันนี้): ถ้าอีกแท็บยังไม่มี slot คู่ สร้างให้ (แท็บ Admin ใส่หมายเหตุ "Admin เสริม") */
@@ -561,19 +562,20 @@ async function liveAt(table: Table, k: SlotKey) {
  *   - ที่เดิมไม่เหลือแถวอื่นในแท็บนี้ (ยังเหลือ = แถวคู่เป็นของแถวนั้น เช่น แก้ Mc ที่ลงซ้อนกันผิดวัน)
  *   - ที่ใหม่อีกแท็บยังไม่มีแถว (มีแล้ว = ช่องนั้นมีคู่อยู่แล้ว ย้ายไปจะซ้อนกัน)
  *   เคยพลาด: แก้ Mc 31 -> 30 ต.ค. แล้ว Admin ของวันที่ 31 ถูกย้ายไปซ้อนกับ Admin ของวันที่ 30
+ * คืนการเปลี่ยนของ slot คู่ที่มีคนอยู่ (ไว้แจ้งเตือนคนนั้นว่าเวลาเปลี่ยน) · ไม่ได้ย้าย / ไม่มีคน = null
  */
-async function mirrorKeyChange(table: Table, id: number, old: SlotKey, row: Record<string, unknown>) {
+async function mirrorKeyChange(table: Table, id: number, old: SlotKey, row: Record<string, unknown>): Promise<SlotChange | null> {
   const change: Record<string, unknown> = {};
   for (const k of ["platform", "live_date", "start_time", "end_time"] as const) {
     if (k in row && row[k] !== old[k]) change[k] = row[k];
   }
-  if (!Object.keys(change).length) return;
+  if (!Object.keys(change).length) return null;
   const partners = await findPartners(table, old);
-  if (partners.length !== 1) return;
+  if (partners.length !== 1) return null;
   const other = otherTable(table);
   const next = { ...old, ...change } as SlotKey;
   const [ownLeft, otherThere] = await Promise.all([liveAt(table, old), liveAt(other, next)]);
-  if (ownLeft.some((x) => x !== id) || otherThere.length) return;
+  if (ownLeft.some((x) => x !== id) || otherThere.length) return null;
   const db = createAdminClient();
   const { error } = await db.from(other).update(change).eq("id", partners[0].id);
   if (error) throw error;
@@ -583,6 +585,8 @@ async function mirrorKeyChange(table: Table, id: number, old: SlotKey, row: Reco
     slot_table: other, slot_id: partners[0].id, platform: next.platform, live_date: next.live_date,
     time_range: `${hm(next.start_time)}-${hm(next.end_time)}`, result: "สำเร็จ",
   });
+  const [{ id: slot, personId, cancelled }] = partners;
+  return personId ? { id: slot, oldPerson: personId, newPerson: personId, oldCancelled: cancelled, was: keyFields(old) } : null;
 }
 
 /**
@@ -851,7 +855,8 @@ const FIELDS: Field[] = ["platform", "date", "start", "end", "campaign", "person
  *   cols: ช่วงคอลัมน์ที่ถูกแก้ (เริ่ม 1) ใช้อัปเดตเฉพาะฟิลด์นั้น ไม่ทับค่าที่เว็บเพิ่งเปลี่ยนในช่องอื่น
  *   openAlerts: ซิงค์ทั้งหมดแต่ยังคืน newOpen (slot ที่เพิ่งเปิดรับ Admin เสริม) ไว้แจ้งเตือน — ใช้กับซิงค์ทุกชั่วโมงของ cron
  *     (ปุ่มซิงค์ทั้งหมดไม่แจ้ง slot ว่างใหม่ กันแจ้งรัว · การแก้ remark ในชีตบางครั้งไม่เข้าเว็บ ผู้ใช้เจอ 2026-11-23)
- *   changes: คิวที่เปลี่ยนคน / สถานะ (ทั้งแก้รายแถวและซิงค์ทั้งหมด) — ซิงค์ทั้งหมดต้องส่งต่อให้ reportSyncChanges
+ *   mirrored: slot คู่ในอีกแท็บที่ถูกย้ายวัน / เวลาตาม และมีคนอยู่ (แก้รายแถวเท่านั้น · คนละตารางกับ changes)
+ *   changes: คิวที่เปลี่ยนคน / สถานะ / แพลตฟอร์ม-วัน-เวลา (ทั้งแก้รายแถวและซิงค์ทั้งหมด) — ซิงค์ทั้งหมดต้องส่งต่อให้ reportSyncChanges
  *     (เดิมซิงค์ทั้งหมดเปลี่ยนคนเงียบๆ: Mc ทีโน่หลุด 8 คิวโดยไม่รู้ตัว ผู้ใช้เจอ 2026-12-07)
  */
 export async function applySheetEdits(tab: TabKey, rowNumbers?: number[], cols?: [number, number], opts: { openAlerts?: boolean } = {}) {
@@ -929,7 +934,7 @@ export async function applySheetEdits(tab: TabKey, rowNumbers?: number[], cols?:
 
     let updated = 0, created = 0, paired = 0;
     // แก้รายแถว: เปลี่ยนคน / สถานะ → แจ้งเตือนคนที่ได้ / เสียคิว (ซิงค์ทั้งหมดไม่แจ้ง กันแจ้งรัว)
-    const changes: SlotChange[] = [];
+    const changes: SlotChange[] = [], mirrored: SlotChange[] = [];
     const newOpen: number[] = []; // แถวใหม่ที่ยังไม่มีคน = slot ว่างใหม่ → แจ้งคนที่จองได้
     const calendar: { slot_table: Table; slot_id: number }[] = [];
     const idWrites: sheets_v4.Schema$ValueRange[] = [];
@@ -964,10 +969,18 @@ export async function applySheetEdits(tab: TabKey, rowNumbers?: number[], cols?:
         // แก้หมายเหตุเป็น "Admin เสริม" ใน slot Admin ที่ยังว่าง = เปิดรับ Admin เสริม (notifyNewSlots ตรวจ needs_extra_admin เอง)
         if ((rowNumbers || opts.openAlerts) && tab === "admin" && "remark" in row && row.remark !== s.remark && !s.personId && !row[personCol]) newOpen.push(p.id);
         // ซิงค์ทั้งหมดก็เก็บด้วย: ผู้เรียกแจ้งเตือน + บันทึกประวัติ (reportSyncChanges) ไม่เปลี่ยนคนเงียบๆ อีก (ผู้ใช้เจอ 2026-12-07)
-        if (personCol in row || "status" in row) {
-          changes.push({ id: p.id, oldPerson: s.personId, newPerson: personCol in row ? (row[personCol] as number | null) : s.personId, oldCancelled: s.cancelled });
+        //   แก้วัน / เวลา / ช่องของคิวที่มีคน = เก็บค่าเดิมไว้บอกคนนั้นด้วย (เดิมเปลี่ยนเวลาแล้วไม่มีแจ้งเตือน ผู้ใช้ขอ 2026-12-22)
+        const moved = (["platform", "live_date", "start_time", "end_time"] as const).some((k) => k in row && row[k] !== s[k]);
+        if (personCol in row || "status" in row || moved) {
+          changes.push({
+            id: p.id, oldPerson: s.personId, newPerson: personCol in row ? (row[personCol] as number | null) : s.personId, oldCancelled: s.cancelled,
+            ...(moved ? { was: keyFields(s) } : {}),
+          });
         }
-        if (rowNumbers && tab !== "shopee") await mirrorKeyChange(table, p.id, s, row);
+        if (rowNumbers && tab !== "shopee") {
+          const pair = await mirrorKeyChange(table, p.id, s, row);
+          if (pair) mirrored.push(pair);
+        }
       } else {
         // มี slot นี้อยู่แล้วแต่ยังไม่มีแถวในชีต (เช่น ระบบเพิ่งสร้างเป็นแถวคู่ให้ แต่ยังเขียนลงชีตไม่ทัน / ซิงค์รอบก่อนหมดเวลาก่อนเขียนรหัส)
         // = ผูกแถวนี้กับ slot เดิม ไม่สร้างซ้ำ (เฉพาะ slot ของแท็บนี้)
@@ -1067,7 +1080,7 @@ export async function applySheetEdits(tab: TabKey, rowNumbers?: number[], cols?:
     // = ตรวจหา slot ที่ไม่มีแถวในชีตแล้วลบออก
     const cleared = rowNumbers?.some((r) => isBlankRow(tab, all[r - 1] ?? [])) ?? true;
     const removed = cleared ? (await removeMissing(tab, all)) + (await cancelPastMissing(tab, all)) : 0;
-    return { updated, created, removed, paired, changes, newOpen };
+    return { updated, created, removed, paired, changes, mirrored, newOpen };
   });
   if (!result) throw new Error("ระบบกำลังซิงค์ชีตอยู่ กรุณาลองใหม่อีกครั้ง");
   return result;

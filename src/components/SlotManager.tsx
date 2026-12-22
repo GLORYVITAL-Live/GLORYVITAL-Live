@@ -114,7 +114,7 @@ export function SlotManager({ scope, edit, platform = null }: { scope: OwnerScop
       const sum = (k: keyof Stat) => all.reduce((n, x) => n + x[k], 0);
       const changed = sum("updated"), created = sum("created"), removed = sum("removed"), notified = sum("notified");
       toast(changed || created || removed
-        ? `ซิงค์ ${SYNC_LABEL[group]} แล้ว: แก้ ${changed} slot, เพิ่มใหม่ ${created} slot, ลบ ${removed} slot${notified ? ` · แจ้งเตือน ${notified} คน` : ""}`
+        ? `ซิงค์ ${SYNC_LABEL[group]} แล้ว: แก้ ${changed} slot, เพิ่มใหม่ ${created} slot, ลบ ${removed} slot${notified ? ` · จะแจ้งเตือน ${notified} คนใน 1–3 นาที` : ""}`
         : `ข้อมูล ${SYNC_LABEL[group]} ในเว็บตรงกับชีตแล้ว`);
       reload();
     } catch (err) {

@@ -286,7 +286,7 @@ export function NotificationBell({ onGo }: { onGo: (page: string) => void }) {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm leading-snug font-semibold">{n.title}</span>
-                  {n.body ? <span className="mt-0.5 line-clamp-5 block text-xs whitespace-pre-line text-muted-foreground">{n.body}</span> : null}
+                  {n.body ? <span className={cn("mt-0.5 block text-xs whitespace-pre-line text-muted-foreground", n.kind === "changed" ? "line-clamp-[20]" : "line-clamp-5")}>{n.body}</span> : null}
                   <span className="mt-0.5 block text-[11px] text-muted-foreground/80">{ago(n.at)}</span>
                 </span>
                 {!n.read ? <span className="mt-1.5 size-2 shrink-0 rounded-full bg-primary" aria-label="ใหม่" /> : null}

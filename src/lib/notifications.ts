@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 import { SITE } from "@/lib/site";
 import webpush from "web-push";
 import { missingCalendarCounts } from "@/lib/calendar";
@@ -8,6 +9,8 @@ import { dataHealth } from "@/lib/health";
 import { fmtDayShort, parseKey } from "@/lib/format";
 import { shopeeCrew, tiktokOnly, withLiveTeam } from "@/lib/live-team";
 import { isShopeePlatform, isTrendPlatform, platformLabel } from "@/lib/platform";
+import { createBatcher } from "@/lib/room-sheet-soon";
+import { changeNote, dayChanges, type DaySlot, type Touched } from "@/lib/slot-diff";
 import { groupOfPlatform, groupOfTab, inGroup, slotGroupOf, type SlotGroup } from "@/lib/slot-scope";
 import { createAdminClient } from "@/lib/supabase/server";
 import { addDays, fmtDay, rangeText, type BookRange } from "@/lib/window";
@@ -24,7 +27,8 @@ import { addDays, fmtDay, rangeText, type BookRange } from "@/lib/window";
  *   slot_open  slot ว่างเพราะมีคนยกเลิก / เจ้าของสร้าง slot ใหม่ / เปิดช่วงจอง
  *                                                  → Mc (ที่จองวันนั้นได้) / Admin เสริม ตามทีมไลฟ์
  *                                                    (คิว TikTok = ไม่รวมทีม Shopee อย่างเดียว · คิว Shopee = ทีม Shopee + TikTok + Shopee)
- *   changed    Owner เปลี่ยนคน / แคนคิว (เว็บ / ชีต) → คนที่ได้ / เสียคิว
+ *   changed    Owner เปลี่ยนคน / แคนคิว / ย้ายวัน-เวลา (เว็บ / ชีต) → คนที่คิวเปลี่ยน บอกก่อน-หลังทั้งวัน
+ *                                                  "เพิ่มจาก 1 slot เป็น 2 slot" (รวบการแก้ที่ติดๆ กัน ~1 นาที)
  *   reminder   คืนก่อนวันไลฟ์ (20:00) + ก่อนเริ่ม ~1 ชม. → เจ้าของคิว (cron ทุก 15 นาที)
  *   open_soon  slot ยังว่างใน 48 ชม. (เช้า)           → Owner ฝั่งนั้น
  *   proof      หลังไลฟ์ ~2 ชม. ยังไม่แนบหลักฐาน / GMV → Admin ของ slot · ค้างเกิน 24 ชม. (10:00) → Admin + Owner
@@ -409,57 +413,123 @@ export async function notifySwap(event: "request" | "claim" | "unclaim" | "cance
   }
 }
 
-/** การเปลี่ยน slot ที่ Owner ทำ (หน้าเว็บ / แก้ในชีต): คนก่อน → คนใหม่ / สถานะก่อน */
-export type SlotChange = { id: number; oldPerson: number | null; newPerson: number | null; oldCancelled: boolean };
+/**
+ * การเปลี่ยน slot ที่ Owner ทำ (หน้าเว็บ / แก้ในชีต): คนก่อน → คนใหม่ / สถานะก่อน
+ *   was = แพลตฟอร์ม / วัน / เวลาก่อนแก้ (ไม่ใส่ = วัน / เวลาไม่เปลี่ยน)
+ */
+export type SlotChange = { id: number; oldPerson: number | null; newPerson: number | null; oldCancelled: boolean; was?: Omit<DaySlot, "id"> };
+
+type PendingPerson = { side: Side; person: number; email: string; touched: Touched };
+/** คิวที่เปลี่ยนแล้วรอแจ้ง (globalThis: แต่ละ route อาจโหลดไฟล์นี้คนละชุด ต้องใช้ชุดเดียวกัน) */
+function changeQueue() {
+  const g = globalThis as { __glorySlotChanges?: { pending: Map<string, PendingPerson>; waiting: (() => void)[]; batcher: ReturnType<typeof createBatcher> } };
+  if (!g.__glorySlotChanges) {
+    const batcher = createBatcher(sendSlotChanges, undefined, undefined, undefined, "แจ้งเตือนเปลี่ยนคิว");
+    g.__glorySlotChanges = { pending: new Map(), waiting: [], batcher };
+    // deploy ใหม่ระหว่างรอ = ส่งที่ค้างอยู่ก่อนปิด (Next รอ after() ด้านล่างให้เสร็จก่อนปิดเซิร์ฟเวอร์)
+    process.once("SIGTERM", () => { void batcher.flush(); });
+  }
+  return g.__glorySlotChanges;
+}
 
 /**
- * Owner เปลี่ยนคน / แคนคิว → คนที่ได้คิว / เสียคิว (เฉพาะ slot ที่ยังไม่เริ่ม · ไม่แจ้งคนที่แก้เอง)
- *   คนเดียวได้หลายเรื่อง = รวมเป็นแจ้งเตือนเดียว
+ * Owner เปลี่ยนคน / แคนคิว / ย้ายวัน-เวลา → คนที่คิวเปลี่ยน (เฉพาะ slot ที่ยังไม่เริ่ม · ไม่แจ้งคนที่แก้เอง)
+ *   ข้อความเทียบทั้งวัน "เพิ่มจาก 1 slot เป็น 2 slot · เดิม … · ใหม่ …" (src/lib/slot-diff.ts · ผู้ใช้ขอ 2026-12-22)
+ *   รวบการแก้ที่ติดๆ กัน: รอให้หยุดแก้ 1 นาที (อย่างช้า 3 นาที) แล้วส่งคนละข้อความเดียว · แก้แล้วแก้กลับ = ไม่แจ้ง
+ * คืนจำนวนคนที่จดไว้ว่าจะแจ้ง
  */
 export async function notifySlotChanges(table: Table, changes: SlotChange[], actorEmail = "", known?: NotifySlot[]) {
   try {
     if (!changes.length) return 0;
     const side = sideOf(table);
-    const now = Date.now();
     // known = ข้อมูล slot ก่อนลบ (slot ที่ลบไปแล้วอ่านจากฐานข้อมูลไม่ได้)
-    const slots = new Map((known ?? await slotsOf(side, changes.map((c) => c.id))).map((s) => [s.id, s]));
-    const emails = await emailsOf(changes.flatMap((c) => [c.oldPerson, c.newPerson]));
-    const per = new Map<string, { added: Slot[]; removed: Slot[]; cancelled: Slot[] }>();
-    const bucket = (id: number | null) => {
-      const email = id ? emails.get(id) : undefined;
-      if (!email || email === actorEmail.toLowerCase()) return null;
-      if (!per.has(email)) per.set(email, { added: [], removed: [], cancelled: [] });
-      return per.get(email)!;
+    const [rows, emails] = await Promise.all([
+      known ?? slotsOf(side, changes.map((c) => c.id)), emailsOf(changes.flatMap((c) => [c.oldPerson, c.newPerson])),
+    ]);
+    const slots = new Map(rows.map((s) => [s.id, s]));
+    const q = changeQueue();
+    const people = new Set<string>();
+    const touch = (person: number | null, id: number, before: DaySlot | null) => {
+      const email = person ? emails.get(person) : undefined;
+      if (!person || !email || email === actorEmail.toLowerCase()) return;
+      const key = `${side}:${person}`;
+      const p = q.pending.get(key) ?? { side, person, email, touched: new Map() };
+      // แก้ slot เดิมหลายครั้งในรอบเดียว = เทียบกับก่อนแก้ครั้งแรก
+      if (!p.touched.has(id)) p.touched.set(id, before);
+      q.pending.set(key, p);
+      people.add(key);
     };
     for (const c of changes) {
       const s = slots.get(c.id);
-      if (!s || Date.parse(s.starts_at) <= now) continue;
-      if (c.oldPerson !== c.newPerson) {
-        if (c.oldPerson) bucket(c.oldPerson)?.removed.push(s);
-        if (c.newPerson && !s.is_cancelled) bucket(c.newPerson)?.added.push(s);
-      } else if (c.newPerson && s.is_cancelled && !c.oldCancelled) {
-        bucket(c.newPerson)?.cancelled.push(s);
-      }
+      // ช่องยืนยันเป็น FALSE (ไม่นับเป็นคิวของเขาอยู่แล้ว) + คนเดิม = ไม่มีอะไรต้องบอก
+      if (!s || (c.oldPerson === c.newPerson && s.confirmed === false)) continue;
+      const { platform, live_date, start_time, end_time } = c.was ?? s;
+      touch(c.oldPerson, c.id, c.oldCancelled ? null : { id: c.id, platform, live_date, start_time, end_time });
+      if (c.newPerson !== c.oldPerson) touch(c.newPerson, c.id, null);
     }
-    const items: (Note & { email: string })[] = [];
-    for (const [email, b] of per) {
-      const parts = [
-        b.added.length ? `ได้รับคิวใหม่ ${b.added.length} slot:\n${listText(b.added)}` : "",
-        b.removed.length ? `ถูกเอาออกจากคิว ${b.removed.length} slot:\n${listText(b.removed)}` : "",
-        b.cancelled.length ? `คิวถูกยกเลิก (แคน) ${b.cancelled.length} slot:\n${listText(b.cancelled)}` : "",
-      ].filter(Boolean);
-      if (!parts.length) continue;
-      const only = parts.length === 1;
-      const title = !only ? `คิว ${roleLabel(side)} ของคุณมีการเปลี่ยนแปลง`
-        : b.added.length ? `คุณได้รับคิว ${roleLabel(side)} ใหม่ ${b.added.length} slot`
-          : b.removed.length ? `คุณถูกเอาออกจากคิว ${roleLabel(side)} ${b.removed.length} slot` : `คิว ${roleLabel(side)} ของคุณถูกยกเลิก ${b.cancelled.length} slot`;
-      items.push({ email, kind: "changed", page: side, title, body: only ? parts[0].replace(/^[^\n]*\n/, "") : parts.join("\n\n") });
-    }
-    return notifyMany(items);
+    if (!people.size) return 0;
+    q.batcher.queue();
+    const sent = new Promise<void>((done) => { q.waiting.push(done); });
+    try { after(() => sent); } catch { /* ไม่ได้เรียกจาก route = ไม่มีอะไรให้รอ */ }
+    return people.size;
   } catch (err) {
     console.error("แจ้งเตือนเปลี่ยนคิวไม่สำเร็จ:", err);
     return 0;
   }
+}
+
+/** ส่งแจ้งเตือนคิวที่เปลี่ยนที่รวบไว้ (ตัวจับเวลาใน changeQueue เรียก) · อ่านคิวตอนนี้ไม่ได้ = เก็บไว้ลองใหม่ */
+async function sendSlotChanges() {
+  const q = changeQueue();
+  const batch = [...q.pending.values()];
+  q.pending.clear();
+  const items: (Note & { email: string })[] = [];
+  try {
+    const at = Date.now();
+    for (const side of ["mc", "admin"] as const) {
+      const people = batch.filter((p) => p.side === side);
+      if (!people.length) continue;
+      const db = createAdminClient(), table = tableOf(side);
+      // วันที่เกี่ยวข้อง = วันเดิม + วันปัจจุบันของ slot ที่ถูกแก้
+      const ids = [...new Set(people.flatMap((p) => [...p.touched.keys()]))];
+      const touchedNow: Slot[] = [];
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data, error } = await db.from(table).select(slotCols(side)).in("id", ids.slice(i, i + 200)).overrideTypes<Slot[], { merge: false }>();
+        if (error) throw new Error(error.message);
+        touchedNow.push(...(data ?? []));
+      }
+      const cancelled = new Set(touchedNow.filter((s) => s.is_cancelled).map((s) => s.id));
+      const dates = [...new Set([...touchedNow.map((s) => s.live_date), ...people.flatMap((p) => [...p.touched.values()].map((s) => s?.live_date))])]
+        .filter((d): d is string => !!d).sort();
+      const now: Slot[] = [];
+      for (let i = 0; dates.length; i += 1000) {
+        const { data, error } = await db.from(table).select(slotCols(side)).in(personCol(side), people.map((p) => p.person))
+          .gte("live_date", dates[0]).lte("live_date", dates.at(-1)!).eq("is_cancelled", false)
+          .order("id").range(i, i + 999).overrideTypes<Slot[], { merge: false }>();
+        if (error) throw new Error(error.message);
+        now.push(...(data ?? []));
+        if (!data || data.length < 1000) break;
+      }
+      const active = now.filter((s) => s.confirmed !== false);
+      for (const p of people) {
+        const note = changeNote(roleLabel(side), dayChanges(p.touched, active.filter((s) => s.person === p.person), cancelled, at), at);
+        if (note) items.push({ email: p.email, kind: "changed", page: side, ...note });
+      }
+    }
+  } catch (err) {
+    // ปล่อย after() ที่รออยู่ (กันเซิร์ฟเวอร์ปิดไม่ลงถ้าส่งไม่ได้) · รอบลองใหม่ทำต่อเองในเบื้องหลัง
+    for (const done of q.waiting.splice(0)) done();
+    for (const p of batch) {
+      const key = `${p.side}:${p.person}`, later = q.pending.get(key);
+      // แก้เพิ่มระหว่างนั้น = รวมกัน โดยยึดค่าก่อนแก้ครั้งแรก
+      q.pending.set(key, later ? { ...later, touched: new Map([...later.touched, ...p.touched]) } : p);
+    }
+    throw err;
+  }
+  const waiting = q.waiting.splice(0);
+  await notifyMany(items);
+  for (const done of waiting) done();
+  return true;
 }
 
 // ---------- slot ใหม่ / เปิดช่วงจอง ----------

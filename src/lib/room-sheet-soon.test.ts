@@ -40,6 +40,18 @@ describe("อัปเดตตารางห้องไลฟ์หลัง�
     expect(n).toBe(3);
   });
 
+  test("เซิร์ฟเวอร์จะปิด = ทำงานที่รออยู่ทันที ครั้งเดียว · ไม่มีงานรอ = ไม่ทำ", async () => {
+    let n = 0;
+    const b = createBatcher(async () => { n++; return true; }, 50, 500);
+    await b.flush();
+    expect(n).toBe(0);
+    b.queue();
+    await b.flush();
+    expect(n).toBe(1);
+    await sleep(120);
+    expect(n).toBe(1);
+  });
+
   test("เขียนพลาดครั้งแรก สำเร็จครั้งที่สอง = ไม่เขียนต่อ", async () => {
     let n = 0;
     const b = createBatcher(async () => { if (++n === 1) throw new Error("ทดสอบ"); return true; }, 20, 500, 2);

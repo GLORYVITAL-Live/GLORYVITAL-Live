@@ -12,13 +12,13 @@ export const MAX_MS = 3 * 60_000;
 const RETRIES = 2;
 
 /** รอบเขียนแบบรวบ: เรียก queue() กี่ครั้งก็ได้ · run คืน false / โยน error = ลองใหม่ */
-export function createBatcher(run: () => Promise<boolean>, quietMs = QUIET_MS, maxMs = MAX_MS, retries = RETRIES) {
+export function createBatcher(run: () => Promise<boolean>, quietMs = QUIET_MS, maxMs = MAX_MS, retries = RETRIES, what = "อัปเดตตารางห้องไลฟ์หลังแก้ชีต") {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let firstAt = 0;
   const fire = async (left: number) => {
     timer = null;
     const done = await run().catch((err) => {
-      console.warn("อัปเดตตารางห้องไลฟ์หลังแก้ชีตไม่สำเร็จ:", String((err as Error)?.message ?? err));
+      console.warn(`${what}ไม่สำเร็จ:`, String((err as Error)?.message ?? err));
       return false;
     });
     // มีการแก้ใหม่เข้ามาระหว่างเขียน = มีรอบใหม่รออยู่แล้ว ไม่ต้องตั้งซ้ำ
@@ -36,6 +36,12 @@ export function createBatcher(run: () => Promise<boolean>, quietMs = QUIET_MS, m
     queue(now = Date.now()) {
       if (!timer) firstAt = now;
       start(Math.max(0, Math.min(quietMs, firstAt + maxMs - now)), retries);
+    },
+    /** มีงานรออยู่ = ทำทันทีไม่รอครบเวลา (เซิร์ฟเวอร์กำลังจะปิด) */
+    async flush() {
+      if (!timer) return;
+      clearTimeout(timer);
+      await fire(0);
     },
   };
 }
