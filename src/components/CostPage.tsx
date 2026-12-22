@@ -17,6 +17,7 @@ import { ExportMenu, SlidesMenu } from "@/components/ExportMenu";
 import { BarChart, ChangeText, Legend } from "@/components/LiveCharts";
 import { TrendSection } from "@/components/CostTrend";
 import { CostYear } from "@/components/CostYear";
+import { CostAdvance } from "@/components/CostAdvance";
 import { CostForecast } from "@/components/CostForecast";
 import { syncForecast } from "@/components/forecast-sync";
 import { McCostView } from "@/components/McCostView";
@@ -39,6 +40,7 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 // หน้า Cost: ค่าใช้จ่ายของทีมไลฟ์ในหน้าเดียว (src/lib/cost-calc.ts + ชีตของทีม src/lib/cost-sheet.ts) · งานจ่ายเงิน (โอน / ปิดงวด / ไฟล์เบิก) ยังอยู่ที่หน้าเจ้าของ
 
 const MC_OPEN_KEY = "glory_cost_mc_open";
+const ADVANCE_OPEN_KEY = "glory_cost_advance_open";
 const VIEW_KEY = "glory_cost_view";
 const baht = (n: number | null) => (n === null ? "-" : `฿${money(n)}`);
 const pct = (x: number | null) => (x === null ? "-" : `${(x * 100).toFixed(1)}%`);
@@ -116,6 +118,7 @@ function CostMonth({ modes }: { modes?: ReactNode }) {
   const [trend, setTrend] = useState<CostPoint[] | null>(null);
   const [attempt, setAttempt] = useState(0);
   const mcOpen = useLocal(MC_OPEN_KEY) === "1";
+  const advanceOpen = useLocal(ADVANCE_OPEN_KEY) === "1";
   const year = month.slice(0, 4);
 
   useEffect(() => {
@@ -297,6 +300,19 @@ function CostMonth({ modes }: { modes?: ReactNode }) {
         </section>
       ) : <StateBox title={`ยังไม่มีค่าใช้จ่ายของ${monthLabel(report.month)}`}>ลองเลือกเดือนอื่น</StateBox>}
 
+      {/* แผ่นแปะ Advance Payment (ผู้ใช้ขอ 2026-12-22): ยอดรายวันรวม Mc + Admin + MCN จึงให้เฉพาะคนที่เห็นครบทุกส่วน (เซิร์ฟเวอร์ตรวจซ้ำ) */}
+      {see.mc && see.admin && !see.hideOwners?.length ? (
+        <Collapsible open={advanceOpen} onOpenChange={(v) => writeLocal(ADVANCE_OPEN_KEY, v ? "1" : "0")} className="group/adv my-4 rounded-2xl border bg-card p-3 sm:p-4">
+          <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 rounded text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+            <span>
+              <span className="block font-bold">แผ่นแปะ Advance Payment</span>
+              <span className="block text-xs text-muted-foreground">ค่าตัว Mc + Admin รายวัน · Export เป็น Excel ตามรูปแบบไฟล์เบิก หรือ Sync ลงชีตของทีม</span>
+            </span>
+            <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/adv:rotate-180" />
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-3"><CostAdvance month={month} /></CollapsibleContent>
+        </Collapsible>
+      ) : null}
       {/* เดือนที่ยังไม่เริ่ม: ยอดถึงวันนี้เป็น 0 ทุกกลุ่ม เทียบ MoM ไม่มีความหมาย (ดูยอดทั้งเดือนในตารางด้านบน) */}
       {!upcoming && report.prevRows && (report.rows.length || report.prevRows.length) ? <MomSection report={report} prevName={prevName} /> : null}
 
