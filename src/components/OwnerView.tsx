@@ -13,6 +13,7 @@ import { ChevronRightIcon, LockIcon, LockOpenIcon } from "lucide-react";
 import { SortHead, sortRows, STICKY_CELL, STICKY_HEAD, type SortState } from "@/components/SortHead";
 import type { Cell, ExportBook, ExportSheet, RowStyle } from "@/lib/export";
 import { ExportMenu } from "@/components/ExportMenu";
+import { PayCheck } from "@/components/PayCheck";
 import { DatePicker } from "@/components/date-picker";
 import { AdminLateDialog, type AdminLateTarget } from "@/components/AdminLateDialog";
 import { ReceiptPanel } from "@/components/ReceiptPanel";
@@ -718,6 +719,13 @@ function DropsLine({ data }: { data: OwnerSummary }) {
   );
 }
 
+/** คนที่มีคิวแต่ยังไม่มีค่าจ้าง (ไม่ใช่พนักงานประจำ) = ยอดในไฟล์เบิกเป็น 0 · เฉพาะฝั่งที่เห็นค่าจ้าง */
+const noRateOf = (data: OwnerSummary) => groups(data).filter(([type]) => !payHiddenOf(data, type)).flatMap(([type, rows]) =>
+  rows.filter((r) => !r.salaried).flatMap((r) => {
+    const slots = data.details.filter((d) => d.type === type && d.name === r.name && !d.cancelled && !itemRate(data, type, d)).length;
+    return slots ? [{ name: type === "Mc" ? `Mc ${r.name.replace(/^mc\s*/i, "")}` : r.name, slots }] : [];
+  }));
+
 /** เลือกรอบเบิก (เฉพาะเดือนที่เบิก 2 รอบ — src/lib/pay-rounds.ts) · 0 = ทั้งเดือน */
 function RoundTabs({ rounds, value, onChange }: { rounds: PayRound[]; value: number; onChange: (no: number) => void }) {
   const tabs = [{ no: 0, text: "ทั้งเดือน", sub: "" }, ...rounds.map((r) => ({ no: r.no as number, text: `รอบ ${roundText(r)}`, sub: payOnText(r) }))];
@@ -841,6 +849,10 @@ export function OwnerView({ requester = "" }: { requester?: string }) {
         <Notice>
           ยังไม่ได้ตั้งค่าจ้าง: ใส่ค่าจ้างต่อชั่วโมงเริ่มต้นในตาราง settings (default_mc_rate / default_admin_rate) หรือรายคนที่ staff.hourly_rate
         </Notice>
+      ) : null}
+      {/* เช็กลิสต์ก่อนปิดรอบ: เดือนนี้ + เดือนที่แล้ว ที่ยังมีฝั่งที่ยังไม่ปิด */}
+      {month <= monthKey() && month >= monthKey(-1) && groups(data).some(([t]) => !data.periods?.[t === "Mc" ? "mc" : "admin"]) ? (
+        <PayCheck month={month} round={round} noRate={hideAll ? null : noRateOf(data)} />
       ) : null}
       <div className="my-3 flex flex-wrap gap-2">
         {claimable ? <ExportMenu variant="default" label="ไฟล์เบิก" build={() => claimBook(view, requester)} /> : null}

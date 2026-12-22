@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { MyRank, useMyRank } from "@/components/MyRank";
 import { MyWorkRules } from "@/components/MyWorkRules";
 import { LoadError, PlatformBadge, Stats, api } from "@/components/shared";
+import { SwapPanel } from "@/components/Swaps";
 
 /**
  * หน้าแรกของ Mc / Admin (ผู้ใช้ขอ 2026-12-04 — ก่อนหน้านี้น้องๆ ไม่มีหน้าสรุปงานของตัวเอง · Admin ประจำเปิดเว็บมาเจอหน้าเกือบว่าง)
@@ -121,6 +122,9 @@ export function StaffHome({ role, roles, onRole, onOpenMine, onOpenRules, onGo, 
           </p>
         )}
       </section>
+
+      {/* คิวที่ขอให้ไลฟ์แทน (ไม่มี = ไม่แสดง) */}
+      {isAdmin ? null : <SwapPanel />}
 
       {/* เดือนนี้ */}
       <div data-tour="me-month">

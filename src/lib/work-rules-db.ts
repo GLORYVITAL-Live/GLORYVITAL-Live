@@ -163,6 +163,30 @@ export async function workAssignWarnings(role: WorkRole, pid: number, target: { 
     .map((x) => `เกณฑ์${role === "mc" ? " Mc" : " Admin"} ประจำ: ${x.text}`);
 }
 
+/**
+ * แนะนำ Mc ให้ slot ว่าง (src/lib/mc-suggest-db.ts): Mc ประจำทุกคน ถ้าใส่คิวนี้จะผิดเกณฑ์เรื่องไหน + วันนั้นหยุด / ลาไหม
+ *   โหลดคิว / วันแคมเปญ / วันลาครั้งเดียว · leaveError = อ่านวันลาจากชีตไม่ได้
+ */
+export async function workFitOf(target: { date: string; hours: number }) {
+  const db = createAdminClient();
+  const issues = new Map<number, string[]>(), leave = new Map<number, string>();
+  const { people } = await salaried(db, ["mc"]);
+  if (!people.length) return { issues, leave, leaveError: null };
+  const months = [target.date.slice(0, 7)];
+  const range = workRange(months);
+  const [slots, campaign, leaveRes] = await Promise.all([
+    workSlots(db, people, range), loadCampaign(db, range),
+    leaveOf(months).catch((err) => ({ data: new Map<string, Map<string, string>>(), error: String((err as Error)?.message ?? err) })),
+  ]);
+  for (const p of people) {
+    const found = assignWorkIssues({ people: [p], slots: slots.filter((s) => s.pid === p.id), months, campaign, range }, { pid: p.id, ...target });
+    if (found.length) issues.set(p.id, found.map((x) => `เกณฑ์ Mc ประจำ: ${x.text}`));
+    const off = leaveRes.data.get(nameKey(p.name))?.get(target.date);
+    if (off) leave.set(p.id, off);
+  }
+  return { issues, leave, leaveError: leaveRes.error };
+}
+
 // ---------- ของพนักงานประจำเอง (ตารางของฉัน + ตอนจองคิว) ----------
 
 /** การ์ดเกณฑ์ทำงานของตัวเอง เดือนที่เลือก · ไม่ใช่พนักงานประจำ = null */

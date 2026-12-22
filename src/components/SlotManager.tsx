@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import {
-  CalendarSyncIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon, PlusIcon, RefreshCwIcon, Trash2Icon, XIcon,
+  CalendarSyncIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronsUpDownIcon, PlusIcon, RefreshCwIcon, SparklesIcon, Trash2Icon, XIcon,
 } from "lucide-react";
 import { fmtDayLong, fmtWeekShort, parseKey, relLabel, todayKey } from "@/lib/format";
 import {
@@ -10,6 +10,7 @@ import {
   TAG_COLORS, api, useConfirm, useToast,
 } from "@/components/shared";
 import { DatePicker, TimePicker } from "@/components/date-picker";
+import { McSuggestDialog } from "@/components/McSuggest";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -361,6 +362,10 @@ function SlotRow({ slot, scope, edit, staff, tagIndex, busy, onPatch, onDelete }
 }) {
   const empty = !slot.mc?.personId && !slot.admin?.personId && !slot.mc?.onCalendar && !slot.admin?.onCalendar;
   const cancelled = slot.mc?.cancelled || slot.admin?.cancelled;
+  // แนะนำ Mc ให้ slot ที่ยังว่างและยังไม่เริ่ม
+  const [suggest, setSuggest] = useState(false);
+  const [openedAt] = useState(() => Date.now());
+  const canSuggest = edit.mc && !!slot.mc && !slot.mc.personId && !slot.mc.name && !slot.mc.cancelled && slot.startMs > openedAt;
 
   return (
     <div className={cn("rounded-xl border bg-card p-3 shadow-card", busy && "opacity-60", cancelled && "border-destructive/40")}>
@@ -386,6 +391,17 @@ function SlotRow({ slot, scope, edit, staff, tagIndex, busy, onPatch, onDelete }
           onStatus={(st) => onPatch("mc_slots", slot.mc!.id, { status: st })}
         />
       ) : <p className="text-xs text-muted-foreground">ไม่มีแถว Mc ของ slot นี้</p>}
+      {canSuggest ? (
+        <Button variant="link" size="xs" disabled={busy} className="ml-14 h-auto px-0 py-1.5 font-semibold" onClick={() => setSuggest(true)}>
+          <SparklesIcon />แนะนำ Mc ที่ว่าง
+        </Button>
+      ) : null}
+      {suggest && slot.mc ? (
+        <McSuggestDialog
+          slotId={slot.mc.id} onClose={() => setSuggest(false)}
+          onPick={(pid) => { setSuggest(false); onPatch("mc_slots", slot.mc!.id, { personId: pid }); }}
+        />
+      ) : null}
 
       {!scope.admin ? null : slot.admin ? (
         <>

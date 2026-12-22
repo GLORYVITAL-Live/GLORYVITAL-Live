@@ -1,13 +1,14 @@
 # งานตั้งเวลาของเว็บ (เดิมอยู่ใน vercel.json — ย้ายมาเพราะเว็บอยู่บน Render แล้ว)
-#   ทุกเช้า ~07:00 เวลาไทย: /api/cron/calendar (ลงปฏิทิน / สรุปประจำวัน)
-#   วันจันทร์ ~04:00 เวลาไทย: /api/cron/backup (สำรองข้อมูลลง Google Drive)
+# ตัวสำรองเท่านั้น: เว็บบน Render เรียกเองตรงเวลาแล้ว (src/lib/cron-timer.ts) GitHub มักเริ่มช้าหลายชั่วโมง · วันนี้เว็บทำไปแล้ว = ข้าม
+#   ทุกเช้า 07:00 เวลาไทย: /api/cron/calendar (ลงปฏิทิน / สรุปประจำวัน)
+#   ทุกวัน 04:00 เวลาไทย: /api/cron/backup (สำรองข้อมูลลง Google Drive)
 # ใช้ Secret CRON_SECRET + Variable SITE_URL ตัวเดียวกับ notify.yml · กดรันเองได้ที่แท็บ Actions > งานตั้งเวลา > Run workflow
 name: งานตั้งเวลา
 
 on:
   schedule:
     - cron: "0 0 * * *"
-    - cron: "0 21 * * 0"
+    - cron: "0 21 * * *"
   workflow_dispatch:
     inputs:
       job:
@@ -25,8 +26,10 @@ jobs:
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           SITE: ${{ vars.SITE_URL || 'https://glory-vital-live.onrender.com' }}
-          JOB: ${{ github.event.schedule == '0 21 * * 0' && 'backup' || inputs.job || 'calendar' }}
+          # กดรันเอง = ทำเลย แม้วันนี้ทำไปแล้ว
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && '?force=1' || '' }}
+          JOB: ${{ github.event.schedule == '0 21 * * *' && 'backup' || inputs.job || 'calendar' }}
         run: |
           if [ -z "$CRON_SECRET" ]; then echo "ยังไม่ได้ตั้ง Secret CRON_SECRET"; exit 1; fi
           echo "รัน /api/cron/$JOB"
-          curl -fsS --max-time 300 -H "Authorization: Bearer $CRON_SECRET" "$SITE/api/cron/$JOB"
+          curl -fsS --max-time 300 -H "Authorization: Bearer $CRON_SECRET" "$SITE/api/cron/$JOB$FORCE"

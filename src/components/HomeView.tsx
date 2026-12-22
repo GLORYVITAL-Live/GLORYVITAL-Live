@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  AlertTriangleIcon, CalendarClockIcon, ChartColumnIcon, CheckCircle2Icon, CheckIcon, ChevronRightIcon, CircleIcon, ClockAlertIcon, DatabaseBackupIcon,
+  AlertTriangleIcon, ArrowLeftRightIcon, CalendarClockIcon, ChartColumnIcon, CheckCircle2Icon, CheckIcon, ChevronRightIcon, CircleIcon, ClockAlertIcon, DatabaseBackupIcon,
   FileTextIcon, RadioIcon, ReceiptTextIcon, RefreshCwIcon, UserPlusIcon, UserXIcon, XIcon,
 } from "lucide-react";
 import { windowText } from "@/lib/campaign";
@@ -18,6 +18,7 @@ import { BarChart, ChangeText, Legend, fadedColor } from "@/components/LiveChart
 import { AdminLateDialog, type AdminLateTarget } from "@/components/AdminLateDialog";
 import { MotionProvider, Reveal } from "@/components/motion";
 import { StatNumber, StatStrip, type KpiChange } from "@/components/kpi";
+import { OwnerSwaps } from "@/components/Swaps";
 import { WorkRulesBody } from "@/components/WorkRules";
 import { LoadError, LoadingBlock, api, useToast } from "@/components/shared";
 import { PLATFORM_VAR } from "@/lib/platform-colors";
@@ -146,6 +147,11 @@ export function HomeView({ go, onTrend }: { go: Go; onTrend?: () => void }) {
       </div>
 
       <MonthDashboard go={go} attempt={attempt} />
+
+      {/* Mc ขอให้คนอื่นไลฟ์แทน รออนุมัติ (ไม่มีคำขอ = ไม่แสดง) */}
+      {scope.mc ? (
+        <OwnerSwaps attempt={attempt} wrap={(count, body) => <Section id="home-swaps" title="ขอให้คนอื่นไลฟ์แทน" icon={<ArrowLeftRightIcon />} count={count}>{body}</Section>} />
+      ) : null}
 
       {scope.mc || scope.proofs ? (
         <Section id="home-live" title="ไลฟ์วันนี้" icon={<RadioIcon />} action={<GoButton onClick={() => go("proof")}>หน้าหลักฐานไลฟ์</GoButton>}>
@@ -708,7 +714,7 @@ function PlatformSplit({ platforms }: { platforms: DashboardData["platforms"] })
 type BackupFile = { name: string; at: string; sizeKB: number; url: string | null };
 const fmtBackupAt = new Intl.DateTimeFormat("th-TH", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Bangkok" });
 
-/** สำรองข้อมูลลง Google Drive: ไฟล์ล่าสุด + ปุ่มสำรองตอนนี้ (อัตโนมัติทุกวันจันทร์เช้า) */
+/** สำรองข้อมูลลง Google Drive: ไฟล์ล่าสุด + ปุ่มสำรองตอนนี้ (อัตโนมัติทุกวันตี 4) */
 function BackupSection() {
   const toast = useToast();
   const [state, setState] = useState<{ folderUrl: string; files: BackupFile[] } | null>(null);
@@ -750,7 +756,7 @@ function BackupSection() {
             : !state ? <span className="text-muted-foreground">กำลังโหลด...</span>
               : last ? <>ล่าสุด <b>{fmtBackupAt.format(new Date(last.at))}</b> <span className="text-muted-foreground">({last.sizeKB.toLocaleString("th-TH")} KB)</span></>
                 : <span className="text-warning-foreground">ยังไม่เคยสำรอง</span>}
-          <span className="block text-xs text-muted-foreground">สำรองอัตโนมัติทุกวันจันทร์เช้า ลง Google Drive ของบัญชีระบบ เก็บไว้ 12 ไฟล์ล่าสุด (ทุกตาราง ไม่รวมไฟล์รูป)</span>
+          <span className="block text-xs text-muted-foreground">สำรองอัตโนมัติทุกวันตี 4 ลง Google Drive ของบัญชีระบบ เก็บ 14 วันล่าสุด + สัปดาห์ละไฟล์ย้อนหลัง 12 สัปดาห์ (ข้อมูลทุกตาราง + รูปบิลใบเบิก)</span>
         </span>
         <Button variant="outline" size="sm" disabled={busy} onClick={runNow}>
           <RefreshCwIcon className={cn(busy && "animate-spin")} />{busy ? "กำลังสำรอง..." : "สำรองตอนนี้"}

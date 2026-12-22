@@ -18,7 +18,7 @@ import type { Me } from "@/lib/types";
 export const CLAIMS_SQL = "ต้องรัน SQL 20261213000000_claims ใน Supabase ก่อน";
 const SENDER_SQL = "ต้องรัน SQL 20261214000000_claim_receipt_sender ใน Supabase ก่อน";
 const BUCKET = "claims";
-const noSql = (msg: string) => /claim_(rides|receipts|months)|schema cache|does not exist|bucket not found/i.test(msg);
+export const noSql = (msg: string) => /claim_(rides|receipts|months)|schema cache|does not exist|bucket not found/i.test(msg);
 /** ฐานข้อมูลตอบผิดพลาด (ไม่ใช่ข้อความที่ตั้งใจบอกผู้ใช้) → ตอบ 500 ให้ระบบแจ้งเตือนทางอีเมล */
 class DbError extends Error {}
 const sqlName = (msg: string) => (/claim_receipts/.test(msg) && /staff_(id|name)/.test(msg) ? SENDER_SQL : CLAIMS_SQL);
@@ -64,7 +64,7 @@ const bkkDay = (at: string) => new Date(Date.parse(at) + 7 * 3600_000).toISOStri
 const slotKey = (s: { platform: string; starts_at: string; ends_at: string }) => `${s.platform}|${Date.parse(s.starts_at)}|${Date.parse(s.ends_at)}`;
 
 /** Admin ประจำ (มีเงินเดือน ไม่ใช่ Admin เสริม) */
-async function salariedAdmins(): Promise<ClaimPerson[]> {
+export async function salariedAdmins(): Promise<ClaimPerson[]> {
   const { data, error } = await createAdminClient().from("staff").select("id, name")
     .eq("role", "admin").eq("is_extra_admin", false).eq("is_salaried", true).order("id");
   if (error) throw error;
@@ -72,7 +72,7 @@ async function salariedAdmins(): Promise<ClaimPerson[]> {
 }
 
 /** คิวเช้า 07:30 + วันเลิก 23:30 ของ Admin ประจำในเดือน นับถึงวันนี้ (คิวที่ยังไม่ถึงไม่นับ) */
-async function slotsOf(ids: number[], first: string, last: string) {
+export async function slotsOf(ids: number[], first: string, last: string) {
   const none = { mornings: [] as MorningSlot[], lates: [] as { staffId: number; date: string }[] };
   if (!ids.length || first > last) return none;
   const db = createAdminClient();

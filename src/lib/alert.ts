@@ -39,7 +39,7 @@ ${row("ที่", o.where)}
 ${row("ข้อความ", o.message.slice(0, 600))}
 ${o.digest ? row("รหัส", o.digest) : ""}
 </table>
-<p style="margin:0;font-size:12px;color:#8a7a82">ดูรายละเอียดเต็มได้ที่ Vercel &gt; โปรเจกต์ &gt; Logs (ค้นด้วยเวลาหรือรหัสด้านบน) · error เดียวกันจะไม่แจ้งซ้ำภายใน 30 นาที</p>
+<p style="margin:0;font-size:12px;color:#8a7a82">ดูรายละเอียดเต็มได้ที่ Render &gt; glory-vital-live &gt; Logs (ค้นด้วยเวลาหรือรหัสด้านบน) · error เดียวกันจะไม่แจ้งซ้ำภายใน 30 นาที</p>
 </div>`);
   } catch {
     // แจ้งไม่ได้ก็ไม่เป็นไร (ไม่ให้กระทบงานหลัก)

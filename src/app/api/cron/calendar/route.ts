@@ -3,6 +3,7 @@ import { closeGivenUpCalendarJobs, enqueueSharedCalendars } from "@/lib/calendar
 import { openSlots, sendMorningDigest } from "@/lib/digest";
 import { notifyOpenSoon } from "@/lib/notifications";
 import { matchPayDocsFolders, syncEquipmentPhotosToDrive, syncPendingPayDocs } from "@/lib/drive";
+import { onceDaily } from "@/lib/lock";
 import { removeSlotsDeletedInSheet } from "@/lib/sheet-sync";
 import { scanReceiptFiles } from "@/lib/receipts-db";
 import { scanTawi } from "@/lib/tawi";
@@ -12,7 +13,8 @@ import { syncDayTags } from "@/lib/live-days-sync";
 
 export const maxDuration = 60;
 
-// งานประจำวัน (GitHub Actions .github/workflows/cron.yml: ทุกเช้า ~07:00 เวลาไทย) ต้องส่ง header  Authorization: Bearer <CRON_SECRET>
+// งานประจำวัน ทุกเช้า 07:00 เวลาไทย — เว็บเรียกเอง (src/lib/cron-timer.ts) · GitHub Actions เป็นตัวสำรอง
+//   ต้องส่ง header  Authorization: Bearer <CRON_SECRET> · วันนี้ทำไปแล้ว = ข้าม (?force=1 = ทำเลย)
 //   1. ลบ slot ที่ถูกลบแถวในชีตแล้วแต่เว็บยังไม่รู้ (เช่น Apps Script ส่งไม่สำเร็จ)
 //   2. เมลสรุปเช้า + แจ้งเตือนในเว็บ "slot ยังว่างใน 48 ชม." (ทำก่อนงานยาว ไม่ให้หมดเวลาก่อนส่ง)
 //   3. ปิดงานลงปฏิทินที่ระบบเลิกลองแล้ว + คนที่เพิ่งแชร์ปฏิทิน ลงคิวที่ค้างให้
@@ -25,6 +27,15 @@ export async function GET(request: Request) {
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
+  try {
+    const res = await (new URL(request.url).searchParams.has("force") ? run() : onceDaily("calendar", run));
+    return NextResponse.json(res ?? { ok: true, skipped: "ยังไม่ถึงเวลา หรือวันนี้ทำไปแล้ว" });
+  } catch (err) {
+    return NextResponse.json({ ok: false, message: String((err as Error)?.message ?? err) }, { status: 500 });
+  }
+}
+
+async function run() {
   const errorOf = (err: unknown) => ({ error: String((err as Error)?.message ?? err) });
   const removed: Record<string, unknown> = {};
   for (const tab of ["mc", "admin", "shopee"] as const) {
@@ -55,5 +66,6 @@ export async function GET(request: Request) {
   const drops = await weeklyDropAlert().catch(errorOf);
   // ป้ายวันแคมเปญจากชีตของทีม (ตั้ง settings.cost_sheet_id แล้วเท่านั้น)
   const dayTags = await syncDayTags().catch(errorOf);
-  return NextResponse.json({ ok: true, ...(await processSyncJobs()), removed, digest, openSoon, calendarClosed, calendarShared, payDocs, tawi, receipts, equipment, drops, dayTags });
+  const jobs = await processSyncJobs().catch(errorOf);
+  return { ok: true, ...jobs, removed, digest, openSoon, calendarClosed, calendarShared, payDocs, tawi, receipts, equipment, drops, dayTags };
 }

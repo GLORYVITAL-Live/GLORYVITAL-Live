@@ -20,6 +20,7 @@ import { MyGmv } from "@/components/MyGmv";
 import { MyRank, RankChip, useMyRank } from "@/components/MyRank";
 import { MyTawi } from "@/components/MyTawi";
 import { MyWorkRules } from "@/components/MyWorkRules";
+import { SwapRequestDialog, useMySwaps } from "@/components/Swaps";
 import { PageTour } from "@/components/Tour";
 import type { TourId } from "@/lib/tour";
 import { WorkLocationLink, useWorkLocation } from "@/components/WorkLocation";
@@ -50,6 +51,10 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
   const [now, setNow] = useState(() => Date.now());
   const [cancelItem, setCancelItem] = useState<MyItem | null>(null);
   const [detail, setDetail] = useState<MyItem | null>(null);
+  // ขอให้คนอื่นไลฟ์แทน (คิว Mc)
+  const [swapItem, setSwapItem] = useState<MyItem | null>(null);
+  const { swaps, reload: reloadSwaps } = useMySwaps(open && role === "mc");
+  const swapOf = (i: MyItem) => swaps?.mine.find((s) => s.slotId === i.id) ?? null;
   // Look แต่งหน้า/แต่งตัว (รูป Ref ผู้หญิง / ผู้ชาย)
   const [look, setLook] = useState(false);
   // ยอดขายของฉัน (เฉพาะ Mc ประจำ · profile.ownGmv)
@@ -138,7 +143,7 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
   };
 
   // หน้าต่างหลักเปิดอยู่ (ไม่ได้สลับไปหน้าต่างย่อย: รายละเอียด / ยกเลิก / Look / ยอดขาย)
-  const shown = open && !cancelItem && !detail && !look && !gmv;
+  const shown = open && !cancelItem && !detail && !swapItem && !look && !gmv;
 
   return (
     <>
@@ -405,10 +410,14 @@ export function MySchedule({ open, onClose, role, who, onOpenRules, onOpenPayDoc
         minH={minH}
         adminChatUrl={data?.adminChatUrl ?? ""}
         contact={detail ? contactOf(detail) : null}
+        swap={detail ? swapOf(detail) : null}
+        onSwap={swaps?.ready && detail && !detail.cancelled && detail.startMs > now && !swapOf(detail) ? () => { setSwapItem(detail); setDetail(null); } : undefined}
         onCancel={() => { setCancelItem(detail); setDetail(null); }}
         onClose={() => setDetail(null)}
         {...(detail ? cancelOf(detail) : { canCancel: false, night: false, tooLate: false, undoUntil: null })}
       />
+
+      <SwapRequestDialog key={`swap-${swapItem?.id ?? 0}`} item={swapItem} onClose={(changed) => { setSwapItem(null); if (changed) reloadSwaps(); }} />
 
       <CancelDialog
         key={cancelItem?.id ?? 0}
@@ -528,7 +537,7 @@ const Note = ({ className, children }: { className?: string; children: ReactNode
   <span className={cn("mt-0.5 block text-xs font-normal text-muted-foreground", className)}>{children}</span>;
 
 /** รายละเอียด slot ของฉัน (กดที่การ์ด): ช่อง · วันเวลา · ค่าจ้าง · สถานที่ · คู่ไลฟ์ (Admin ของ Mc / Mc ของ Admin) + เบอร์ */
-function SlotDetail({ item, role, rate, now, canCancel, night, tooLate, undoUntil, minH, adminChatUrl, contact, onCancel, onClose }: {
+function SlotDetail({ item, role, rate, now, canCancel, night, tooLate, undoUntil, minH, adminChatUrl, contact, swap, onSwap, onCancel, onClose }: {
   item: MyItem | null;
   role: "mc" | "admin";
   rate: number;
@@ -542,6 +551,10 @@ function SlotDetail({ item, role, rate, now, canCancel, night, tooLate, undoUnti
   minH: number;
   adminChatUrl: string;
   contact: { url: string; who: string } | null;
+  /** คำขอให้คนอื่นไลฟ์แทนที่ค้างอยู่ของคิวนี้ */
+  swap: { to: string | null } | null;
+  /** ขอให้คนอื่นไลฟ์แทน (ไม่มี = ขอไม่ได้ / ขอไว้แล้ว) */
+  onSwap?: () => void;
   onCancel: () => void;
   onClose: () => void;
 }) {
@@ -631,6 +644,11 @@ function SlotDetail({ item, role, rate, now, canCancel, night, tooLate, undoUnti
               {!i.brief?.note && !i.brief?.images.length ? <p className="mt-2 text-xs text-muted-foreground">ยังไม่มีบรีฟการแต่งตัวสำหรับช่วงนี้</p> : null}
             </section>
           ) : null}
+          {swap ? (
+            <p className="mt-3 rounded-lg bg-secondary px-3 py-2 text-xs text-secondary-foreground">
+              {swap.to ? `${swap.to} รับไลฟ์แทนแล้ว รอ Owner อนุมัติ` : "ขอให้คนอื่นไลฟ์แทนไว้ ยังไม่มีคนรับ"} · คิวนี้ยังเป็นของคุณ (เลิกขอได้ที่หน้าแรก)
+            </p>
+          ) : null}
           {tooLate ? (
             <p className="mt-3 text-xs text-muted-foreground">
               ยกเลิกผ่านเว็บไม่ได้แล้ว (เหลือไม่ถึง {minH} ชม.){" "}
@@ -652,6 +670,7 @@ function SlotDetail({ item, role, rate, now, canCancel, night, tooLate, undoUnti
         </DialogBody>
       ) : null}
       <DialogActions>
+        {onSwap ? <Button variant="outline" size="lg" onClick={onSwap}>ขอให้คนอื่นไลฟ์แทน</Button> : null}
         {canCancel ? (
           <Button variant="outline" size="lg" className="font-semibold text-destructive hover:text-destructive" onClick={onCancel}>ยกเลิกคิว</Button>
         ) : night && contact?.url ? (

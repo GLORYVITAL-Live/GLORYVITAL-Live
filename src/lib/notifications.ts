@@ -41,12 +41,13 @@ import { addDays, fmtDay, rangeText, type BookRange } from "@/lib/window";
  *              ใกล้ถึง / เลยกำหนดคืน (cron) → ผู้ยืม (+ คนที่อนุมัติได้ ถ้าเลยกำหนด)
  *   work       Mc / Admin ประจำผิดเกณฑ์ทำงาน (เกินชั่วโมง / วันหยุดไม่ติดกัน / ชั่วโมงไม่ครบเป้า — src/lib/work-rules-db.ts)
  *              → Owner ฝั่งนั้น (ชั่วโมงละครั้ง 09:00–21:00 · เรื่องเดิมข้อความเดิมไม่แจ้งซ้ำ · หลายเรื่องเด้งข้อความเดียว)
+ *   swap       ขอให้คนอื่นไลฟ์แทน (src/lib/swaps-db.ts) → Mc ทีมเดียวกัน / Owner ฝั่ง Mc / คนขอ + คนรับ (notifySwap)
  *   brief      แก้ข้อความ / เพิ่มรูปบรีฟการแต่งตัวของช่วงวัน (src/lib/live-frames.ts) → Mc / Admin ที่มีคิวยังไม่จบในช่วงนั้น
  */
 
-export type NoteKind = "booked" | "cancelled" | "slot_open" | "changed" | "reminder" | "open_soon" | "proof" | "calendar" | "data" | "weekly" | "window" | "tawi" | "receipt" | "quota" | "loan" | "pay" | "training" | "work" | "brief" | "test";
+export type NoteKind = "booked" | "cancelled" | "slot_open" | "changed" | "reminder" | "open_soon" | "proof" | "calendar" | "data" | "weekly" | "window" | "tawi" | "receipt" | "quota" | "loan" | "pay" | "training" | "work" | "brief" | "swap" | "test";
 /** หน้าที่เปิดเมื่อกด (guide = หน้าวิธีแชร์ปฏิทิน /guide · borrow = หน้าขอยืมของทีมอื่น · me = หน้าแรกของ Mc / Admin) */
-export type NotePage = "home" | "me" | "owner" | "mc" | "admin" | "proof" | "guide" | "equipment" | "borrow" | "stats" | "trend" | "frames";
+export type NotePage = "home" | "me" | "owner" | "mc" | "admin" | "proof" | "guide" | "equipment" | "borrow" | "stats" | "trend" | "frames" | "claim";
 export type Note = { kind: NoteKind; title: string; body: string; page?: NotePage | null; dedupe?: string };
 type Side = "mc" | "admin";
 type Table = "mc_slots" | "admin_slots";
@@ -356,6 +357,54 @@ export async function notifyCancelled(side: Side, name: string, actorEmail: stri
     return notifyMany(items);
   } catch (err) {
     console.error("แจ้งเตือนยกเลิกคิวไม่สำเร็จ:", err);
+    return 0;
+  }
+}
+
+/**
+ * ขอให้คนอื่นไลฟ์แทน (src/lib/swaps-db.ts · คิว Mc)
+ *   request → Mc ทีมเดียวกันที่จองหน้านั้นได้ · claim → Owner ฝั่ง Mc (รออนุมัติ) + คนขอ · unclaim → คนขอ · cancel → คนที่รับไว้
+ *   approve → คนขอ + คนรับ + Admin ของ slot · reject → คนขอ + คนรับ
+ */
+export async function notifySwap(event: "request" | "claim" | "unclaim" | "cancel" | "approve" | "reject", w: { slotId: number; from: number; to: number | null; note: string }) {
+  try {
+    const db = createAdminClient();
+    const [[s], { data: staff }] = await Promise.all([
+      slotsOf("mc", [w.slotId]), db.from("staff").select("id, name, email").in("id", [w.from, ...(w.to ? [w.to] : [])]),
+    ]);
+    if (!s) return 0;
+    const person = (id: number | null) => {
+      const p = (staff ?? []).find((x) => Number(x.id) === id);
+      return { name: p ? who("mc", p.name) : "Mc", email: cleanEmails([p?.email])[0] };
+    };
+    const from = person(w.from), to = person(w.to), text = slotText(s);
+    const items: (Note & { email: string })[] = [];
+    const add = (email: string | undefined, title: string, body: string, page: NotePage = "me") => {
+      if (email && !items.some((x) => x.email === email)) items.push({ email, kind: "swap", page, title, body });
+    };
+    if (event === "request") {
+      const reason = w.note ? `\nเหตุผล: ${w.note}` : "";
+      for (const p of await bookers(bookSideOf("mc", s))) if (p.id !== w.from) add(p.email, `มีคนขอให้ไลฟ์แทน: ${text}`, `${from.name} ขอให้คนอื่นไลฟ์แทน กดรับได้ที่หน้าแรก (Owner อนุมัติก่อนถึงได้คิว)${reason}`);
+    } else if (event === "claim") {
+      for (const email of await ownerEmails("mc", groupOfSlot("mc", s))) add(email, `รออนุมัติไลฟ์แทน: ${from.name} → ${to.name}`, `${text}\nอนุมัติได้ที่หน้าแรก`, "home");
+      add(from.email, `${to.name} รับไลฟ์แทนคุณแล้ว รอ Owner อนุมัติ`, `${text}\nก่อนอนุมัติ คิวนี้ยังเป็นของคุณ`);
+    } else if (event === "unclaim") {
+      add(from.email, `${to.name} เลิกรับไลฟ์แทน`, `${text}\nคิวยังเป็นของคุณ กำลังรอคนอื่นกดรับ`);
+    } else if (event === "cancel") {
+      add(to.email, `${from.name} เลิกขอให้ไลฟ์แทนแล้ว`, `${text}\nคุณไม่ต้องไลฟ์คิวนี้`);
+    } else if (event === "approve") {
+      add(to.email, `คุณได้คิวแทน ${from.name} แล้ว`, `${text}\nOwner อนุมัติแล้ว คิวขึ้นในตารางของฉัน`);
+      add(from.email, `อนุมัติแล้ว: ${to.name} ไลฟ์แทนคุณ`, `${text}\nคิวนี้ออกจากตารางของคุณแล้ว`);
+      const { data: pairs } = await db.from("admin_slots").select("admin_id").eq("platform", s.platform).eq("starts_at", s.starts_at).eq("ends_at", s.ends_at)
+        .eq("is_cancelled", false).not("admin_id", "is", null);
+      for (const email of (await emailsOf((pairs ?? []).map((p) => Number(p.admin_id)))).values()) add(email, `เปลี่ยน Mc ที่ไลฟ์คู่กับคุณเป็น ${to.name}`, `${text}\nเดิม ${from.name}`, "admin");
+    } else {
+      add(from.email, "Owner ไม่อนุมัติให้ไลฟ์แทน", `${text}\nคิวนี้ยังเป็นของคุณ ไลฟ์ไม่ได้ให้ติดต่อทีมงาน`);
+      add(to.email, `ไม่ต้องไลฟ์แทน ${from.name}`, `${text}\nOwner ไม่อนุมัติคำขอนี้`);
+    }
+    return notifyMany(items);
+  } catch (err) {
+    console.error("แจ้งเตือนไลฟ์แทนไม่สำเร็จ:", err);
     return 0;
   }
 }
