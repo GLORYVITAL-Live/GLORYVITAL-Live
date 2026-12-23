@@ -2,7 +2,7 @@
 //   เจ้าตัวกรอกชื่อ-นามสกุลจริง -> เทียบคีย์ชื่อ (tawiNameKey: ไม่สนคำนำหน้า / ช่องว่าง ตัวสะกดต้องตรง)
 //   กับคีย์ชื่อของใบที่ทีมงานจับคู่ให้คนนี้ · ตรง = จำคีย์นั้นไว้ (ใบที่ชื่อต่างไป = ต้องยืนยันใหม่)
 //   การกรอกชื่อไม่ทำให้ใบไหนถูกจับคู่ (กันกรอกชื่อเพื่อนแล้วได้ใบของเพื่อน)
-import { tawiNameKey } from "@/lib/tawi-name";
+import { companyShortName, tawiNameKey } from "@/lib/tawi-name";
 import type { ReceiptState, TawiVerifyState } from "@/lib/types";
 
 /** กรอกผิดได้กี่ครั้งต่อวัน (เวลาไทย) — กันเดาชื่อ */
@@ -67,6 +67,8 @@ export function checkTawiVerify(input: {
   if (!pending.size) return { status: "nothing" };
   const today = failsToday(input.dayFails, input.failedAt, input.now);
   if (today >= TAWI_VERIFY_MAX_FAILS) return { status: "locked" };
-  if (pending.has(key)) return { status: "ok", key, keys: [...new Set([...input.verifiedKeys, key])] };
+  // ชื่อบริษัท: กรอกเต็ม ("บริษัท ก ข จำกัด") หรือสั้น ("ก ข") ก็ได้
+  const hit = [key, tawiNameKey(companyShortName(name) ?? "")].find((k) => k.length >= 4 && pending.has(k));
+  if (hit) return { status: "ok", key: hit, keys: [...new Set([...input.verifiedKeys, hit])] };
   return { status: "mismatch", failsToday: today + 1, left: Math.max(0, TAWI_VERIFY_MAX_FAILS - today - 1) };
 }

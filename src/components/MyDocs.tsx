@@ -26,7 +26,7 @@ export function MyDocsPage() {
 
   return (
     <div className="space-y-3 pb-10">
-      <div className="rounded-xl bg-card empty:hidden"><MyTawi open /></div>
+      <div className="rounded-xl bg-card empty:hidden"><MyTawi open company /></div>
       {error ? (
         <StateBox title="โหลดสลิปโอนเงินไม่สำเร็จ" action={<Button variant="outline" onClick={() => setTick((n) => n + 1)}>ลองใหม่</Button>}>{error}</StateBox>
       ) : !slips ? <LoadingBlock />

@@ -78,3 +78,16 @@ describe("ดาวน์โหลดได้ไหม", () => {
     expect(tawiAccess({ ...doc, viewer: true, mine: true, verifiedKeys: [] })).toBe("ok");
   });
 });
+
+describe("ใบ 50 ทวิที่ออกในชื่อบริษัท", () => {
+  const input = { docKeys: ["ตัวอย่างอินโนเวชั่น"], verifiedKeys: [], dayFails: 0, failedAt: null };
+  test("กรอกชื่อเต็มหรือชื่อสั้นก็ผ่าน และจำคีย์ของใบ", () => {
+    for (const name of ["ตัวอย่าง อินโนเวชั่น", "บริษัท ตัวอย่าง อินโนเวชั่น จำกัด", "ตัวอย่าง อินโนเวชั่น จำกัด", "บจก.ตัวอย่าง อินโนเวชั่น", "บริษัท ตัวอย่าง อินโนเวชั่น จำกัด (สำนักงานใหญ่)"]) {
+      expect(checkTawiVerify({ ...input, name })).toEqual({ status: "ok", key: "ตัวอย่างอินโนเวชั่น", keys: ["ตัวอย่างอินโนเวชั่น"] });
+    }
+  });
+  test("บริษัทอื่น / ใส่แค่คำว่าบริษัทจำกัด ไม่ผ่าน", () => {
+    expect(checkTawiVerify({ ...input, name: "บริษัท อื่น อินโนเวชั่น จำกัด" }).status).toBe("mismatch");
+    expect(checkTawiVerify({ ...input, name: "บริษัท จำกัด" }).status).toBe("mismatch");
+  });
+});

@@ -23,9 +23,10 @@ const receiptUrl = (id: number) => `/api/receipts/file?id=${id}&inline=1`;
  *   ใบที่ทีมงานจับคู่ให้แล้วแต่ยังไม่ยืนยัน = กรอกชื่อ-นามสกุลจริงยืนยันตัวตนก่อน (ครั้งเดียว — ใบที่ชื่อต่างไปต้องยืนยันใหม่)
  *   เดือนที่บังคับ (ตั้งแต่ receiptFrom) = ส่งเอกสารยืนยันการรับเงินของเดือนนั้นก่อน (ส่งแล้วโหลดได้ทันที · ไม่ผ่าน = ส่งใหม่)
  *     ส่งได้เลย ไม่ต้องรอยืนยันตัวตน · เดือนที่ใบยังไม่เข้าระบบ = ส่งไว้ก่อนได้ (EarlyReceipts) พอใบเข้าระบบดาวน์โหลดได้เลย
+ *   company = บัญชีดูเอกสารอย่างเดียว ใบอาจออกในชื่อบริษัท (คำแนะนำในช่องกรอกจึงต่างไป)
  *   ยังไม่มีใบ = แค่บอกว่ายังไม่มี (การกรอกชื่อไม่จับคู่ใบให้) · ยังไม่ได้รัน SQL = ไม่แสดง
  */
-export function MyTawi({ open }: { open: boolean }) {
+export function MyTawi({ open, company = false }: { open: boolean; company?: boolean }) {
   const toast = useToast();
   const [data, setData] = useState<MyTawiData | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -159,13 +160,13 @@ export function MyTawi({ open }: { open: boolean }) {
         ) : (
           <form onSubmit={verify} className="mt-2 space-y-1.5">
             <label htmlFor="tawi-verify-name" className="block text-xs leading-snug font-semibold">
-              {verifiedSome ? "ใบใหม่ต้องยืนยันตัวตนอีกครั้ง: " : ""}กรอกชื่อ-นามสกุลจริง (ตามบัตรประชาชน) เพื่อยืนยันตัวตนก่อนดาวน์โหลด
+              {verifiedSome ? "ใบใหม่ต้องยืนยันตัวตนอีกครั้ง: " : ""}{company ? "กรอกชื่อบริษัท (หรือชื่อ-นามสกุลจริง ถ้าใบออกในชื่อบุคคล)" : "กรอกชื่อ-นามสกุลจริง (ตามบัตรประชาชน)"} เพื่อยืนยันตัวตนก่อนดาวน์โหลด
             </label>
             <div className="flex gap-2">
               <Input
-                id="tawi-verify-name" value={name} maxLength={120} autoComplete="name"
+                id="tawi-verify-name" value={name} maxLength={120} autoComplete={company ? "organization" : "name"}
                 onChange={(e) => { setName(e.target.value); setError(""); }}
-                placeholder="เช่น สมใจ ใจดี" className="h-9 min-w-0 flex-1"
+                placeholder={company ? "เช่น บริษัท ตัวอย่าง จำกัด" : "เช่น สมใจ ใจดี"} className="h-9 min-w-0 flex-1"
                 aria-invalid={!!error} aria-describedby={error ? "tawi-verify-error" : "tawi-verify-help"}
               />
               <Button type="submit" className="h-9 shrink-0" disabled={saving || name.trim().length < 4}>
@@ -176,7 +177,7 @@ export function MyTawi({ open }: { open: boolean }) {
               <p id="tawi-verify-error" role="alert" className="text-xs leading-relaxed text-destructive">{error}</p>
             ) : (
               <p id="tawi-verify-help" className="text-[11px] leading-relaxed text-muted-foreground">
-                ไม่ต้องใส่ นาย / นางสาว · ตัวสะกดต้องตรงกับในเอกสาร · ยืนยันครั้งเดียว ครั้งหน้าดาวน์โหลดได้เลย
+                {company ? "ใส่ บริษัท / จำกัด หรือไม่ใส่ก็ได้" : "ไม่ต้องใส่ นาย / นางสาว"} · ตัวสะกดต้องตรงกับในเอกสาร · ยืนยันครั้งเดียว ครั้งหน้าดาวน์โหลดได้เลย
               </p>
             )}
           </form>

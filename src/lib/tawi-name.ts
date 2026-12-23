@@ -121,6 +121,16 @@ export function parseTawiFile(fileName: string, folder: string, opts: { now?: nu
 /** ชื่อนิติบุคคล */
 export const isCompany = (name: string) => /^(บริษัท|บจก\.?|ห้างหุ้นส่วน|หจก\.?)|(จำกัด|\(มหาชน\)|co\.,?\s*ltd\.?|company limited)$/i.test(name.trim());
 
+/**
+ * ชื่อนิติบุคคลแบบไม่มีคำนำหน้า / ลงท้าย ("บริษัท ก ข จำกัด (มหาชน)" = "ก ข") · ไม่ใช่นิติบุคคล = null
+ *   ไฟล์ใบ 50 ทวิบางใบตั้งชื่อบริษัทแบบสั้น แต่เจ้าตัวกรอกชื่อเต็ม
+ */
+export function companyShortName(name: string) {
+  const s = cleanRealName(name);
+  if (!isCompany(s)) return null;
+  return s.replace(/^(บริษัท|บจก\.?|ห้างหุ้นส่วน(จำกัด|สามัญ)?|หจก\.?)\s*/i, "").replace(/[\s,]*(จำกัด|co\.,?\s*ltd\.?|company limited)$/i, "").trim();
+}
+
 /** คำค้นโฟลเดอร์ทีมในโฟลเดอร์ของทีมบัญชี (ไม่ได้ตั้ง settings.tawi_team_keyword) */
 export const TAWI_TEAM_KEYWORD = "WHT_LIVE";
 /** ชื่อโฟลเดอร์ทีมตรงคำค้นไหม · ไม่สนตัวพิมพ์ / เว้นวรรค / _ / - / . (เช่น "WHT_LIVE 10.2026" / "WHT LIVE") */

@@ -46,7 +46,7 @@ export async function POST(request: Request) {
 
   switch (res.status) {
     case "updating": return fail(TAWI_UPDATING, 503);
-    case "invalid": return fail("กรุณาใส่ชื่อ-นามสกุลจริงให้ครบ (ตามบัตรประชาชน)");
+    case "invalid": return fail(r.me.docs?.length ? "กรุณาใส่ชื่อให้ครบ (ชื่อบริษัท หรือชื่อ-นามสกุลจริง)" : "กรุณาใส่ชื่อ-นามสกุลจริงให้ครบ (ตามบัตรประชาชน)");
     case "nothing": return ok({ ...(await myTawi(r.me.email)), message: "ไม่มีใบ 50 ทวิที่รอยืนยัน" });
     case "locked":
       return fail(`กรอกชื่อไม่ตรงครบ ${TAWI_VERIFY_MAX_FAILS} ครั้งแล้ววันนี้ ลองใหม่พรุ่งนี้ หรือแจ้งแอดมิน`, 429);
