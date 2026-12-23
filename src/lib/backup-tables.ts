@@ -11,7 +11,7 @@ export const BACKUP_TABLES: Record<string, readonly string[]> = {
   // เงิน: ค่าจ้างรายเดือน / ปิดรอบ / บันทึกการโอน / สลิป / Forecast
   pay_docs: ["email"], pay_periods: ["id"], pay_month_rates: ["staff_id", "month"], pay_payments: ["id"], pay_slips: ["id"], cost_forecasts: ["month"],
   // ใบ 50 ทวิ + เอกสารยืนยันการรับเงิน (ไฟล์อยู่ใน Drive แล้ว เก็บแค่ข้อมูล)
-  tawi_docs: ["id"], pay_receipts: ["id"], receipt_files: ["id"],
+  tawi_docs: ["id"], pay_receipts: ["id"], receipt_files: ["id"], mcn_receipts: ["id"],
   // ใบเบิกประจำเดือน (รูปบิลสำรองแยก: BACKUP_BUCKETS)
   claim_months: ["month"], claim_rides: ["id"], claim_receipts: ["id"],
   equipment: ["id"], equipment_loans: ["id"], equipment_loan_items: ["loan_id", "equipment_id"],

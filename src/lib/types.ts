@@ -577,6 +577,11 @@ export type PaymentView = { id: number; amount: number; paidOn: string; note: st
 
 /** สลิปโอนเงินของฉัน (จากโฟลเดอร์ Slip ใน Drive) label = "รอบ 2 ต.ค. 69" · group = "MC LIVESTREAM Tiktok" */
 export type MySlip = { id: number; label: string; group: string };
+/** ใบเสร็จรับเงินของ MCN ที่ส่งในเว็บ แยกตามเดือนของรอบเบิก (ใหม่ก่อน) · ready false = ยังไม่เปิดรับ */
+export type McnReceipts = {
+  ready: boolean;
+  months: { month: string; rounds: string[]; files: { id: number; name: string; uploadedAt: string }[] }[];
+};
 /** หน้า Owner: สลิปของฝั่งที่จัดการได้ (who = ชื่อคนที่จับคู่ · by = ระบบ / Owner เลือก · null = ยังไม่จับคู่) */
 export type OwnerSlip = {
   id: number; round: string; label: string; role: "mc" | "admin"; group: string; fileName: string;

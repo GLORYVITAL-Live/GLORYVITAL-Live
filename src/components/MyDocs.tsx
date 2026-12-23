@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { McnReceipts } from "@/components/McnReceipts";
 import { MySlips } from "@/components/MySlips";
 import { MyTawi } from "@/components/MyTawi";
 import { LoadingBlock, StateBox, api } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import type { MySlip } from "@/lib/types";
 
-/** หน้า "เอกสารของฉัน" ของบัญชีดูเอกสารอย่างเดียว: ใบ 50 ทวิ + สลิปโอนเงิน (กล่องเดียวกับในตารางของฉัน) */
+/** หน้า "เอกสารของฉัน" ของบัญชีดูเอกสารอย่างเดียว: ใบ 50 ทวิ + สลิปโอนเงิน (กล่องเดียวกับในตารางของฉัน) + ส่งใบเสร็จของ MCN */
 export function MyDocsPage() {
   const [slips, setSlips] = useState<MySlip[] | null>(null);
   const [error, setError] = useState("");
@@ -31,6 +32,7 @@ export function MyDocsPage() {
       ) : !slips ? <LoadingBlock />
         : slips.length ? <div className="rounded-xl bg-card"><MySlips slips={slips} /></div>
           : <StateBox title="ยังไม่มีสลิปโอนเงิน">เมื่อทีมงานอัปโหลดสลิปของคุณ จะขึ้นที่หน้านี้</StateBox>}
+      <div className="rounded-xl bg-card empty:hidden"><McnReceipts /></div>
     </div>
   );
 }
