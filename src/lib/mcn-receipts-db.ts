@@ -3,9 +3,11 @@ import { Readable } from "stream";
 import { driveClient, driveError, driveNotFound, folder } from "@/lib/drive";
 import { withSyncLock } from "@/lib/lock";
 import { MCN_MAX_FILES, findMcnFolder, mcnFileName, mcnFolderName, mcnMonths } from "@/lib/mcn-receipts";
+import { notify } from "@/lib/notifications";
 import { receiptExt } from "@/lib/receipts";
 import { slipRoundLabel } from "@/lib/slips";
 import { createAdminClient } from "@/lib/supabase/server";
+import { tawiMonthLabel } from "@/lib/tawi-name";
 import type { McnReceipts } from "@/lib/types";
 
 /**
@@ -46,7 +48,7 @@ export async function myMcnReceipts(p: McnPerson): Promise<McnReceipts> {
   };
 }
 
-/** ส่งใบเสร็จ 1 ไฟล์เข้าเดือนของรอบเบิก (ตรวจชนิด / ขนาดมาแล้ว) */
+/** ส่งใบเสร็จ 1 ไฟล์เข้าเดือนของรอบเบิก (ตรวจชนิด / ขนาดมาแล้ว) คืนชื่อไฟล์ + โฟลเดอร์ใน Drive */
 export async function addMcnReceipt(p: McnPerson, month: string, bytes: Uint8Array, mime: string, original: string) {
   const db = createAdminClient();
   const { data: cfg, error: cfgErr } = await db.from("settings").select("mcn_docs_folder").eq("id", 1).maybeSingle();
@@ -63,7 +65,7 @@ export async function addMcnReceipt(p: McnPerson, month: string, bytes: Uint8Arr
     if (cur.length >= MCN_MAX_FILES) throw new Error(`รอบเดือนนี้ส่งครบ ${MCN_MAX_FILES} ไฟล์แล้ว ลบไฟล์ที่ไม่ใช้ก่อน`);
     if (cur.some((r) => r.file_name === name && r.size === bytes.byteLength)) throw new Error("ส่งไฟล์นี้ไปแล้ว");
     const drive = driveClient();
-    let fileId: string;
+    let fileId: string, folderName: string;
     try {
       const year = await folder(drive, month.slice(0, 4), root, new Map());
       const { data } = await drive.files.list({
@@ -71,6 +73,7 @@ export async function addMcnReceipt(p: McnPerson, month: string, bytes: Uint8Arr
         fields: "files(id, name)", orderBy: "name", pageSize: 200, supportsAllDrives: true, includeItemsFromAllDrives: true,
       });
       const hit = findMcnFolder((data.files ?? []).map((f) => ({ id: f.id!, name: f.name ?? "" })), month);
+      folderName = hit?.name ?? mcnFolderName(month);
       const parent = hit?.id ?? (await drive.files.create({ requestBody: { name: mcnFolderName(month), mimeType: FOLDER, parents: [year] }, fields: "id" })).data.id!;
       fileId = (await drive.files.create({
         requestBody: { name, parents: [parent] }, media: { mimeType: mime, body: Readable.from(Buffer.from(bytes)) }, fields: "id",
@@ -78,16 +81,28 @@ export async function addMcnReceipt(p: McnPerson, month: string, bytes: Uint8Arr
     } catch (err) {
       throw driveFail(err);
     }
-    const { error: insErr } = await db.from("mcn_receipts").insert({
+    const { data: row, error: insErr } = await db.from("mcn_receipts").insert({
       email: p.email, staff_id: p.staffId, month, drive_file_id: fileId, file_name: name, mime, size: bytes.byteLength,
-    });
+    }).select("id").single();
     if (insErr) {
       await drive.files.update({ fileId, requestBody: { trashed: true } }).catch(() => undefined);
       throw dbError(insErr.message);
     }
-    return true;
+    return { id: Number(row.id), name, path: `${month.slice(0, 4)} > ${folderName}` };
   }, 15_000);
   if (!done) throw new Error("ระบบกำลังส่งไฟล์อื่นอยู่ ลองใหม่อีกครั้ง");
+  return done;
+}
+
+/** แจ้ง Owner ที่ดูทั้ง MCN และเอกสารทำเบิกได้ (ผู้ใช้ขอ 2026-12-23) ว่ามีใบเสร็จใหม่ · ไฟล์ละครั้ง */
+export async function notifyMcnReceipt(p: McnPerson, month: string, f: { id: number; name: string; path: string }) {
+  const { data } = await createAdminClient().from("staff").select("email")
+    .eq("role", "owner").eq("can_view_mcn", true).eq("can_view_pay_docs", true).not("email", "is", null);
+  await notify((data ?? []).map((s) => s.email as string), {
+    kind: "receipt", page: "owner", dedupe: `mcn-receipt:${f.id}`,
+    title: `${p.name} ส่งใบเสร็จรับเงิน เดือน ${tawiMonthLabel(month)}`,
+    body: `${f.name}\nดูไฟล์ใน Google Drive: เอกสารทำเบิก McN > ${f.path}`,
+  });
 }
 
 /** ใบเสร็จของคนนี้ตาม id (ไม่ใช่ของตัวเอง / ไม่มี = null) */

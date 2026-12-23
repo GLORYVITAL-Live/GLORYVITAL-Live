@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { fail, ok, requireMe } from "@/lib/api";
 import { docsPerson } from "@/lib/auth";
-import { MCN_SQL, addMcnReceipt, mcnReceiptOf, myMcnReceipts, removeMcnReceipt, type McnPerson } from "@/lib/mcn-receipts-db";
+import { MCN_SQL, addMcnReceipt, mcnReceiptOf, myMcnReceipts, notifyMcnReceipt, removeMcnReceipt, type McnPerson } from "@/lib/mcn-receipts-db";
 import { RECEIPT_MAX_BYTES, RECEIPT_TYPES, isMonth, sniffType } from "@/lib/receipts";
 import { createAdminClient } from "@/lib/supabase/server";
 import { tawiMonthLabel } from "@/lib/tawi-name";
@@ -9,7 +9,7 @@ import type { McnReceipts, Me } from "@/lib/types";
 
 // ใบเสร็จรับเงินของ MCN (เฉพาะบัญชีดูเอกสารอย่างเดียว ของตัวเองเท่านั้น · ไม่บังคับส่ง)
 //   GET     เดือนของรอบเบิก + ไฟล์ที่ส่งแล้ว
-//   POST    multipart { month: "YYYY-MM", file: รูป / PDF ไม่เกิน 4 MB } -> Google Drive โฟลเดอร์ MCN ของเดือนนั้น
+//   POST    multipart { month: "YYYY-MM", file: รูป / PDF ไม่เกิน 4 MB } -> Google Drive โฟลเดอร์ MCN ของเดือนนั้น + แจ้ง Owner
 //   DELETE  { id } ลบไฟล์ที่ส่งผิด (ลงถังขยะใน Drive)
 export const maxDuration = 60;
 
@@ -51,7 +51,8 @@ export async function POST(request: Request) {
   const type = sniffType(bytes);
   if (!RECEIPT_TYPES.includes(type)) return fail("รองรับเฉพาะรูป JPG / PNG / WebP หรือไฟล์ PDF");
   try {
-    await addMcnReceipt(r.p, month, bytes, type, file.name);
+    const sent = await addMcnReceipt(r.p, month, bytes, type, file.name);
+    after(() => notifyMcnReceipt(r.p, month, sent));
   } catch (err) {
     return failed(err);
   }
