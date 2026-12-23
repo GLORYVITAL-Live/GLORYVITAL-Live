@@ -1232,7 +1232,7 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
             </div>
             <span className="mt-1 block text-xs text-muted-foreground">
               {!teamReady ? "ต้องรัน SQL 20261031000000_live_platform ใน Supabase ก่อน"
-                : noLive ? `เข้าเว็บแล้วเห็นแค่ "เอกสารของฉัน": สลิปโอนเงิน + ใบ 50 ทวิ · จองคิวไม่ได้ ไม่เห็นตาราง / เฟรม / เทรนนิ่ง และไม่ได้รับแจ้งเตือน slot ว่าง${person?.upcoming ? ` · ยังมีคิวข้างหน้า ${person.upcoming} คิว เจ้าตัวจะไม่เห็นในเว็บ` : ""}`
+                : noLive ? `เข้าเว็บแล้วเห็นแค่ "เอกสารของฉัน": สลิปโอนเงิน + ใบ 50 ทวิ (ไม่ต้องส่งเอกสารรับเงิน) · จองคิวไม่ได้ ไม่เห็นตาราง / เฟรม / เทรนนิ่ง และไม่ได้รับแจ้งเตือน slot ว่าง${person?.upcoming ? ` · ยังมีคิวข้างหน้า ${person.upcoming} คิว เจ้าตัวจะไม่เห็นในเว็บ` : ""}`
                 : liveTeam === "both" ? "เห็น / จองได้ทั้งคิว TikTok และคิว Shopee (สลับหน้าที่หน้าจอง) · ได้รับแจ้งเตือน slot ว่างของทั้งสองคิว"
                   : liveTeam === "shopee" ? (role === "mc"
                     ? "เห็น / จองเฉพาะคิว Shopee · ไม่เห็นคิว TikTok · ยังเปิด \"ตารางของฉัน\" (ใบ 50 ทวิ / เอกสารทำเบิก) ได้ตามปกติ"

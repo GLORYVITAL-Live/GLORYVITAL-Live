@@ -22,6 +22,15 @@ export const canTiktok = (team: unknown) => ["tiktok", "both"].includes(liveTeam
 export const canShopee = (team: unknown) => ["shopee", "both"].includes(liveTeamOf(team));
 /** บัญชีดูเอกสารอย่างเดียว (ไม่มีคิวไลฟ์) */
 export const docsOnly = (team: unknown) => liveTeamOf(team) === "none";
+/** อีเมลของบัญชีดูเอกสารอย่างเดียว: ทุกแถว Mc / Admin ของอีเมลนั้นไม่มีคิวไลฟ์ (มีแถวที่ยังไลฟ์ = ไม่นับ) */
+export function docsOnlyEmails(rows: { email?: string | null; live_platform?: unknown }[]) {
+  const all = new Map<string, boolean>();
+  for (const r of rows) {
+    const e = r.email?.trim().toLowerCase();
+    if (e) all.set(e, (all.get(e) ?? true) && docsOnly(r.live_platform));
+  }
+  return new Set([...all].filter(([, only]) => only).map(([e]) => e));
+}
 /** ทีมนี้ใช้หน้าจองนี้ได้ไหม */
 export const onBoard = (team: unknown, board: Board) => (board === "shopee" ? canShopee(team) : canTiktok(team));
 

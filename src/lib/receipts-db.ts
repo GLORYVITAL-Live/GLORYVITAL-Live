@@ -13,7 +13,7 @@ import {
   roundDateText, shiftMonth,
 } from "@/lib/receipts";
 import { docsCan, type DocsScope } from "@/lib/pay-docs-db";
-import { MINE_PLACE } from "@/lib/live-team";
+import { MINE_PLACE, docsOnly, docsOnlyEmails } from "@/lib/live-team";
 import { createAdminClient } from "@/lib/supabase/server";
 import { tawiMonthLabel, tawiNameKey } from "@/lib/tawi-name";
 import type {
@@ -87,6 +87,18 @@ async function hasSource(db: Db) {
   return !error;
 }
 
+/**
+ * บัญชีดูเอกสารอย่างเดียว (ทีมไลฟ์ 'none' เช่น คนรับเงินของ MCN) ไม่ต้องส่งเอกสารรับเงิน (ผู้ใช้ขอ 2026-12-23)
+ *   ดาวน์โหลดใบ 50 ทวิได้หลังยืนยันชื่อ · ไม่เตือน ไม่นับเป็นคนค้างส่ง · อ่านไม่ได้ = ว่าง (บังคับตามเดิม)
+ */
+async function exemptEmails(db: Db, emails: string[]) {
+  if (!emails.length) return new Set<string>();
+  const { data } = await db.from("staff").select("email, live_platform").in("role", ["mc", "admin"]).in("email", [...new Set(emails.map(norm))]);
+  return docsOnlyEmails(data ?? []);
+}
+/** รายชื่อนี้ไม่ต้องส่งเอกสารรับเงิน (exempt = docsOnlyEmails ของรายชื่อทั้งหมด) */
+const noReceipt = (s: StaffLite, exempt: Set<string>) => (s.email?.trim() ? exempt.has(norm(s.email)) : docsOnly(s.live_platform));
+
 /** เอกสารรับเงินของอีเมลนี้ (ใหม่ก่อน) + เดือนเริ่มบังคับ · ยังไม่ได้รัน SQL / อ่านไม่ได้ = ไม่บังคับ (ไม่ล็อกใบ 50 ทวิเพราะระบบนี้) */
 export async function myReceipts(email: string): Promise<{ requiredFrom: string | null; rows: ReceiptRow[] }> {
   const db = createAdminClient();
@@ -94,7 +106,8 @@ export async function myReceipts(email: string): Promise<{ requiredFrom: string 
   if (!cfg.ready) return { requiredFrom: null, rows: [] };
   const { data, error } = await db.from("pay_receipts").select("*").eq("email", norm(email)).order("month", { ascending: false });
   if (error) return { requiredFrom: null, rows: [] };
-  return { requiredFrom: cfg.requiredFrom, rows: (data ?? []) as ReceiptRow[] };
+  const exempt = await exemptEmails(db, [email]);
+  return { requiredFrom: exempt.size ? null : cfg.requiredFrom, rows: (data ?? []) as ReceiptRow[] };
 }
 
 /**
@@ -105,7 +118,9 @@ export async function receiptGaps(want: { email: string; month: string }[]) {
   const out = new Map<string, Set<string>>();
   const db = createAdminClient();
   const cfg = await loadConfig(db);
-  const need = want.filter((w) => receiptState(w.month, cfg.requiredFrom) !== "none");
+  const due = want.filter((w) => receiptState(w.month, cfg.requiredFrom) !== "none");
+  const exempt = await exemptEmails(db, due.map((w) => w.email));
+  const need = due.filter((w) => !exempt.has(norm(w.email)));
   if (!need.length) return out;
   const { data, error } = await db.from("pay_receipts").select("email, month, status")
     .in("email", [...new Set(need.map((w) => norm(w.email)))]).eq("status", "ok");
@@ -169,6 +184,7 @@ export async function receiptPending(scope: DocsScope): Promise<HomeReceipts | n
   ]);
   if (tawi.error || receipts.error) return null;
   const byId = new Map(staff.map((s) => [s.id, s]));
+  const exempt = docsOnlyEmails(staff);
   const status = new Map(receipts.rows.map((r) => [`e:${norm(r.email)}|${r.month}`, r.status]));
   const drive = new Set(files.rows.flatMap((f) => {
     const s = byId.get(Number(f.staff_id));
@@ -177,7 +193,7 @@ export async function receiptPending(scope: DocsScope): Promise<HomeReceipts | n
   const people = new Map<string, HomeReceipts["people"][number]>();
   for (const t of tawi.rows) {
     const s = byId.get(Number(t.staff_id));
-    if (!s || !docsCan(scope, s.role)) continue; // เฉพาะคนฝั่งที่ดูเอกสารได้
+    if (!s || !docsCan(scope, s.role) || noReceipt(s, exempt)) continue; // เฉพาะคนฝั่งที่ดูเอกสารได้
     const k = personOf(s), st = status.get(`${k}|${t.month}`);
     if (st === "ok" || (!st && drive.has(`${k}|${t.month}`))) continue;
     const p = people.get(k) ?? { label: label(s), hasEmail: !!s.email?.trim(), shopee: s.live_platform === "shopee", months: [], rejected: [] };
@@ -194,7 +210,7 @@ export async function receiptPending(scope: DocsScope): Promise<HomeReceipts | n
 export async function receiptStateOf(email: string, month: string): Promise<ReceiptState> {
   const db = createAdminClient();
   const cfg = await loadConfig(db);
-  if (receiptState(month, cfg.requiredFrom) === "none") return "none";
+  if (receiptState(month, cfg.requiredFrom) === "none" || (await exemptEmails(db, [email])).size) return "none";
   const { data, error } = await db.from("pay_receipts").select("status").eq("email", norm(email)).eq("month", month).maybeSingle();
   if (error) return "none";
   return receiptState(month, cfg.requiredFrom, data as { status: string } | null);
@@ -484,10 +500,11 @@ export async function ownerReceipts(month: string | null, scope: DocsScope): Pro
   }
 
   // เดือน -> คนที่ต้องส่ง (ชื่อตามรายชื่อที่ใบ 50 ทวิจับคู่ไว้)
+  const exempt = docsOnlyEmails(allStaff);
   const required = new Map<string, Map<string, StaffLite>>();
   for (const t of tawi.rows) {
     const s = byId.get(Number(t.staff_id));
-    if (!s) continue;
+    if (!s || noReceipt(s, exempt)) continue;
     const m = required.get(t.month) ?? new Map<string, StaffLite>();
     if (!m.has(personOf(s))) m.set(personOf(s), s);
     required.set(t.month, m);

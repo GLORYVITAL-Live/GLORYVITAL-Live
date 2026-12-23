@@ -38,11 +38,12 @@ export async function GET(request: Request) {
     const scope = await payDocsScope(r.me);
     if (doc.ownerRole ? docsCan(scope, doc.ownerRole) : scope.mc || scope.admin) access = "ok";
   }
+  const place = r.me.docs?.length ? 'หน้า "เอกสารของฉัน"' : '"ตารางของฉัน"';
   if (access === "forbidden") return fail("ไม่มีสิทธิ์เปิดไฟล์นี้", 403);
   if (access === "updating") return fail(TAWI_UPDATING, 503);
-  if (access === "verify") return fail('ยืนยันตัวตนก่อนดาวน์โหลด: กรอกชื่อ-นามสกุลจริงที่ "ตารางของฉัน"', 403);
-  if (access === "receipt") return fail('ส่งเอกสารยืนยันการรับเงินของเดือนนี้ก่อนดาวน์โหลด ที่ "ตารางของฉัน"', 403);
-  if (access === "rejected") return fail('เอกสารรับเงินของเดือนนี้ไม่ผ่าน ส่งใหม่ที่ "ตารางของฉัน" ก่อนดาวน์โหลด', 403);
+  if (access === "verify") return fail(`ยืนยันตัวตนก่อนดาวน์โหลด: กรอกชื่อ-นามสกุลจริงที่ ${place}`, 403);
+  if (access === "receipt") return fail(`ส่งเอกสารยืนยันการรับเงินของเดือนนี้ก่อนดาวน์โหลด ที่ ${place}`, 403);
+  if (access === "rejected") return fail(`เอกสารรับเงินของเดือนนี้ไม่ผ่าน ส่งใหม่ที่ ${place} ก่อนดาวน์โหลด`, 403);
 
   let bytes: Uint8Array;
   try {

@@ -1,11 +1,12 @@
 import { fail, ok, requireMe, requireOwner } from "@/lib/api";
+import { isStaff } from "@/lib/auth";
 import { bookingLimits, getSettings } from "@/lib/data";
 import { cleanTiers } from "@/lib/pay";
 import { defaultRules, splitRules } from "@/lib/rules";
 import { createAdminClient } from "@/lib/supabase/server";
 
 // กฎการทำงาน ส่วน "อื่นๆ" (?role=mc | admin)
-//   GET  ทุกคนที่ login แล้ว: รายการข้อ (ยังไม่เคยแก้ = ข้อความเริ่มต้น)
+//   GET  ทุกคนที่ login แล้ว (ไม่รวมบัญชีดูเอกสารอย่างเดียว): รายการข้อ (ยังไม่เคยแก้ = ข้อความเริ่มต้น)
 //   PUT  Owner ที่มีสิทธิ์ฝั่งนั้น: { role, text } หนึ่งบรรทัด = หนึ่งข้อ / ว่าง = กลับไปใช้ข้อความเริ่มต้น
 
 type RuleRole = "mc" | "admin";
@@ -14,6 +15,7 @@ const MAX_LEN = 4000;
 export async function GET(request: Request) {
   const r = await requireMe();
   if ("res" in r) return r.res;
+  if (r.me.docs?.length && !isStaff(r.me)) return fail("บัญชีนี้ดูได้เฉพาะเอกสารของตัวเอง", 403);
   const role = new URL(request.url).searchParams.get("role");
   if (role !== "mc" && role !== "admin") return fail("ไม่รู้จักบทบาทนี้");
   const s = await getSettings();

@@ -1,6 +1,6 @@
 // เทสทีมไลฟ์ tiktok / shopee / both (bun test)
 import { expect, test } from "bun:test";
-import { boardsOf, canShopee, canTiktok, docsOnly, liveTeamLabel, liveTeamOf, shopeeCrew, tiktokOnly, withLiveTeam } from "@/lib/live-team";
+import { boardsOf, canShopee, canTiktok, docsOnly, docsOnlyEmails, liveTeamLabel, liveTeamOf, shopeeCrew, tiktokOnly, withLiveTeam } from "@/lib/live-team";
 import { staffChangeText } from "@/lib/staff-history";
 import type { Me } from "@/lib/types";
 
@@ -79,4 +79,12 @@ test("ไม่มีคิวไลฟ์ (none) = ดูเอกสารอ�
   expect(boardsOf({ ...base, mc: { id: 1, name: "A", platform: "none" } }, "mc")).toEqual([]);
   expect(boardsOf({ ...base, admin: { id: 1, name: "A", isExtra: true, platform: "none" } }, "admin")).toEqual([]);
   expect(staffChangeText({ live_platform: "tiktok" }, { live_platform: "none" })).toBe("ทีมไลฟ์ TikTok → ดูเอกสารอย่างเดียว");
+});
+
+test("อีเมลดูเอกสารอย่างเดียว: ทุกแถวต้องไม่มีคิวไลฟ์", () => {
+  expect([...docsOnlyEmails([
+    { email: " A@x.com ", live_platform: "none" }, { email: "a@x.com", live_platform: "none" },
+    { email: "b@x.com", live_platform: "none" }, { email: "b@x.com", live_platform: "tiktok" },
+    { email: "c@x.com" }, { email: null, live_platform: "none" },
+  ])]).toEqual(["a@x.com"]);
 });
