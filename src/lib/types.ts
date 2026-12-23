@@ -13,6 +13,11 @@ export type Me = {
   /** platform = ทีมไลฟ์ (tiktok / shopee / both = หน้าจองคิว TikTok / Shopee ที่ใช้ได้) — src/lib/live-team.ts */
   mc: { id: number; name: string; platform: LiveTeam } | null;
   admin: { id: number; name: string; isExtra: boolean; platform: LiveTeam } | null;
+  /**
+   * บัญชีดูเอกสารอย่างเดียว (staff.live_platform = 'none'): รายชื่อ Mc / Admin ของอีเมลนี้ที่ไม่มีคิวไลฟ์
+   *   เห็นแค่หน้า "เอกสารของฉัน" · mc / admin เป็น null หน้าและ API ของ Mc / Admin จึงปิดเองทั้งหมด
+   */
+  docs?: { id: number; name: string; role: "mc" | "admin" }[];
   /** mc / admin = สิทธิ์จัดการฝั่งนั้น (ติ๊กทั้งคู่ = จัดการได้ทั้งหมด รวมถึงรายชื่อ Owner) */
   /** proofs = จัดการหลักฐานไลฟ์ทุก slot (Owner ที่ติ๊ก Mc มีสิทธิ์นี้อยู่แล้ว) */
   /** analytics = เข้าหน้า Data analytics (สถิติไลฟ์) ได้ */

@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { fail, ok, requireMe } from "@/lib/api";
+import { docsPerson } from "@/lib/auth";
 import { RECEIPT_MAX_BYTES, RECEIPT_TYPES, isMonth, sniffType } from "@/lib/receipts";
 import { RECEIPT_SQL, myReceipts, receiptView, saveReceipt } from "@/lib/receipts-db";
 import { createAdminClient } from "@/lib/supabase/server";
@@ -17,8 +18,9 @@ export const maxDuration = 60;
 async function requireCrew() {
   const r = await requireMe();
   if ("res" in r) return r;
-  if (!r.me.mc && !r.me.admin) return { res: fail("ส่งเอกสารรับเงินได้เฉพาะบัญชี Mc / Admin", 403) };
-  return r;
+  const person = docsPerson(r.me);
+  if (!person) return { res: fail("ส่งเอกสารรับเงินได้เฉพาะบัญชี Mc / Admin", 403) };
+  return { ...r, person };
 }
 
 export async function GET() {
@@ -52,7 +54,7 @@ export async function POST(request: Request) {
   // บันทึกไว้ให้ทีมงานตรวจย้อนหลังได้
   after(async () => {
     await createAdminClient().from("booking_logs").insert({
-      email: r.me.email, role: r.me.mc ? "Mc" : "Admin", name: res.label,
+      email: r.me.email, role: r.person.role, name: res.label,
       action: `${res.replaced ? "ส่งใหม่" : "ส่ง"}เอกสารรับเงิน ${tawiMonthLabel(month)}`, result: "สำเร็จ",
     });
   });

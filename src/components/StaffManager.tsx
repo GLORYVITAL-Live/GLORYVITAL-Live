@@ -21,7 +21,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { fmtMonthShort, money, monthKey } from "@/lib/format";
 import { parseTierHours, tiersLabel, TRAVEL_END } from "@/lib/pay";
-import { canShopee, canTiktok, liveTeamLabel, type LiveTeam } from "@/lib/live-team";
+import { canShopee, canTiktok, docsOnly, liveTeamLabel, type LiveTeam } from "@/lib/live-team";
 import { useLocal, writeLocal } from "@/lib/hooks";
 import { isTestAccount } from "@/lib/staff-check";
 import type { CommitTier, OwnerScope } from "@/lib/types";
@@ -205,8 +205,8 @@ export function StaffManager({ scope, canGrantPlan = false }: { scope: OwnerScop
   const [editing, setEditing] = useState<Person | "new" | null>(null);
   const reload = () => setTick((n) => n + 1);
   const team: McTeam = useLocal(MC_TEAM_KEY) === "shopee" ? "shopee" : "tiktok";
-  const inTeam = (p: Pick<Person, "live_platform">, t: McTeam) => (t === "shopee" ? canShopee(p.live_platform) : canTiktok(p.live_platform));
-  /** คนที่แสดงในแท็บนี้: บทบาทนี้ (Mc = เฉพาะทีมที่เลือก · ทีม TikTok + Shopee อยู่ทั้งสองแท็บ) */
+  const inTeam = (p: Pick<Person, "live_platform">, t: McTeam) => (t === "shopee" ? canShopee(p.live_platform) : canTiktok(p.live_platform) || docsOnly(p.live_platform));
+  /** คนที่แสดงในแท็บนี้: บทบาทนี้ (Mc = เฉพาะทีมที่เลือก · ทีม TikTok + Shopee อยู่ทั้งสองแท็บ · ดูเอกสารอย่างเดียว อยู่แท็บ TikTok) */
   const inView = (p: Person) => p.role === role && (role !== "mc" || inTeam(p, team));
 
   useEffect(() => {
@@ -432,6 +432,11 @@ export function StaffManager({ scope, canGrantPlan = false }: { scope: OwnerScop
                   {p.can_manage_briefs ? <Badge className="bg-p2/15 text-[11px] text-p2">บรีฟแต่งตัว</Badge> : null}
                   {p.role === "borrower" && p.team_name ? <Badge variant="outline" className="text-[11px] text-muted-foreground">{p.team_name}</Badge> : null}
                   {p.role === "borrower" && p.can_view_work_rules ? <Badge variant="outline" className="text-[11px] text-muted-foreground">ดูเกณฑ์ทำงาน</Badge> : null}
+                  {docsOnly(p.live_platform) ? (
+                    <Badge variant="outline" className="text-[11px] text-muted-foreground" title="ไม่มีคิวไลฟ์ — เข้าเว็บแล้วเห็นแค่สลิปโอนเงินและใบ 50 ทวิ">
+                      {liveTeamLabel(p.live_platform)}
+                    </Badge>
+                  ) : null}
                   {p.live_platform === "shopee" || p.live_platform === "both" ? (
                     <Badge
                       className="bg-p1/15 text-[11px] text-p1"
@@ -736,7 +741,9 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
   // ทีมไลฟ์: ติ๊ก TikTok / Shopee (ติ๊กทั้งคู่ = จองได้ทั้งสองหน้า · ต้องติ๊กอย่างน้อยหนึ่งอย่าง)
   const [tiktok, setTiktok] = useState(person?.live_platform !== "shopee");
   const [shopee, setShopee] = useState(person?.live_platform === "shopee" || person?.live_platform === "both");
-  const liveTeam: LiveTeam = tiktok && shopee ? "both" : shopee ? "shopee" : "tiktok";
+  // ไม่มีคิวไลฟ์ = ดูเอกสารอย่างเดียว (แทนทีม TikTok / Shopee)
+  const [noLive, setNoLive] = useState(docsOnly(person?.live_platform));
+  const liveTeam: LiveTeam = noLive ? "none" : tiktok && shopee ? "both" : shopee ? "shopee" : "tiktok";
   // เทียร์ Commit (กรอกเป็นข้อความ ชั่วโมงพิมพ์เป็นช่วงได้ เช่น "10-20" ระบบใช้เลขตัวแรก)
   // ตอนเปิดแก้ แสดงเป็นช่วงให้อ่านง่าย: 10-20 / 21-40 / 41
   const [tiers, setTiers] = useState<{ hours: string; rate: string }[]>(() => {
@@ -1214,13 +1221,18 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
               {([["tiktok", "TikTok", tiktok, setTiktok, shopee], ["shopee", "Shopee", shopee, setShopee, tiktok]] as const).map(([id, text, on, set, other]) => (
                 <Label key={id} className="font-normal">
                   {/* ต้องติ๊กอย่างน้อยหนึ่งทีม: ติ๊กออกอันสุดท้ายไม่ได้ */}
-                  <Checkbox checked={on} disabled={!teamReady || (on && !other)} onCheckedChange={(v) => set(v === true)} />
+                  <Checkbox checked={on && !noLive} disabled={!teamReady || noLive || (on && !other)} onCheckedChange={(v) => set(v === true)} />
                   {text}
                 </Label>
               ))}
+              <Label className="font-normal">
+                <Checkbox checked={noLive} disabled={!teamReady} onCheckedChange={(v) => setNoLive(v === true)} />
+                ไม่มีคิวไลฟ์ (ดูเอกสารอย่างเดียว)
+              </Label>
             </div>
             <span className="mt-1 block text-xs text-muted-foreground">
               {!teamReady ? "ต้องรัน SQL 20261031000000_live_platform ใน Supabase ก่อน"
+                : noLive ? `เข้าเว็บแล้วเห็นแค่ "เอกสารของฉัน": สลิปโอนเงิน + ใบ 50 ทวิ · จองคิวไม่ได้ ไม่เห็นตาราง / เฟรม / เทรนนิ่ง และไม่ได้รับแจ้งเตือน slot ว่าง${person?.upcoming ? ` · ยังมีคิวข้างหน้า ${person.upcoming} คิว เจ้าตัวจะไม่เห็นในเว็บ` : ""}`
                 : liveTeam === "both" ? "เห็น / จองได้ทั้งคิว TikTok และคิว Shopee (สลับหน้าที่หน้าจอง) · ได้รับแจ้งเตือน slot ว่างของทั้งสองคิว"
                   : liveTeam === "shopee" ? (role === "mc"
                     ? "เห็น / จองเฉพาะคิว Shopee · ไม่เห็นคิว TikTok · ยังเปิด \"ตารางของฉัน\" (ใบ 50 ทวิ / เอกสารทำเบิก) ได้ตามปกติ"

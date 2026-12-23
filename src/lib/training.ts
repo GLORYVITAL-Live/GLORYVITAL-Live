@@ -4,6 +4,7 @@ import { driveClient, driveError } from "@/lib/drive";
 import { googleAuth } from "@/lib/google";
 import { notifyMany } from "@/lib/notifications";
 import { isTestAccount } from "@/lib/staff-check";
+import { docsOnly, withLiveTeam } from "@/lib/live-team";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { Me, Training, TrainingBlock, TrainingGroup, TrainingProgress, TrainingVideo, TrainingViews } from "@/lib/types";
 
@@ -323,12 +324,13 @@ export async function trainingViews(days: number): Promise<TrainingViews> {
     }
     people.set(r.email, p);
   }
-  const { data: staff } = await db.from("staff").select("role, name, email").in("role", ["mc", "admin"]).not("email", "is", null).order("name");
+  const { data: staff } = await withLiveTeam((extra) => db.from("staff").select(`role, name, email${extra}`).in("role", ["mc", "admin"]).not("email", "is", null).order("name")
+    .overrideTypes<{ role: string; name: string; email: string; live_platform?: string | null }[], { merge: false }>());
   const seen = new Set(people.keys());
   const never = new Map<string, string>();
   for (const s of staff ?? []) {
     const e = String(s.email ?? "").trim().toLowerCase();
-    if (!e || seen.has(e) || never.has(e)) continue;
+    if (!e || seen.has(e) || never.has(e) || docsOnly(s.live_platform)) continue;
     never.set(e, s.role === "mc" ? `Mc ${s.name}` : String(s.name));
   }
   return {
@@ -518,7 +520,8 @@ export async function trainingProgress(): Promise<TrainingProgress> {
   const [on, clips, staff, views, deckId] = await Promise.all([
     gateOn(),
     requiredClips(),
-    db.from("staff").select("id, role, name, email, is_extra_admin, training_passed").in("role", ["mc", "admin"]).not("email", "is", null).order("name"),
+    withLiveTeam((extra) => db.from("staff").select(`id, role, name, email, is_extra_admin, training_passed${extra}`).in("role", ["mc", "admin"]).not("email", "is", null).order("name")
+      .overrideTypes<{ id: number; role: string; name: string; email: string; is_extra_admin: boolean; training_passed: boolean | null; live_platform?: string | null }[], { merge: false }>()),
     db.from("training_views").select("email, ref").eq("kind", "done"),
     slidesId(),
   ]);
@@ -526,7 +529,7 @@ export async function trainingProgress(): Promise<TrainingProgress> {
   const doneOf = new Map<string, Set<string>>();
   for (const v of views.data ?? []) doneOf.set(String(v.email), (doneOf.get(String(v.email)) ?? new Set()).add(String(v.ref)));
   const mine = (email: unknown) => doneOf.get(String(email).trim().toLowerCase()) ?? new Set<string>();
-  const crew = (staff.data ?? []).filter((s) => (s.role === "mc" || s.is_extra_admin) && !isTestAccount(s.name));
+  const crew = (staff.data ?? []).filter((s) => (s.role === "mc" || s.is_extra_admin) && !isTestAccount(s.name) && !docsOnly(s.live_platform));
   const mcs = crew.filter((s) => s.role === "mc"), admins = crew.filter((s) => s.role === "admin");
   const [queuedMc, queuedAdmin] = await Promise.all([queuedStaff("mc", mcs.map((s) => Number(s.id))), queuedStaff("admin", admins.map((s) => Number(s.id)))]);
   const people = [

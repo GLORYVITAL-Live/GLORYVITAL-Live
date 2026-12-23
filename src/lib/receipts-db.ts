@@ -13,6 +13,7 @@ import {
   roundDateText, shiftMonth,
 } from "@/lib/receipts";
 import { docsCan, type DocsScope } from "@/lib/pay-docs-db";
+import { MINE_PLACE } from "@/lib/live-team";
 import { createAdminClient } from "@/lib/supabase/server";
 import { tawiMonthLabel, tawiNameKey } from "@/lib/tawi-name";
 import type {
@@ -142,7 +143,7 @@ export async function sendReceiptReminders(now = Date.now(), dryRun = false) {
     return {
       email, kind: "receipt" as const, page: roleOf.get(email) ?? ("mc" as const), dedupe: `receipt-remind:${today}`,
       title: `ยังไม่ได้ส่งเอกสารรับเงิน เดือน ${list}`,
-      body: 'ส่งที่ "ตารางของฉัน" (กดรูปโปรไฟล์มุมขวาบน) → ใบ 50 ทวิ → ส่งเอกสารรับเงิน แล้วดาวน์โหลดใบ 50 ทวิได้ทันที',
+      body: `ส่งที่ ${MINE_PLACE} → ใบ 50 ทวิ → ส่งเอกสารรับเงิน แล้วดาวน์โหลดใบ 50 ทวิได้ทันที`,
     };
   });
   if (dryRun) return { sent: 0, items };
@@ -591,7 +592,7 @@ export async function notifyReceiptRejected(row: ReceiptRow, reason: string) {
   await notify([row.email], {
     kind: "receipt", page: role, dedupe: `receipt-reject:${row.id}:${row.reviewed_at}`,
     title: `เอกสารรับเงินเดือน ${tawiMonthLabel(row.month)} ไม่ผ่าน — ส่งใหม่`,
-    body: `เหตุผล: ${reason}\nส่งใหม่ได้ที่ "ตารางของฉัน" (กดรูปโปรไฟล์มุมขวาบน) ส่งแล้วดาวน์โหลดใบ 50 ทวิเดือนนี้ได้ทันที`,
+    body: `เหตุผล: ${reason}\nส่งใหม่ได้ที่ ${MINE_PLACE} ส่งแล้วดาวน์โหลดใบ 50 ทวิเดือนนี้ได้ทันที`,
   });
 }
 

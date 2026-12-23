@@ -2,7 +2,7 @@ import "server-only";
 import { after } from "next/server";
 import { rankReport } from "@/lib/campaign-report";
 import { bkkToday, fetchAll, type Settings } from "@/lib/data";
-import { liveTeamOf } from "@/lib/live-team";
+import { canTiktok } from "@/lib/live-team";
 import {
   autoQuota, nextMonth, prevMonth, QUOTA_NEW, settleDate, totalQuota, type MyQuota, type MyRank, type QuotaReport, type QuotaRow, type RankDetail, type RankEntry,
 } from "@/lib/mc-quota";
@@ -39,7 +39,7 @@ const lastDayOf = (month: string) => {
 /** Mc ที่มีแร็งค์ในโปรไฟล์ (มีอีเมล ไม่ใช่บัญชีทดสอบ) */
 const rankable = (s: McStaff) => !!s.email && !isTestAccount(s.name);
 /** Mc ที่ใช้สิทธิ์จอง (มีแร็งค์ + ไม่ใช่ Mc ประจำ ไม่ใช่ทีม Shopee) */
-const eligible = (s: McStaff) => rankable(s) && !s.is_salaried && liveTeamOf(s.live_platform) !== "shopee";
+const eligible = (s: McStaff) => rankable(s) && !s.is_salaried && canTiktok(s.live_platform);
 const part = (p: { index: number; hours: number } | null) =>
   (p ? { index: Math.round(p.index * 10000) / 10000, hours: Math.round(p.hours * 100) / 100 } : null);
 

@@ -1,6 +1,6 @@
 // เทสทีมไลฟ์ tiktok / shopee / both (bun test)
 import { expect, test } from "bun:test";
-import { boardsOf, canShopee, canTiktok, liveTeamLabel, liveTeamOf, shopeeCrew, tiktokOnly, withLiveTeam } from "@/lib/live-team";
+import { boardsOf, canShopee, canTiktok, docsOnly, liveTeamLabel, liveTeamOf, shopeeCrew, tiktokOnly, withLiveTeam } from "@/lib/live-team";
 import { staffChangeText } from "@/lib/staff-history";
 import type { Me } from "@/lib/types";
 
@@ -67,4 +67,16 @@ test("ประวัติแก้พนักงาน: ทีมไลฟ์
   expect(staffChangeText({ live_platform: "shopee" }, { live_platform: "both" })).toBe("ทีมไลฟ์ Shopee → TikTok + Shopee");
   // ยังไม่ได้รัน SQL (ว่าง) = TikTok ไม่นับว่าเปลี่ยน
   expect(staffChangeText({ live_platform: undefined }, { live_platform: "tiktok" })).toBe("");
+});
+
+test("ไม่มีคิวไลฟ์ (none) = ดูเอกสารอย่างเดียว จอง / รับแจ้งเตือนคิวไหนไม่ได้เลย", () => {
+  expect(liveTeamOf(" None ")).toBe("none");
+  expect([canTiktok("none"), canShopee("none"), docsOnly("none")]).toEqual([false, false, true]);
+  expect([docsOnly("tiktok"), docsOnly("shopee"), docsOnly("both"), docsOnly(null)]).toEqual([false, false, false, false]);
+  const rows = [{ id: 1, live_platform: "none" }, { id: 2, live_platform: "both" }];
+  expect(tiktokOnly(rows).map((p) => p.id)).toEqual([2]);
+  expect(shopeeCrew(rows).map((p) => p.id)).toEqual([2]);
+  expect(boardsOf({ ...base, mc: { id: 1, name: "A", platform: "none" } }, "mc")).toEqual([]);
+  expect(boardsOf({ ...base, admin: { id: 1, name: "A", isExtra: true, platform: "none" } }, "admin")).toEqual([]);
+  expect(staffChangeText({ live_platform: "tiktok" }, { live_platform: "none" })).toBe("ทีมไลฟ์ TikTok → ดูเอกสารอย่างเดียว");
 });

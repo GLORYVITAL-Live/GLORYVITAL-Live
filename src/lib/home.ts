@@ -10,6 +10,7 @@ import { platformLabel } from "@/lib/platform";
 import { isFilteredError } from "@/lib/sheet-sync";
 import { inGroup, type SlotGroup } from "@/lib/slot-scope";
 import { isTestAccount } from "@/lib/staff-check";
+import { docsOnly } from "@/lib/live-team";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { HealthIssues, HomeData, HomeSlot } from "@/lib/types";
 import { addDays } from "@/lib/window";
@@ -204,7 +205,7 @@ async function newMcLives(
         .not("mc_id", "is", null).or(counted).gt("live_date", horizon).lte("live_date", until).order("id").range(a, b) as never)
       : Promise.resolve([]),
     // ยังไม่เคยมีคิวเลย (ทุกช่อง ไม่นับคิวที่แคน / ติ๊กไม่นับ) + ยังไม่ได้กด "ให้ผ่าน" — anti-join: ไม่มีแถว mc_slots ที่เข้าเงื่อนไข
-    db.from("staff").select("id, name, email, created_at, mc_slots!left(id)")
+    db.from("staff").select("id, name, email, created_at, live_platform, mc_slots!left(id)")
       .eq("role", "mc").or("training_passed.is.null,training_passed.eq.false")
       .eq("mc_slots.is_cancelled", false).or(counted, { referencedTable: "mc_slots" }).limit(1, { referencedTable: "mc_slots" })
       .is("mc_slots", null).order("created_at", { ascending: false }),
@@ -212,7 +213,7 @@ async function newMcLives(
   if (waitRes.error) throw waitRes.error;
   // ไม่มีอีเมล = ชื่อที่ sheet sync สร้างเองจากชื่อพิมพ์ผิดในชีต (การ์น / น้ำ้ำ / ลิงก์) ยังล็อกอินไม่ได้ ไม่ใช่ Mc ที่รอคิว
   //   (ผู้ใช้เลือก 2026-12-09: ซ่อนจากรายการ ไม่ลบแถว) · ชื่อที่เป็นลิงก์ = กรอกผิดช่อง
-  const waiting = (waitRes.data ?? []).filter((p) => String(p.email ?? "").trim() && !isTestAccount(p.name) && !/:\/\//.test(p.name))
+  const waiting = (waitRes.data ?? []).filter((p) => String(p.email ?? "").trim() && !isTestAccount(p.name) && !docsOnly(p.live_platform) && !/:\/\//.test(p.name))
     .map((p) => ({ name: `Mc ${p.name}`, added: p.created_at ? String(p.created_at).slice(0, 10) : null }));
   const ids = [...new Set([
     ...assigned.filter((r) => r.sheet_tab !== "shopee" && soon(r)).map((r) => Number(r.mc_id)),

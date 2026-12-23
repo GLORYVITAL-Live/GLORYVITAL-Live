@@ -7,6 +7,7 @@ import { docsCan, type DocsScope } from "@/lib/pay-docs-db";
 import { earlyReceiptMonths, receiptState } from "@/lib/receipts";
 import { listIn, myReceipts, receiptGaps, receiptView } from "@/lib/receipts-db";
 import { slipRoundLabel } from "@/lib/slips";
+import { MINE_PLACE } from "@/lib/live-team";
 import { createAdminClient } from "@/lib/supabase/server";
 import {
   cleanRealName, isTeamTawiFolder, pickTawiFiles, suggestPeople, TAWI_TEAM_KEYWORD, tawiMonthLabel, tawiNameKey,
@@ -244,8 +245,8 @@ async function notifyPending(db: Db, staff: StaffLite[], staffIds?: number[]) {
       dedupe: `tawi:${g.docs.map((d) => d.id).sort((a, b) => a - b).join(",")}`.slice(0, 200),
       title: steps.length ? `ใบ 50 ทวิ เดือน ${months} พร้อมแล้ว${needReceipt ? " — ส่งเอกสารรับเงินก่อนดาวน์โหลด" : ""}` : `ใบ 50 ทวิ เดือน ${months} พร้อมดาวน์โหลดแล้ว`,
       body: steps.length
-        ? `${steps.join(" แล้ว")}ก่อนดาวน์โหลด ที่ "ตารางของฉัน" (กดรูปโปรไฟล์มุมขวาบน)`
-        : 'ดาวน์โหลดได้ที่ "ตารางของฉัน" (กดรูปโปรไฟล์มุมขวาบน)',
+        ? `${steps.join(" แล้ว")}ก่อนดาวน์โหลด ที่ ${MINE_PLACE}`
+        : `ดาวน์โหลดได้ที่ ${MINE_PLACE}`,
     };
   });
   await notifyMany(items);

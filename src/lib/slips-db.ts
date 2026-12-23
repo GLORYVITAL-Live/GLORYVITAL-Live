@@ -7,6 +7,7 @@ import {
   SLIP_NOTIFY_DAYS, matchSlip, slipFileOk, slipGroupLabel, slipGroupRole, slipPersonKeys, slipRound, slipRoundLabel, type SlipRole,
 } from "@/lib/slips";
 import { isTestAccount } from "@/lib/staff-check";
+import { MINE_PLACE } from "@/lib/live-team";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { MySlip, OwnerSlips, SlipScan } from "@/lib/types";
 
@@ -119,7 +120,7 @@ async function notifyNew(db: Db) {
   return notifyMany(rows.flatMap((r) => (r.staff?.email?.trim() ? [{
     email: r.staff.email, kind: "pay" as const, page: r.role,
     title: `สลิปโอนเงิน ${slipRoundLabel(r.round_date, r.round)}`,
-    body: `${r.grp ? `${r.grp} · ` : ""}ดาวน์โหลดได้ที่ "ตารางของฉัน" (กดรูปโปรไฟล์มุมขวาบน)`,
+    body: `${r.grp ? `${r.grp} · ` : ""}ดาวน์โหลดได้ที่ ${MINE_PLACE}`,
     dedupe: `slip:${r.drive_file_id}`,
   }] : [])));
 }

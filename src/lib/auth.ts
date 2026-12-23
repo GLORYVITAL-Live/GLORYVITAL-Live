@@ -1,6 +1,6 @@
 import "server-only";
 import { createAdminClient, createClient } from "@/lib/supabase/server";
-import { LIVE_PLATFORM_RE, liveTeamOf } from "@/lib/live-team";
+import { LIVE_PLATFORM_RE, docsOnly, liveTeamOf } from "@/lib/live-team";
 import { slotGroupOf } from "@/lib/slot-scope";
 import type { Me } from "@/lib/types";
 
@@ -42,6 +42,11 @@ export async function getMe(): Promise<Me | null> {
     analytics_readonly?: boolean | null; live_platform?: string | null;
   };
   for (const r of (rows ?? []) as unknown as Row[]) {
+    // ไม่มีคิวไลฟ์ = ดูเอกสารอย่างเดียว ไม่นับเป็น Mc / Admin
+    if ((r.role === "mc" || r.role === "admin") && docsOnly(r.live_platform)) {
+      me.docs = [...(me.docs ?? []), { id: r.id, name: r.name, role: r.role }];
+      continue;
+    }
     if (r.role === "mc") me.mc = { id: r.id, name: r.name, platform: liveTeamOf(r.live_platform) };
     if (r.role === "admin") me.admin = { id: r.id, name: r.name, isExtra: r.is_extra_admin, platform: liveTeamOf(r.live_platform) };
     if (r.role === "marketing") me.marketing = { id: r.id, name: r.name };
@@ -111,7 +116,18 @@ export async function getMe(): Promise<Me | null> {
 export const analyticsPlatformOf = (v: unknown): "TikTok" | "Shopee" | null => (v === "TikTok" || v === "Shopee" ? v : null);
 
 export function isRegistered(me: Me) {
-  return !!(me.mc || me.admin || me.owner || me.marketing || me.borrower);
+  return !!(me.mc || me.admin || me.owner || me.marketing || me.borrower || me.docs?.length);
+}
+
+/** รายชื่อ Mc / Admin ที่ใช้ดูเอกสารของตัวเอง (สลิป / ใบ 50 ทวิ / เอกสารรับเงิน) รวมบัญชีดูเอกสารอย่างเดียว · ไม่มี = null */
+export function docsPerson(me: Me): { ids: number[]; role: "Mc" | "Admin"; name: string } | null {
+  const rows = [
+    ...(me.mc ? [{ id: me.mc.id, name: me.mc.name, role: "mc" }] : []),
+    ...(me.admin ? [{ id: me.admin.id, name: me.admin.name, role: "admin" }] : []),
+    ...(me.docs ?? []),
+  ];
+  const p = rows.find((r) => r.role === "mc") ?? rows[0];
+  return p ? { ids: rows.map((r) => r.id), role: p.role === "mc" ? "Mc" : "Admin", name: p.role === "mc" ? `Mc ${p.name}` : p.name } : null;
 }
 
 /** คนในทีมไลฟ์ (ไม่ใช่บัญชีทีมอื่นที่มาขอยืมอุปกรณ์อย่างเดียว) — ใช้กับหน้าที่ "ทุกคนที่ลงทะเบียน" เห็น เช่น เทรนนิ่ง */

@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { fail, ok, requireMe } from "@/lib/api";
+import { docsPerson } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/server";
 import { TAWI_UPDATING, myTawi, notifyVerifyFail, verifyTawi } from "@/lib/tawi";
 import { TAWI_VERIFY_MAX_FAILS } from "@/lib/tawi-verify";
@@ -13,8 +14,9 @@ import type { MyTawi } from "@/lib/types";
 async function requireCrew() {
   const r = await requireMe();
   if ("res" in r) return r;
-  if (!r.me.mc && !r.me.admin) return { res: fail("ใบ 50 ทวิ ดูได้เฉพาะบัญชี Mc / Admin", 403) };
-  return r;
+  const person = docsPerson(r.me);
+  if (!person) return { res: fail("ใบ 50 ทวิ ดูได้เฉพาะบัญชี Mc / Admin", 403) };
+  return { ...r, person };
 }
 
 export async function GET() {
@@ -34,11 +36,11 @@ export async function POST(request: Request) {
     const msg = (err as Error)?.message || "ยืนยันตัวตนไม่สำเร็จ";
     return fail(msg, msg === TAWI_UPDATING ? 503 : 400);
   }
-  const who = r.me.mc ? `Mc ${r.me.mc.name}` : r.me.admin!.name;
+  const who = r.person.name;
   // บันทึกไว้ให้ทีมงานตรวจย้อนหลังได้ (ไม่เก็บชื่อที่กรอก — อาจเป็นชื่อจริงของคนอื่น)
   const log = (result: string) => after(async () => {
     await createAdminClient().from("booking_logs").insert({
-      email: r.me.email, role: r.me.mc ? "Mc" : "Admin", name: who, action: "ยืนยันตัวตนใบ 50 ทวิ", result,
+      email: r.me.email, role: r.person.role, name: who, action: "ยืนยันตัวตนใบ 50 ทวิ", result,
     });
   });
 

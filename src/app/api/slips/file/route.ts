@@ -1,4 +1,5 @@
 import { fail, requireMe } from "@/lib/api";
+import { docsPerson } from "@/lib/auth";
 import { DRIVE_FILE_GONE, driveError, driveNotFound } from "@/lib/drive";
 import { RECEIPT_TYPES, receiptExt } from "@/lib/receipts";
 import { downloadReceipt } from "@/lib/receipts-db";
@@ -24,7 +25,7 @@ export async function GET(request: Request) {
     return fail(msg, msg === SLIP_SQL ? 409 : 500);
   }
   // ไม่มีไฟล์ / ไม่ใช่ของตัวเอง ตอบเหมือนกัน (ไม่บอกว่ามี id นี้อยู่)
-  const mine = !!row?.staff_id && (r.me.mc?.id === Number(row.staff_id) || r.me.admin?.id === Number(row.staff_id));
+  const mine = !!row?.staff_id && !!docsPerson(r.me)?.ids.includes(Number(row.staff_id));
   const owner = !!row && !!r.me.owner?.[row.role];
   if (!row || (!mine && !owner)) return fail("ไม่มีสิทธิ์เปิดไฟล์นี้", 403);
 

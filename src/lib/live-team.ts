@@ -4,28 +4,36 @@
 //   ไม่แตะ DB (เทสได้)
 import type { Me } from "@/lib/types";
 
-export type LiveTeam = "tiktok" | "shopee" | "both";
+//   none = ไม่มีคิวไลฟ์ บัญชีดูเอกสารอย่างเดียว (SQL 20261223100000_docs_only · ผู้ใช้ขอ 2026-12-23):
+//     login แล้วเห็นแค่หน้า "เอกสารของฉัน" (สลิปโอนเงิน + ใบ 50 ทวิ) · ไม่นับเป็น Mc / Admin ในระบบเลย (me.docs — src/lib/auth.ts)
+export type LiveTeam = "tiktok" | "shopee" | "both" | "none";
 /** หน้าจองของ Mc: คิว TikTok (แท็บ Deal Mc) / คิว Shopee (แท็บ MC Shopee) */
 export type Board = "tiktok" | "shopee";
 
 /** ค่าจากฐานข้อมูล -> ทีม (ว่าง / ค่าอื่น / ยังไม่ได้รัน SQL = tiktok เหมือนคนเดิมทุกคน) */
 export const liveTeamOf = (v: unknown): LiveTeam => {
   const t = String(v ?? "").trim().toLowerCase();
-  return t === "shopee" || t === "both" ? t : "tiktok";
+  return t === "shopee" || t === "both" || t === "none" ? t : "tiktok";
 };
 
 /** จอง / รับแจ้งเตือน slot ว่างของคิว TikTok ได้ */
-export const canTiktok = (team: unknown) => liveTeamOf(team) !== "shopee";
+export const canTiktok = (team: unknown) => ["tiktok", "both"].includes(liveTeamOf(team));
 /** จอง / รับแจ้งเตือน slot ว่างของคิว Shopee ได้ */
-export const canShopee = (team: unknown) => liveTeamOf(team) !== "tiktok";
+export const canShopee = (team: unknown) => ["shopee", "both"].includes(liveTeamOf(team));
+/** บัญชีดูเอกสารอย่างเดียว (ไม่มีคิวไลฟ์) */
+export const docsOnly = (team: unknown) => liveTeamOf(team) === "none";
 /** ทีมนี้ใช้หน้าจองนี้ได้ไหม */
 export const onBoard = (team: unknown, board: Board) => (board === "shopee" ? canShopee(team) : canTiktok(team));
 
 /** ป้ายทีมไลฟ์ */
 export const liveTeamLabel = (team: unknown) => {
   const t = liveTeamOf(team);
-  return t === "both" ? "TikTok + Shopee" : t === "shopee" ? "Shopee" : "TikTok";
+  return t === "both" ? "TikTok + Shopee" : t === "shopee" ? "Shopee" : t === "none" ? "ดูเอกสารอย่างเดียว" : "TikTok";
 };
+
+/** ที่ดูเอกสารของตัวเองในข้อความแจ้งเตือน: Mc / Admin ปกติ · บัญชีดูเอกสารอย่างเดียวไม่มี "ตารางของฉัน" */
+export const MINE_PLACE = '"ตารางของฉัน" (กดรูปโปรไฟล์มุมขวาบน)';
+export const DOCS_PLACE = 'หน้า "เอกสารของฉัน"';
 
 /** error ของ Supabase ที่บอกว่ายังไม่มีคอลัมน์ live_platform (ยังไม่ได้รัน SQL) */
 export const LIVE_PLATFORM_RE = /live_platform/;

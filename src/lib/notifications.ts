@@ -7,7 +7,7 @@ import { bookingRange, getSettings, proofsBySlot, windowAlerts, type BookSide, t
 import { gmvCoverage } from "@/lib/gmv";
 import { dataHealth } from "@/lib/health";
 import { fmtDayShort, parseKey } from "@/lib/format";
-import { shopeeCrew, tiktokOnly, withLiveTeam } from "@/lib/live-team";
+import { DOCS_PLACE, MINE_PLACE, shopeeCrew, tiktokOnly, withLiveTeam } from "@/lib/live-team";
 import { isShopeePlatform, isTrendPlatform, platformLabel } from "@/lib/platform";
 import { createBatcher } from "@/lib/room-sheet-soon";
 import { changeNote, dayChanges, type DaySlot, type Touched } from "@/lib/slot-diff";
@@ -84,6 +84,13 @@ export function notify(emails: (string | null | undefined)[], note: Note) {
   return notifyMany(cleanEmails(emails).map((email) => ({ ...note, email })));
 }
 
+/** อีเมลที่ดูเอกสารอย่างเดียว (ทุกบทบาท Mc / Admin เป็น 'none') — ข้อความที่บอกให้ไป "ตารางของฉัน" ต้องเปลี่ยนเป็นหน้า "เอกสารของฉัน" */
+async function docsOnlyEmails() {
+  const { data } = await createAdminClient().from("staff").select("email, live_platform").in("role", ["mc", "admin"]).not("email", "is", null)
+    .eq("live_platform", "none");
+  return new Set((data ?? []).map((s) => String(s.email).trim().toLowerCase()));
+}
+
 /**
  * ส่งหลายเรื่อง (คนละคน / คนละข้อความ)
  *   group = หัวข้อรวม: หลายเรื่องถึงคนเดียวกันในรอบนี้ เด้งเข้ามือถือข้อความเดียว (ในกระดิ่งยังแยกเรื่องละแถว)
@@ -91,6 +98,10 @@ export function notify(emails: (string | null | undefined)[], note: Note) {
 export async function notifyMany(items: (Note & { email: string })[], opts: { group?: string } = {}) {
   if (!items.length) return 0;
   try {
+    if (items.some((n) => n.body.includes(MINE_PLACE))) {
+      const only = await docsOnlyEmails();
+      if (only.size) items = items.map((n) => (only.has(n.email.trim().toLowerCase()) ? { ...n, body: n.body.replace(MINE_PLACE, DOCS_PLACE) } : n));
+    }
     const rows = items.map((n) => ({
       email: n.email.trim().toLowerCase(), kind: n.kind, title: n.title.slice(0, 200), body: n.body.slice(0, 1000),
       page: n.page ?? null, dedupe_key: n.dedupe ?? null,
