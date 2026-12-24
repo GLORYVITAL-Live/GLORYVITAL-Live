@@ -601,7 +601,7 @@ function SlotDetail({ item, role, rate, now, canCancel, night, tooLate, undoUnti
               {i.frame ? <FrameMedia file={i.frame} /> : null}
               {i.brief?.note ? <p className="mt-2 text-sm leading-relaxed whitespace-pre-line">{i.brief.note}</p> : null}
               {i.brief?.images.length ? (
-                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                <div className="mt-2 grid grid-cols-2 gap-2">
                   {i.brief.images.map((img) => (
                     <a key={img.path} href={img.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border">
                       {/* eslint-disable-next-line @next/next/no-img-element -- ลิงก์ชั่วคราวจาก Supabase Storage */}
