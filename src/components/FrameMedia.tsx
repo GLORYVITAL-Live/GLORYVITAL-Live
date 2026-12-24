@@ -27,12 +27,14 @@ function DriveLink({ id }: { id: string }) {
  * พรีวิวเฟรมไลฟ์: วิดีโอ (ส่วนใหญ่เป็นพื้นหลังเคลื่อนไหว ไฟล์ละหลายสิบ MB) / รูป
  *   วิดีโอแสดงภาพปกก่อน แตะ = ตัวเล่นของ Google Drive (ไม่โหลดวิดีโอจนกว่าจะกด — ประหยัดเน็ตมือถือ / หน้าที่มีหลายเฟรม)
  *   กรอบตัวเล่นใช้สัดส่วนของภาพปก (เฟรมแนวตั้งของ TikTok ไม่เป็นกรอบแนวนอน) · รูปโหลดไม่ได้ = ลิงก์เปิดในไดรฟ์
+ *   small = สูงไม่เกิน 18rem (หน้าเฟรมไลฟ์/แต่งตัว ที่มีหลายช่อง) · ปกติ 24rem
  */
-export function FrameMedia({ file, className }: { file: FrameFile; className?: string }) {
+export function FrameMedia({ file, className, small }: { file: FrameFile; className?: string; small?: boolean }) {
   const [playing, setPlaying] = useState(false);
   const [bad, setBad] = useState(false);
   const [ratio, setRatio] = useState<number | null>(null);
   const box = cn("relative w-full overflow-hidden rounded-lg border bg-black", className);
+  const maxH = small ? "max-h-72" : "max-h-96";
   if (file.kind === "file") return <DriveLink id={file.id} />;
   if (file.kind === "image") {
     return bad ? <DriveLink id={file.id} /> : (
@@ -40,14 +42,14 @@ export function FrameMedia({ file, className }: { file: FrameFile; className?: s
         {/* eslint-disable-next-line @next/next/no-img-element -- รูปย่อจาก Google Drive (ไม่ผ่านตัวย่อรูปของ Next / เซิร์ฟเวอร์ของเว็บ) */}
         <img
           src={driveImageUrl(file.id, 1600)} alt={file.name || "เฟรมไลฟ์"} loading="lazy" referrerPolicy="no-referrer"
-          onError={() => setBad(true)} className="max-h-96 w-full object-contain"
+          onError={() => setBad(true)} className={cn(maxH, "w-full object-contain")}
         />
       </a>
     );
   }
-  // วิดีโอ: กรอบสัดส่วนเดียวกับภาพปก สูงไม่เกิน 24rem
+  // วิดีโอ: กรอบสัดส่วนเดียวกับภาพปก สูงเท่ารูป (24rem / small 18rem)
   const r = ratio ?? 16 / 9;
-  const frame = { aspectRatio: String(r), width: `min(100%, calc(24rem * ${r}))` };
+  const frame = { aspectRatio: String(r), width: `min(100%, calc(${small ? 18 : 24}rem * ${r}))` };
   return (
     <div>
       <div className={box}>
@@ -62,7 +64,7 @@ export function FrameMedia({ file, className }: { file: FrameFile; className?: s
               <img
                 src={driveImageUrl(file.id, 800)} alt={file.name || "เฟรมไลฟ์"} loading="lazy" referrerPolicy="no-referrer"
                 onLoad={(e) => { const i = e.currentTarget; if (i.naturalWidth && i.naturalHeight) setRatio(i.naturalWidth / i.naturalHeight); }}
-                onError={() => setBad(true)} className="mx-auto max-h-96 w-full object-contain"
+                onError={() => setBad(true)} className={cn("mx-auto w-full object-contain", maxH)}
               />
             )}
             <span aria-hidden className="pointer-events-none absolute inset-0 grid place-items-center">

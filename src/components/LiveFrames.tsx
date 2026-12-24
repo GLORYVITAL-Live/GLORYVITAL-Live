@@ -148,6 +148,9 @@ function FramesList() {
   );
 }
 
+/** รูป Ref ชุด / Look: ช่องกว้างอย่างน้อย 9.5rem (คอม 4 รูปต่อแถว · มือถือ 2) ให้เห็นแบบชุดชัด (ผู้ใช้ขอ 2026-12-24) */
+const REF_GRID = "grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))]";
+
 /** บรีฟการแต่งตัวของช่วงวัน แบบดูอย่างเดียว (Mc / Admin) */
 function BriefRead({ brief }: { brief: BriefView | null }) {
   if (!brief?.note && !brief?.images.length) {
@@ -158,7 +161,7 @@ function BriefRead({ brief }: { brief: BriefView | null }) {
       <span className="mb-1 flex items-center gap-1.5 text-sm font-semibold"><ShirtIcon className="size-4 text-primary" aria-hidden />บรีฟการแต่งตัว</span>
       {brief.note ? <p className="text-sm leading-relaxed whitespace-pre-line">{brief.note}</p> : null}
       {brief.images.length ? (
-        <div className="mt-2 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+        <div className={cn("mt-2", REF_GRID)}>
           {brief.images.map((img) => (
             <a key={img.path} href={img.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border">
               {/* eslint-disable-next-line @next/next/no-img-element -- ลิงก์ชั่วคราวจาก Supabase Storage */}
@@ -176,7 +179,7 @@ function FrameCard({ f }: { f: FrameView }) {
   return (
     <li className="rounded-xl border bg-card p-3">
       <b className="mb-2 block text-sm">{platformLabel(f.platform)}</b>
-      {f.frame ? <FrameMedia file={f.frame} /> : <p className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">ยังไม่มีลิงก์เฟรมในชีต</p>}
+      {f.frame ? <FrameMedia file={f.frame} small /> : <p className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">ยังไม่มีลิงก์เฟรมในชีต</p>}
     </li>
   );
 }
@@ -326,7 +329,7 @@ function BriefEditor({ apiKey, brief, count = 0, onChanged, endpoint = "/api/fra
       </div>
 
       <span className="mt-2 mb-1 block text-sm font-semibold">{text.images} <span className="font-normal text-muted-foreground">({images.length}/{MAX_IMAGES})</span></span>
-      <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+      <div className={REF_GRID}>
         {images.map((img) => (
           <div key={img.path} className="relative">
             <a href={img.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border">
