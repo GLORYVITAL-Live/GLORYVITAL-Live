@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   ActivityIcon, ArrowUpIcon, BriefcaseIcon, CalendarDaysIcon, CalendarRangeIcon, CameraIcon, ChartColumnIcon, CircleHelpIcon, ClockAlertIcon, CrownIcon, HeadsetIcon, HouseIcon, LogOutIcon, MicIcon, MoonIcon,
@@ -54,6 +54,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { todayKey } from "@/lib/format";
+import { landOnFrames } from "@/lib/landing";
 import { PAGE_KEY, SLOT_VIEW_KEY, useIsDark, useIsHydrated, useLocal, writeLocal } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
@@ -304,7 +305,14 @@ function Shell({ me }: { me: Me | null }) {
   // หน้าที่ใช้ล่าสุด (จำไว้ในเครื่อง) ไม่เคยใช้ = บทบาทแรก · หน้า Cost เดิม = แท็บ Cost ในหน้า Analytics
   const storedPage = useLocal(ROLE_KEY);
   const savedPage = (storedPage === "cost" ? "stats" : storedPage) as Page | null;
-  const page: Page | null = savedPage && pages.includes(savedPage) ? savedPage : pages[0] ?? null;
+  // Mc (ที่ไม่ได้เป็นเจ้าของด้วย): เปิดเว็บมาเจอเฟรมไลฟ์/แต่งตัวก่อน (src/lib/landing.ts) · Admin / Owner = หน้าที่ใช้ล่าสุดตามเดิม
+  const framesFirst = !!me?.mc && !pages.includes("home");
+  const page: Page | null = savedPage && pages.includes(savedPage) ? savedPage : framesFirst ? "frames" : pages[0] ?? null;
+  const myEmail = me?.email ?? "";
+  // layout effect = เปลี่ยนก่อนวาดจอ ไม่เห็นหน้าที่ใช้ล่าสุดแวบขึ้นมาก่อน
+  useLayoutEffect(() => {
+    if (framesFirst && landOnFrames(myEmail, todayKey(), location.search)) writeLocal(ROLE_KEY, "frames");
+  }, [framesFirst, myEmail]);
   useEffect(() => {
     if (storedPage !== "cost") return;
     writeLocal(STATS_TAB_KEY, "cost");
@@ -339,9 +347,9 @@ function Shell({ me }: { me: Me | null }) {
   // จอง / รับคิวผ่านเว็บได้: มีหน้าจอง และ (Mc หรือ Admin เสริม — Admin ประจำคิวจัดโดยทีมงาน)
   const homeCanBook = !!homeRole && boardsOf(me, homeRole).length > 0 && (homeRole === "mc" || !!me?.admin?.isExtra);
   useEffect(() => {
-    // ครั้งแรกหลังมีหน้าแรกของ Mc / Admin: พาไปหน้าแรกหนึ่งครั้ง (ต่อจากนั้นเปิดหน้าที่ใช้ล่าสุดตามเดิม)
-    // เป็น Owner ด้วย (มีหน้าแรกของเจ้าของ) = เปิดหน้าเดิมตามปกติ
-    if (!pageKey.split(",").includes("me") || pageKey.split(",").includes("home")) return;
+    // ครั้งแรกหลังมีหน้าแรกของ Admin: พาไปหน้าแรกหนึ่งครั้ง (ต่อจากนั้นเปิดหน้าที่ใช้ล่าสุดตามเดิม)
+    // เป็น Owner ด้วย (มีหน้าแรกของเจ้าของ) = เปิดหน้าเดิมตามปกติ · Mc = เปิดที่เฟรมไลฟ์/แต่งตัว (framesFirst)
+    if (framesFirst || !pageKey.split(",").includes("me") || pageKey.split(",").includes("home")) return;
     try {
       if (localStorage.getItem(HOME_INTRO_KEY)) return;
       localStorage.setItem(HOME_INTRO_KEY, "1");
@@ -349,7 +357,7 @@ function Shell({ me }: { me: Me | null }) {
       return;
     }
     writeLocal(ROLE_KEY, "me");
-  }, [pageKey]);
+  }, [pageKey, framesFirst]);
   const [myOpen, setMyOpen] = useState(false);
   const [docsOpen, setDocsOpen] = useState(false);
   const [rulesManual, setRulesManual] = useState(false);

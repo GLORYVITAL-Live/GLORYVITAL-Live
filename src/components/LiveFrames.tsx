@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ImagePlusIcon, RefreshCwIcon, ShirtIcon, SparklesIcon, XIcon } from "lucide-react";
+import { ImagePlusIcon, RefreshCwIcon, ShirtIcon, SparklesIcon } from "lucide-react";
 import { FrameMedia } from "@/components/FrameMedia";
 import { LookPanel } from "@/components/LookGuide";
+import { PhotoSwipe } from "@/components/PhotoSwipe";
 import { LoadError, LoadingBlock, Notice, api, useConfirm, useToast } from "@/components/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -148,9 +149,6 @@ function FramesList() {
   );
 }
 
-/** รูป Ref ชุด / Look: ช่องกว้างอย่างน้อย 9.5rem (คอม 4 รูปต่อแถว · มือถือ 2) ให้เห็นแบบชุดชัด (ผู้ใช้ขอ 2026-12-24) */
-const REF_GRID = "grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))]";
-
 /** บรีฟการแต่งตัวของช่วงวัน แบบดูอย่างเดียว (Mc / Admin) */
 function BriefRead({ brief }: { brief: BriefView | null }) {
   if (!brief?.note && !brief?.images.length) {
@@ -160,16 +158,7 @@ function BriefRead({ brief }: { brief: BriefView | null }) {
     <div className="rounded-xl border bg-card p-3">
       <span className="mb-1 flex items-center gap-1.5 text-sm font-semibold"><ShirtIcon className="size-4 text-primary" aria-hidden />บรีฟการแต่งตัว</span>
       {brief.note ? <p className="text-sm leading-relaxed whitespace-pre-line">{brief.note}</p> : null}
-      {brief.images.length ? (
-        <div className={cn("mt-2", REF_GRID)}>
-          {brief.images.map((img) => (
-            <a key={img.path} href={img.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border">
-              {/* eslint-disable-next-line @next/next/no-img-element -- ลิงก์ชั่วคราวจาก Supabase Storage */}
-              <img src={img.url} alt="ชุดตัวอย่าง" loading="lazy" className="aspect-square w-full object-cover" />
-            </a>
-          ))}
-        </div>
-      ) : null}
+      {brief.images.length ? <PhotoSwipe images={brief.images} alt="ชุดตัวอย่าง" className="mt-2" /> : null}
     </div>
   );
 }
@@ -328,31 +317,13 @@ function BriefEditor({ apiKey, brief, count = 0, onChanged, endpoint = "/api/fra
         <Button size="sm" className="shrink-0" disabled={busy || note.trim() === saved.trim()} onClick={saveNote}>{text.save}</Button>
       </div>
 
-      <span className="mt-2 mb-1 block text-sm font-semibold">{text.images} <span className="font-normal text-muted-foreground">({images.length}/{MAX_IMAGES})</span></span>
-      <div className={REF_GRID}>
-        {images.map((img) => (
-          <div key={img.path} className="relative">
-            <a href={img.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border">
-              {/* eslint-disable-next-line @next/next/no-img-element -- ลิงก์ชั่วคราวจาก Supabase Storage */}
-              <img src={img.url} alt={text.alt} loading="lazy" className="aspect-square w-full object-cover" />
-            </a>
-            <button
-              type="button" disabled={busy} onClick={() => removeImage(img.path)} aria-label="ลบรูปนี้"
-              className="absolute top-1 right-1 grid size-7 cursor-pointer place-items-center rounded-full bg-black/60 text-white disabled:opacity-50 [&_svg]:size-4"
-            >
-              <XIcon />
-            </button>
-          </div>
-        ))}
+      <div className="mt-2 mb-2 flex items-center justify-between gap-3">
+        <span className="text-sm font-semibold">{text.images} <span className="font-normal text-muted-foreground">({images.length}/{MAX_IMAGES})</span></span>
         {images.length < MAX_IMAGES ? (
-          <button
-            type="button" disabled={busy} onClick={() => file.current?.click()}
-            className="grid aspect-square cursor-pointer place-items-center rounded-lg border border-dashed text-xs font-semibold text-muted-foreground hover:bg-muted disabled:opacity-50"
-          >
-            <span className="grid place-items-center gap-1 [&_svg]:size-5"><ImagePlusIcon />{busy ? "กำลังส่ง..." : "เพิ่มรูป"}</span>
-          </button>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => file.current?.click()}><ImagePlusIcon />{busy ? "กำลังส่ง..." : "เพิ่มรูป"}</Button>
         ) : null}
       </div>
+      <PhotoSwipe images={images} alt={text.alt} busy={busy} onRemove={(path) => void removeImage(path)} />
       <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => void addImages(e.target.files)} />
     </div>
   );

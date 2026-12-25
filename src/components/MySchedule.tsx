@@ -12,6 +12,7 @@ import {
   WalletIcon,
 } from "lucide-react";
 import { FrameMedia } from "@/components/FrameMedia";
+import { PhotoSwipe } from "@/components/PhotoSwipe";
 import { LookDialog } from "@/components/LookGuide";
 import {
   AppDialog, DayBadge, DialogActions, DialogBody, MonthNav, PlatformBadge, Stats, api, useToast,
@@ -600,16 +601,7 @@ function SlotDetail({ item, role, rate, now, canCancel, night, tooLate, undoUnti
               <h3 className="mb-2 flex items-center gap-1.5 text-sm font-bold"><ShirtIcon className="size-4 text-primary" />เฟรมไลฟ์ & การแต่งตัว</h3>
               {i.frame ? <FrameMedia file={i.frame} /> : null}
               {i.brief?.note ? <p className="mt-2 text-sm leading-relaxed whitespace-pre-line">{i.brief.note}</p> : null}
-              {i.brief?.images.length ? (
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  {i.brief.images.map((img) => (
-                    <a key={img.path} href={img.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border">
-                      {/* eslint-disable-next-line @next/next/no-img-element -- ลิงก์ชั่วคราวจาก Supabase Storage */}
-                      <img src={img.url} alt="ชุดตัวอย่าง" loading="lazy" className="aspect-square w-full object-cover" />
-                    </a>
-                  ))}
-                </div>
-              ) : null}
+              {i.brief?.images.length ? <PhotoSwipe images={i.brief.images} alt="ชุดตัวอย่าง" className="mt-2" /> : null}
               {!i.brief?.note && !i.brief?.images.length ? <p className="mt-2 text-xs text-muted-foreground">ยังไม่มีบรีฟการแต่งตัวสำหรับช่วงนี้</p> : null}
             </section>
           ) : null}
