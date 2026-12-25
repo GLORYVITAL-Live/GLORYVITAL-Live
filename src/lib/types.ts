@@ -44,6 +44,8 @@ export type Me = {
   briefs?: boolean;
   /** เมนู "เกณฑ์ทำงาน" (ดูอย่างเดียว · Mc / Admin ประจำทุกคน): บัญชีทีมอื่นที่ติ๊ก can_view_work_rules เช่น HR (SQL 20261221000000_work_rules_view) */
   workRules?: boolean;
+  /** เมนู Video to Live (อัปวิดีโอ): Admin ที่ติ๊ก can_upload_v2l (SQL 20261225000000_v2l) · Owner ดูจาก v2lAccess */
+  v2l?: boolean;
 };
 
 /** ไฟล์ในไดรฟ์ที่แสดงในเว็บ (เปิดจาก Google โดยตรง — src/components/FrameMedia.tsx) */

@@ -96,6 +96,11 @@ export async function getMe(): Promise<Me | null> {
     const { data: equip } = await createAdminClient().from("staff").select("can_manage_equipment").eq("id", me.admin.id).maybeSingle();
     me.equipment = equip?.can_manage_equipment === true;
   }
+  // Admin ที่ติ๊ก "อัปโหลด Video to Live" (ยังไม่ได้รัน SQL 20261225000000_v2l = ไม่ได้ ไม่กระทบการ login)
+  if (me.admin) {
+    const { data: v } = await createAdminClient().from("staff").select("can_upload_v2l").eq("id", me.admin.id).maybeSingle();
+    me.v2l = v?.can_upload_v2l === true;
+  }
   // Marketing ขอยืมอุปกรณ์ได้ด้วย (ในนามทีม Marketing · ใช้ id รายชื่อ Marketing เป็นผู้ขอ)
   const fromMarketing = !me.borrower && !!me.marketing;
   if (fromMarketing) me.borrower = { id: me.marketing!.id, name: me.marketing!.name, team: "" };

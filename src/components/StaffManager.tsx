@@ -62,6 +62,8 @@ type Person = {
   can_manage_equipment?: boolean;
   /** Admin: จัดการบรีฟการแต่งตัว (หน้าเฟรมไลฟ์ · ไม่มี = ยังไม่ได้รัน SQL 20261113000000_live_frames) */
   can_manage_briefs?: boolean;
+  /** Admin: เห็นเมนู Video to Live + อัปโหลดได้ (ไม่มี = ยังไม่ได้รัน SQL 20261225000000_v2l) */
+  can_upload_v2l?: boolean;
   /** Mc / Admin: ทีมไลฟ์ (ไม่มี = ยังไม่ได้รัน SQL 20261031000000_live_platform ทุกคนเป็น TikTok) */
   live_platform?: LiveTeam;
   /** Mc: ค่าจ้าง Shopee/ชม. (null = เท่ากับ TikTok · ไม่มี = ยังไม่ได้รัน SQL 20261116000000_shopee_rate / ดูได้อย่างเดียว) */
@@ -430,6 +432,7 @@ export function StaffManager({ scope, canGrantPlan = false }: { scope: OwnerScop
                   {p.is_salaried ? <Badge className="bg-p2/15 text-[11px] text-p2">{p.role === "mc" ? "Mc" : "Admin"} ประจำ</Badge> : null}
                   {p.can_manage_equipment ? <Badge className="bg-p2/15 text-[11px] text-p2">อุปกรณ์</Badge> : null}
                   {p.can_manage_briefs ? <Badge className="bg-p2/15 text-[11px] text-p2">บรีฟแต่งตัว</Badge> : null}
+                  {p.can_upload_v2l ? <Badge className="bg-p2/15 text-[11px] text-p2">Video to Live</Badge> : null}
                   {p.role === "borrower" && p.team_name ? <Badge variant="outline" className="text-[11px] text-muted-foreground">{p.team_name}</Badge> : null}
                   {p.role === "borrower" && p.can_view_work_rules ? <Badge variant="outline" className="text-[11px] text-muted-foreground">ดูเกณฑ์ทำงาน</Badge> : null}
                   {docsOnly(p.live_platform) ? (
@@ -738,6 +741,8 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
   // Admin (ประจำ / เสริม): จัดการบรีฟการแต่งตัว (หน้าเฟรมไลฟ์) — ส่งเมื่อรัน SQL แล้ว หรือติ๊กไว้ (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
   const [briefs, setBriefs] = useState(person?.can_manage_briefs ?? false);
   const briefsReady = person ? person.can_manage_briefs !== undefined : true;
+  const [v2l, setV2l] = useState(person?.can_upload_v2l ?? false);
+  const v2lReady = person ? person.can_upload_v2l !== undefined : true;
   // ทีมไลฟ์: ติ๊ก TikTok / Shopee (ติ๊กทั้งคู่ = จองได้ทั้งสองหน้า · ต้องติ๊กอย่างน้อยหนึ่งอย่าง)
   const [tiktok, setTiktok] = useState(person?.live_platform !== "shopee");
   const [shopee, setShopee] = useState(person?.live_platform === "shopee" || person?.live_platform === "both");
@@ -845,6 +850,7 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
         ...(isCrew(role) ? { commit_tiers: tiers } : {}),
         ...(role === "admin" && equipReady && (person || equipment) ? { can_manage_equipment: salaried && equipment } : {}),
         ...(role === "admin" && briefsReady && (person || briefs) ? { can_manage_briefs: briefs } : {}),
+        ...(role === "admin" && v2lReady && (person || v2l) ? { can_upload_v2l: v2l } : {}),
         // ทีมไลฟ์: ส่งเมื่อรัน SQL แล้ว หรือติ๊กไว้ (ยังไม่รัน = เซิร์ฟเวอร์แจ้งให้รันก่อน)
         ...(isCrew(role) && (teamReady || liveTeam !== "tiktok") ? { live_platform: liveTeam } : {}),
         // ค่าจ้าง Shopee: ส่งเมื่อเปลี่ยน (ยังไม่รัน SQL = เซิร์ฟเวอร์แจ้งให้รันก่อน)
@@ -1132,6 +1138,18 @@ function EditDialog({ person, roles, defaultRole, isMe, canDelete, canGrantPlan,
                 {briefsReady
                   ? "แก้ได้ในหน้า \"เฟรมไลฟ์/แต่งตัว\": เขียนบรีฟ / แนบรูปชุดตัวอย่าง + Look แต่งหน้า / แต่งตัวให้ Mc"
                   : "ต้องรัน SQL 20261113000000_live_frames ใน Supabase ก่อน"}
+              </span>
+            </span>
+          </Label>
+        ) : null}
+
+        {role === "admin" ? (
+          <Label className="items-start leading-snug font-normal">
+            <Checkbox checked={v2l} disabled={!v2lReady} onCheckedChange={(v) => setV2l(v === true)} className="mt-0.5" />
+            <span>
+              อัปโหลด Video to Live
+              <span className="block text-xs text-muted-foreground">
+                {v2lReady ? "เห็นเมนู \"Video to Live\" อัปวิดีโอเข้าแคมเปญ (ขึ้น Google Drive ให้เอง) ลบได้เฉพาะของตัวเอง" : "ต้องรัน SQL 20261225000000_v2l ใน Supabase ก่อน"}
               </span>
             </span>
           </Label>

@@ -15,6 +15,7 @@ import { staffChangeText } from "@/lib/staff-history";
 import { createAdminClient } from "@/lib/supabase/server";
 import { processSyncJobs } from "@/lib/sync";
 import type { Me } from "@/lib/types";
+import { V2L_SQL } from "@/lib/v2l";
 
 // จัดการรายชื่อพนักงาน (แทนแท็บ Mc Email / Admin Email / Owner Email / เบอร์โทร MC)
 //   GET     รายชื่อทั้งหมด + จำนวนคิวตั้งแต่วันนี้
@@ -138,6 +139,8 @@ function clean(role: Role, body: Record<string, unknown>, partial: boolean) {
   if (role === "admin" && "can_manage_equipment" in body) out.can_manage_equipment = body.can_manage_equipment === true;
   // บรีฟการแต่งตัว (หน้าเฟรมไลฟ์ · SQL 20261113000000_live_frames): บันทึกเฉพาะตอนส่งมา
   if (role === "admin" && "can_manage_briefs" in body) out.can_manage_briefs = body.can_manage_briefs === true;
+  // อัปโหลด Video to Live (SQL 20261225000000_v2l): บันทึกเฉพาะตอนส่งมา
+  if (role === "admin" && "can_upload_v2l" in body) out.can_upload_v2l = body.can_upload_v2l === true;
   // ทีมไลฟ์ tiktok / shopee (SQL 20261031000000_live_platform): บันทึกเฉพาะตอนส่งมา
   if (isCrew(role) && "live_platform" in body) out.live_platform = liveTeamOf(body.live_platform);
   // Mc ประจำ / Admin ประจำ (เงินเดือน) = ไม่คิดค่าจ้างรายชั่วโมง (Mc ประจำ ไม่ต้องแนบหลักฐานไลฟ์ด้วย)
@@ -265,6 +268,9 @@ export async function GET() {
   // สิทธิ์บรีฟการแต่งตัวของ Admin (ยังไม่ได้รัน SQL = ไม่มีช่องนี้)
   const { data: briefRows, error: briefErr } = await db.from("staff").select("id, can_manage_briefs").eq("role", "admin");
   const briefs = new Map((briefErr ? [] : briefRows ?? []).map((x) => [x.id as number, x.can_manage_briefs === true]));
+  // สิทธิ์อัปโหลด Video to Live ของ Admin (ยังไม่ได้รัน SQL = ไม่มีช่องนี้)
+  const { data: v2lRows, error: v2lErr } = await db.from("staff").select("id, can_upload_v2l").eq("role", "admin");
+  const v2l = new Map((v2lErr ? [] : v2lRows ?? []).map((x) => [x.id as number, x.can_upload_v2l === true]));
   // ทีมไลฟ์ของ Mc / Admin (ยังไม่ได้รัน SQL 20261031000000_live_platform = ไม่มีช่องนี้ ทุกคนเป็น TikTok)
   const { data: teamRows, error: teamErr } = await db.from("staff").select("id, live_platform").in("role", ["mc", "admin"]);
   const team = new Map((teamErr ? [] : teamRows ?? []).map((x) => [x.id as number, liveTeamOf(x.live_platform)]));
@@ -328,6 +334,7 @@ export async function GET() {
       ...(payDocs.has(s.id) && docsCan(docsScope, s.role) ? { payDocs: payDocs.get(s.id) } : {}),
       ...(equip.has(s.id) ? { can_manage_equipment: equip.get(s.id) } : {}),
       ...(briefs.has(s.id) ? { can_manage_briefs: briefs.get(s.id) } : {}),
+      ...(v2l.has(s.id) ? { can_upload_v2l: v2l.get(s.id) } : {}),
       ...(team.has(s.id) ? { live_platform: team.get(s.id) } : {}),
       ...(shopeeRate.has(s.id) ? { shopee_rate: shopeeRate.get(s.id) } : {}),
       ...(travel.has(s.id) ? { travel_allowance: travel.get(s.id) } : {}),
@@ -379,6 +386,7 @@ export async function POST(request: Request) {
   if (c.data && !c.data.can_manage_quota) delete c.data.can_manage_quota;
   // ดูเกณฑ์ทำงาน (ทีมอื่น): ไม่ติ๊ก = ค่าเริ่มต้น (ไม่ต้องส่ง · ยังไม่ได้รัน SQL ก็เพิ่มบัญชีได้ตามเดิม)
   if (c.data && !c.data.can_view_work_rules) delete c.data.can_view_work_rules;
+  if (c.data && !c.data.can_upload_v2l) delete c.data.can_upload_v2l;
   // ดูสรุป Mc TikTok: ให้ได้เฉพาะ Owner ที่จัดการได้ทั้ง Mc และ Admin · ไม่ติ๊ก = ค่าเริ่มต้น (ไม่ต้องส่ง)
   if (c.data?.can_view_tiktok_mc && !r.scope.full) return noRole("owner");
   if (c.data && !c.data.can_view_tiktok_mc) delete c.data.can_view_tiktok_mc;
@@ -545,6 +553,9 @@ export async function PATCH(request: Request) {
   const briefsBefore = "can_manage_briefs" in changes
     ? (await db.from("staff").select("can_manage_briefs").eq("id", id).maybeSingle()).data?.can_manage_briefs
     : undefined;
+  const v2lBefore = "can_upload_v2l" in changes
+    ? (await db.from("staff").select("can_upload_v2l").eq("id", id).maybeSingle()).data?.can_upload_v2l
+    : undefined;
   // ทีมไลฟ์เดิม (ไว้บันทึกประวัติ · ไม่เปลี่ยน = ไม่ส่ง จะได้บันทึกได้แม้ยังไม่ได้รัน SQL ซึ่งทุกคนเป็น TikTok)
   let teamBefore: LiveTeam | undefined;
   if ("live_platform" in changes) {
@@ -605,6 +616,7 @@ export async function PATCH(request: Request) {
   if (error) {
     if (/can_manage_equipment/.test(error.message)) return fail("ต้องรัน SQL 20261025000000_equipment ใน Supabase ก่อน ถึงจะตั้งสิทธิ์หน้าอุปกรณ์ได้");
     if (/can_manage_briefs/.test(error.message)) return fail("ต้องรัน SQL 20261113000000_live_frames ใน Supabase ก่อน ถึงจะตั้งสิทธิ์บรีฟการแต่งตัวได้");
+    if (/can_upload_v2l/.test(error.message)) return fail(V2L_SQL);
     if (/team_name/.test(error.message)) return fail("ต้องรัน SQL 20261110000000_equipment_loans ใน Supabase ก่อน");
     if (/travel_allowance/.test(error.message)) return fail(TRAVEL_SQL);
     return fail(docsSql(needViewSql(dupMessage(error.message))));
@@ -632,7 +644,7 @@ export async function PATCH(request: Request) {
   // ประวัติ: เปลี่ยนอะไร จากเท่าไรเป็นเท่าไร (ไม่มีอะไรเปลี่ยนจริง = ไม่บันทึก)
   const diff = staffChangeText(
     {
-      ...cur, can_manage_equipment: equipBefore, can_manage_briefs: briefsBefore, live_platform: teamBefore, shopee_rate: shopeeBefore,
+      ...cur, can_manage_equipment: equipBefore, can_manage_briefs: briefsBefore, can_upload_v2l: v2lBefore, live_platform: teamBefore, shopee_rate: shopeeBefore,
       travel_allowance: travelBefore, pay_to_id: payToBefore,
     },
     "pay_to_id" in changes ? { ...changes, pay_to_id: payToAfter } : changes,

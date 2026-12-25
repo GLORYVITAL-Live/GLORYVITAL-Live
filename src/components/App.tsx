@@ -4,11 +4,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { useRouter } from "next/navigation";
 import {
   ActivityIcon, ArrowUpIcon, BriefcaseIcon, CalendarDaysIcon, CalendarRangeIcon, CameraIcon, ChartColumnIcon, CircleHelpIcon, ClockAlertIcon, CrownIcon, HeadsetIcon, HouseIcon, LogOutIcon, MicIcon, MoonIcon,
-  CarTaxiFrontIcon, FileTextIcon, GraduationCapIcon, PackageIcon, PackageOpenIcon, ShirtIcon, ShoppingBagIcon, SunIcon, type LucideIcon,
+  CarTaxiFrontIcon, FileTextIcon, GraduationCapIcon, PackageIcon, PackageOpenIcon, ShirtIcon, ShoppingBagIcon, SunIcon, VideoIcon, type LucideIcon,
 } from "lucide-react";
 import { boardsOf, type Board } from "@/lib/live-team";
 import { claimAccess } from "@/lib/claims";
 import { trendAccess } from "@/lib/trend-access";
+import { v2lAccess } from "@/lib/v2l";
 import type { Badges, Me, OwnerScope, Role } from "@/lib/types";
 import dynamic from "next/dynamic";
 import { BrandLogo } from "@/components/BrandLogo";
@@ -44,6 +45,7 @@ const TrainingPage = dynamic(() => import("@/components/TrainingPage").then((m) 
 const FramesPage = dynamic(() => import("@/components/LiveFrames").then((m) => m.FramesPage), { loading: Loading });
 const BorrowPage = dynamic(() => import("@/components/Loans").then((m) => m.BorrowPage), { loading: Loading });
 const MyDocsPage = dynamic(() => import("@/components/MyDocs").then((m) => m.MyDocsPage), { loading: Loading });
+const V2LPage = dynamic(() => import("@/components/V2LPage").then((m) => m.V2LPage), { loading: Loading });
 const WorkRulesPage = dynamic(() => import("@/components/WorkRules").then((m) => m.WorkRulesPage), { loading: Loading });
 // หน้าต่าง / ป้ายในหน้าจอง (ไม่ต้องมีตัวโหลด)
 const MySchedule = dynamic(() => import("@/components/MySchedule").then((m) => m.MySchedule), { loading: Nothing });
@@ -141,6 +143,12 @@ export const MODES = {
     hint: "ดาวน์โหลดสลิปโอนเงินและใบ 50 ทวิ · อัปโหลดใบเสร็จรับเงิน",
     rule: "",
   },
+  // Video to Live (ผู้ใช้ขอ 2026-12-25): Admin ที่ติ๊กสิทธิ์อัปวิดีโอ · Owner เพิ่มแคมเปญ
+  v2l: {
+    sub: "Video to Live", title: "Video to Live", label: "Video to Live",
+    hint: "อัปวิดีโอเข้าแคมเปญของเดือน ระบบเก็บลง Google Drive ให้เองตาม ปี > เดือน > แคมเปญ",
+    rule: "",
+  },
   borrow: {
     sub: "Borrow", title: "ขอยืมอุปกรณ์", label: "ขอยืมอุปกรณ์",
     hint: "ยืมอุปกรณ์โปรดักชั่นของทีมไลฟ์: เลือกวันเวลายืม / คืน แล้วเลือกของที่ว่าง ใส่สถานที่ใช้งาน ส่งคำขอให้ทีมงานอนุมัติ",
@@ -157,7 +165,7 @@ export const MODES = {
  * หน้าที่เลือกได้จากเมนู = บทบาท + หน้าหลักฐานไลฟ์ (Admin ทุกคน / Owner ฝั่ง Mc) + สถิติไลฟ์ / Plan Slot Live (Owner ที่ติ๊กสิทธิ์)
  *   + CEO Live (บัญชี Marketing — Owner ดูได้ที่แท็บ CEO Live ในหน้าสถิติไลฟ์) + เทรนนิ่ง (ทุกคน)
  */
-type Page = Role | "home" | "me" | "proof" | "stats" | "trend" | "claim" | "plan" | "ceo" | "equipment" | "training" | "frames" | "borrow" | "work" | "docs";
+type Page = Role | "home" | "me" | "proof" | "stats" | "trend" | "claim" | "plan" | "ceo" | "equipment" | "training" | "frames" | "borrow" | "work" | "docs" | "v2l";
 /** หน้า "ค่ารถ" ของคนดูแลพร็อพ / ชุด (ติ๊กจัดการอุปกรณ์): ส่งบิลของที่ซื้อได้ด้วย จึงใช้ชื่อ "ใบเบิก" */
 const CLAIM_BUY = {
   sub: "Claim", title: "ใบเบิก", label: "ใบเบิก",
@@ -165,20 +173,20 @@ const CLAIM_BUY = {
   rule: "",
 };
 /** ลำดับในเมนูเลือกหน้า */
-const PAGE_ORDER: Page[] = ["home", "me", "docs", "owner", "work", "stats", "ceo", "plan", "mc", "admin", "frames", "proof", "trend", "claim", "equipment", "borrow", "training"];
+const PAGE_ORDER: Page[] = ["home", "me", "docs", "owner", "work", "stats", "ceo", "plan", "mc", "admin", "frames", "proof", "v2l", "trend", "claim", "equipment", "borrow", "training"];
 /** ชื่อสั้น + ไอคอนในแถบเมนู */
 const PAGE_SHORT: Record<Page, string> = {
   home: "หน้าแรก", me: "หน้าแรก", owner: "เจ้าของ", stats: "Analytics", trend: "เจาะไลฟ์", ceo: "CEO Live", plan: "แพลน slot", mc: "Mc", admin: "Admin", proof: "หลักฐานไลฟ์", equipment: "อุปกรณ์",
-  training: "เทรนนิ่ง", frames: "เฟรมไลฟ์/แต่งตัว", borrow: "ขอยืม", claim: "ค่ารถ", work: "เกณฑ์ทำงาน", docs: "เอกสาร",
+  training: "เทรนนิ่ง", frames: "เฟรมไลฟ์/แต่งตัว", borrow: "ขอยืม", claim: "ค่ารถ", work: "เกณฑ์ทำงาน", docs: "เอกสาร", v2l: "Video to Live",
 };
 const PAGE_ICON: Record<Page, LucideIcon> = {
   home: HouseIcon, me: HouseIcon, owner: BriefcaseIcon, stats: ChartColumnIcon, trend: ActivityIcon, ceo: CrownIcon, plan: CalendarRangeIcon, mc: MicIcon, admin: HeadsetIcon, proof: CameraIcon, equipment: PackageIcon,
-  training: GraduationCapIcon, frames: ShirtIcon, borrow: PackageOpenIcon, claim: CarTaxiFrontIcon, work: ClockAlertIcon, docs: FileTextIcon,
+  training: GraduationCapIcon, frames: ShirtIcon, borrow: PackageOpenIcon, claim: CarTaxiFrontIcon, work: ClockAlertIcon, docs: FileTextIcon, v2l: VideoIcon,
 };
 /** กลุ่มในเมนูด้านซ้าย (จอคอม) */
 const PAGE_GROUP: Record<Page, string> = {
   home: "ภาพรวม", me: "ภาพรวม", stats: "ภาพรวม", ceo: "ภาพรวม", work: "ภาพรวม", docs: "ภาพรวม",
-  owner: "งานไลฟ์", plan: "งานไลฟ์", mc: "งานไลฟ์", admin: "งานไลฟ์", frames: "งานไลฟ์", proof: "งานไลฟ์", trend: "งานไลฟ์", claim: "งานไลฟ์",
+  owner: "งานไลฟ์", plan: "งานไลฟ์", mc: "งานไลฟ์", admin: "งานไลฟ์", frames: "งานไลฟ์", proof: "งานไลฟ์", v2l: "งานไลฟ์", trend: "งานไลฟ์", claim: "งานไลฟ์",
   equipment: "อื่นๆ", borrow: "อื่นๆ", training: "อื่นๆ",
 };
 /** ความหมายของป้ายตัวเลขบนเมนู (src/lib/badges.ts) */
@@ -299,6 +307,8 @@ function Shell({ me }: { me: Me | null }) {
     ...(me?.docs?.length ? ["docs" as const] : []),
     // เฟรมไลฟ์ + บรีฟการแต่งตัว + Look: Mc / Admin (ดู) · คนที่แก้บรีฟได้ · Owner ฝั่ง Mc (ผู้ใช้ขอ 2026-12-14 ย้ายออกจากเทรนนิ่ง)
     ...(me && (me.mc || me.admin || me.briefs || me.owner?.see.mc) ? ["frames" as const] : []),
+    // Video to Live: Admin ที่ติ๊กสิทธิ์อัปวิดีโอ + Owner ที่จัดการ Mc หรือ Admin ได้ (เพิ่มแคมเปญ)
+    ...(v2lAccess(me).view ? ["v2l" as const] : []),
     // เทรนนิ่ง (วิดีโอ product training + สไลด์บรีฟ): ทุกคนในทีมไลฟ์ (ไม่รวมบัญชีทีมอื่น)
     ...(me && (me.mc || me.admin || me.owner || me.marketing) ? ["training" as const] : []),
   ].sort((a, b) => PAGE_ORDER.indexOf(a) - PAGE_ORDER.indexOf(b));
@@ -466,7 +476,7 @@ function Shell({ me }: { me: Me | null }) {
   const docsAccount = pages.length === 1 && pages[0] === "docs";
   const name = me && role ? displayName(me, role)
     : me && page === "me" && homeRole ? displayName(me, homeRole)
-    : me && (page === "proof" || page === "trend" || page === "claim") ? me.owner?.name || me.admin?.name || ""
+    : me && (page === "proof" || page === "trend" || page === "claim" || page === "v2l") ? me.owner?.name || me.admin?.name || ""
       : me && (page === "home" || page === "stats" || page === "plan") ? me.owner?.name || ""
         : me && page === "ceo" ? me.marketing?.name || ""
           : me && page === "equipment" ? me.owner?.name || me.admin?.name || ""
@@ -604,9 +614,9 @@ function Shell({ me }: { me: Me | null }) {
                     {badgeOf(badges, p) ? <CountBadge n={badgeOf(badges, p)} className="absolute -top-1 right-0.5 h-4 min-w-4 text-[10px]" /> : null}
                   </span>
                   {/* ชื่อที่มี "/" (เฟรมไลฟ์/แต่งตัว) = 2 บรรทัด ไม่ถูกตัดท้าย · ระยะติดลบ = แถบสูงเท่าเดิม (globals.css .app-bar อ้าง 55px) */}
-                  {navLabel(p).includes("/") ? (
+                  {navLabel(p).includes("/") || p === "v2l" ? (
                     <span className="-my-[3.75px] w-max text-center text-[10px] leading-[12px] whitespace-nowrap">
-                      {navLabel(p).split("/").map((line, i) => <span key={line} className="block">{i ? line : `${line}/`}</span>)}
+                      {(p === "v2l" ? ["Video", "to Live"] : navLabel(p).split(/(?<=\/)/)).map((line) => <span key={line} className="block">{line}</span>)}
                     </span>
                   ) : <span className="max-w-full truncate px-0.5">{navLabel(p)}</span>}
                 </button>
@@ -680,6 +690,7 @@ function Shell({ me }: { me: Me | null }) {
       {me && registered && page === "equipment" ? <EquipmentPage /> : null}
       {me && registered && page === "training" ? <TrainingPage /> : null}
       {me && registered && page === "frames" ? <FramesPage /> : null}
+      {me && registered && page === "v2l" ? <V2LPage /> : null}
       {me && registered && page === "borrow" ? <BorrowPage /> : null}
       {me && registered && page === "work" ? <WorkRulesPage /> : null}
       {me && registered && page === "docs" ? <MyDocsPage /> : null}

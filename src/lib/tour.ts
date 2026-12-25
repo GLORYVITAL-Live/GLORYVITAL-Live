@@ -45,7 +45,7 @@ export type TourStep = {
 export const stepFor = (step: TourStep, hit: string): TourStep => (step.or?.[hit] ? { ...step, ...step.or[hit] } : step);
 
 /** mine = หน้าต่าง "ตารางของฉัน" (ไม่ใช่หน้า · ขึ้นตอนเปิดหน้าต่างครั้งแรก) */
-export const TOUR_IDS = ["home", "me", "mc", "admin", "owner", "proof", "stats", "trend", "claim", "plan", "ceo", "equipment", "training", "frames", "borrow", "mine"] as const;
+export const TOUR_IDS = ["home", "me", "mc", "admin", "owner", "proof", "stats", "trend", "claim", "plan", "ceo", "equipment", "training", "frames", "borrow", "v2l", "mine"] as const;
 export type TourId = (typeof TOUR_IDS)[number];
 export const isTourId = (v: string): v is TourId => (TOUR_IDS as readonly string[]).includes(v);
 
@@ -259,6 +259,11 @@ export const TOURS: Record<TourId, TourStep[]> = {
     { key: true, at: "borrow-items", scene: "tap", labels: ["ส่งคำขอยืม"], title: "เลือกของ แล้วส่งคำขอ", body: "ทีมงานอนุมัติแล้ว แจ้งเตือนกลับ" },
     { at: "borrow-mine", scene: "fix", title: "คำขอของฉัน", body: "ยังไม่อนุมัติ ยกเลิกได้" },
   ],
+  // Video to Live (ผู้ใช้ขอ 2026-12-25)
+  v2l: [
+    { key: true, at: "v2l-month", scene: "days", title: "เลือกเดือนของแคมเปญ", body: "กดลูกศร ดูเดือนก่อน / เดือนหน้า" },
+    { key: true, at: "v2l-upload", scene: "upload", title: "อัปวิดีโอเข้าแคมเปญ", body: "เลือกได้หลายไฟล์ · ระหว่างอัปอย่าปิดหน้าเว็บ" },
+  ],
   // หน้าต่าง "ตารางของฉัน" (ผู้ใช้ขอ 2026-12-14 + แนะนำสถานที่ทำงาน)
   mine: [
     { at: "mine-profile", scene: "my-queue", title: "ข้อมูลของคุณ", body: "เบอร์ อีเมล และค่าจ้างต่อชั่วโมง" },
@@ -289,6 +294,7 @@ export const TOURS: Record<TourId, TourStep[]> = {
 export const READY_AT: Partial<Record<TourId, string[]>> = {
   mine: ["mine-slot", "mine-empty"],
   frames: ["frames-list"],
+  v2l: ["v2l-list"],
   equipment: ["equip-search"],
 };
 
